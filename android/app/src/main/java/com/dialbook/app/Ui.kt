@@ -67,9 +67,9 @@ open class BaseActivity : Activity() {
 
     fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    /** Poppins, the same font as the website (res/font). */
-    val regularFont: Typeface by lazy { try { resources.getFont(R.font.poppins_regular) } catch (e: Exception) { Typeface.DEFAULT } }
-    val boldFont: Typeface by lazy { try { resources.getFont(R.font.poppins_semibold) } catch (e: Exception) { Typeface.DEFAULT_BOLD } }
+    /** Inter, the same font as the website (res/font). */
+    val regularFont: Typeface by lazy { try { resources.getFont(R.font.inter_regular) } catch (e: Exception) { Typeface.DEFAULT } }
+    val boldFont: Typeface by lazy { try { resources.getFont(R.font.inter_semibold) } catch (e: Exception) { Typeface.DEFAULT_BOLD } }
 
     fun <T> io(work: suspend () -> T, done: (T) -> Unit, failed: (Exception) -> Unit = { toast(it.message ?: "Something went wrong") }) {
         scope.launch {
