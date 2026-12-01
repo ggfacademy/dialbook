@@ -501,14 +501,17 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
   const pre=i.kind==='gaa'?'gaa_':'gac_',nb=t=>/new_batch/i.test(t.name)&&t.name.toLowerCase().startsWith(pre);
   const pick=tpls.find(t=>nb(t)&&t.language===code)||tpls.find(t=>nb(t)&&t.language==='en')||tpls.find(t=>t.name===(i.kind==='gaa'?'gaa_seat':'gac_seats')&&t.language==='en')||tpls[0];
   S.ann={uid,x,i,venue:String(x.location||(i.camp&&cDet(i.camp).venue)||'').replace(/\s*\n\s*/g,', ').replace(/,\s*,/g,','),dates:tbFmt(x.starts,x.ends)};
-  modal(`<h2>Announce this batch to old contacts</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) and, if you choose, the leads of a period, in daily batches between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets this announcement once; anyone who replies comes into the Pipeline for a call.</p>
+  modal(`<h2>Announce or remind on WhatsApp</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) and, if you choose, the leads of a period, in daily batches between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets it once, unless you tick “This is a reminder”. Anyone who replies comes into the Pipeline for a call. Only admins and managers can send this.</p>
   <div id="annForm"><label class="field"><span>WhatsApp template</span><select class="input" id="annTpl">${tpls.map(t=>opt(t.id,`${t.name} (${TPL_LANG[t.language]||t.language})`,pick.id)).join('')}</select></label>
   <div id="annVals"></div>
   <div class="field" style="margin-top:14px"><span>Who gets it</span>
     <label class="row" style="gap:8px"><input type="checkbox" id="annC" checked>Old contact list (old data kept for messages)</label>
-    <label class="row" style="gap:8px"><input type="checkbox" id="annL">Leads that came in between</label>
+    <label class="row" style="gap:8px"><input type="checkbox" id="annL">Existing leads that came in between</label>
     <div class="row" style="gap:8px;padding-left:26px"><input class="input" type="date" id="annFrom" value="${toDateInput(sod(now())-90*DAY)}" max="${toDateInput(now())}" style="width:auto" disabled><span>and</span><input class="input" type="date" id="annTo" value="${toDateInput(now())}" max="${toDateInput(now())}" style="width:auto" disabled></div>
-    <div class="small muted" style="padding-left:26px">Open leads only: Converted and Lost leads are left out. Leads with no language saved are included only when Language is “Any language”.</div></div>
+    <div class="row" style="gap:6px;padding-left:26px">${[['30','Last 30 days'],['90','3 months'],['180','6 months'],['365','1 year'],['all','All time']].map(([v,l])=>`<button type="button" class="chip-toggle" data-act="annRange" data-v="${v}">${l}</button>`).join('')}</div>
+    <label class="row" style="gap:8px;padding-left:26px;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="annLost" disabled style="margin-top:3px"><span>Include Lost leads too<br><span class="small muted">Not those lost as Wrong number, Asked not to be contacted, Personal number, Joined another institute or Already completed.</span></span></label>
+    <div class="small muted" style="padding-left:26px">Converted leads and “do not contact” numbers are never sent. Leads with no language saved are included only when Language is “Any language”.</div>
+    <label class="row" style="gap:8px;margin-top:8px;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="annAgain" style="margin-top:3px"><span><b>This is a reminder</b>: also send to people who already got this message for this batch</span></label></div>
   <div class="grid2" style="margin-top:12px"><label class="field"><span>Language</span><select class="input" id="annLang">${langOpts(lang,'Any language')}</select></label>
   <label class="field"><span>City contains</span><input class="input" id="annCity" placeholder="blank = any city"></label>
   <label class="field"><span>Program</span><select class="input" id="annCamp">${campOpts('','Any program')}</select></label>
@@ -519,7 +522,7 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
   <div id="annMsg" class="small" style="margin:8px 0"></div>
   <div class="row"><button class="btn" data-act="annCount">Count numbers</button><button class="btn primary" data-act="annGo">${ic('send')}Start sending</button><button class="btn ghost" data-act="closeMd">Cancel</button></div></div>`);
   annVals();$('#annTpl').onchange=annVals;
-  $('#annForm').addEventListener('input',e=>{if(e.target.matches('.annP,#annHdr'))return annPrev();if(e.target.id==='annL')$('#annFrom').disabled=$('#annTo').disabled=!e.target.checked;$('#annMsg').textContent=''})}
+  $('#annForm').addEventListener('input',e=>{if(e.target.matches('.annP,#annHdr'))return annPrev();if(e.target.id==='annL')$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=!e.target.checked;$('#annMsg').textContent=''})}
 const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
@@ -527,29 +530,40 @@ function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,
   const hdr=t.header_type&&t.header_type!=='image'?t.header_url||'':t.header_type?(TB_POSTER[A.i.city]?`https://ggfacademy.github.io/dialbook/media/${TB_POSTER[A.i.city]}`:t.header_url||''):'';   // image: the city's batch poster
   $('#annVals').innerHTML=`${n?`<div class="grid2" style="margin-top:12px">${Array.from({length:n},(_,k)=>`<label class="field"><span>Value {{${k+2}}}</span><input class="input annP" value="${esc(String(def[k]??'').replace(/\s*\n\s*/g,', '))}"></label>`).join('')}</div>`:''}
     ${t.header_type?`<label class="field" style="margin-top:12px"><span>${esc(t.header_type)} link (https)</span><input class="input" id="annHdr" value="${esc(hdr)}"></label>`:''}
-    <div class="small muted" style="margin-top:12px">Preview ({{1}} is each contact's first name):</div><div class="ann-prev" id="annPrev"></div>`;annPrev()}
+    ${t.header_type==='image'?`<div class="row" style="gap:8px;margin-top:6px"><label class="btn sm">${ic('up')}Upload your ad design (JPG or PNG)<input type="file" id="annUp" accept="image/jpeg,image/png" hidden></label><span class="small muted" id="annUpMsg">Up to 5 MB. It is sent as the message's picture.</span></div>`
+      :`<p class="small muted" style="margin-top:10px">This template has no picture. To send your ad design (JPG), choose a template with an image, such as gac_new_batch or gaa_new_batch.</p>`}
+    <div class="small muted" style="margin-top:12px">Preview ({{1}} is each contact's first name):</div><div class="ann-prev" id="annPrev"></div>`;annPrev();
+  const up=$('#annUp');if(up)up.onchange=async e=>{const f=e.target.files[0];if(!f)return;const m=$('#annUpMsg');
+    if(!/^image\/(jpeg|png)$/.test(f.type)){toast('Choose a JPG or PNG picture');e.target.value='';return}
+    if(f.size>5*1024*1024){toast('That picture is bigger than 5 MB. WhatsApp allows up to 5 MB.');e.target.value='';return}
+    m.textContent='Uploading…';try{const path=Date.now()+'-ad-'+f.name.replace(/[^\w.\-]+/g,'_').slice(-60);
+      const {error}=await sb.storage.from('wa-media').upload(path,f,{contentType:f.type,upsert:false});if(error)throw error;
+      $('#annHdr').value=sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl;m.textContent='Uploaded: '+f.name;annPrev()}catch(err){m.textContent='';fail(err)}}}
 function annPrev(){const t=annTpl(),b=$('#annPrev');if(!t||!b)return;const ps=['Ravi',...$$('.annP').map(x=>x.value)],h=$('#annHdr')?.value.trim()||'';
   b.innerHTML=`${t.header_type==='image'&&/^https:\/\//.test(h)?`<img src="${esc(h)}" alt="">`:t.header_type?`<div class="small muted">[${esc(t.header_type)}]</div>`:''}<div>${esc(String(t.body||t.name).replace(/\{\{(\d+)\}\}/g,(m,k)=>ps[k-1]||m))}</div>`}
 function annRead(){const t=annTpl();if(!t)return null;const per=Math.round(+$('#annPer').value||0);if(per<10){toast('Numbers per day: at least 10');return null}
   const vals=$$('.annP').map(x=>x.value.replace(/\|/g,'/').replace(/\s*\n\s*/g,', ').trim());if(vals.some(v=>!v)){toast('Fill in every value of the message');return null}
   const cts=$('#annC').checked,ld=$('#annL').checked;if(!cts&&!ld){toast('Choose the old contact list, leads from a period, or both');return null}
-  let from=null,to=null;if(ld){const a=$('#annFrom').value,b=$('#annTo').value;if(!a||!b){toast('Choose both dates for the leads');return null}
+  let from=null,to=null;if(ld){const a=$('#annFrom').value||'2000-01-01',b=$('#annTo').value;if(!a||!b){toast('Choose both dates for the leads');return null}
     from=new Date(a+'T00:00:00').getTime();to=new Date(b+'T00:00:00').getTime()+DAY;if(to<=from){toast('The second date must be on or after the first');return null}}
-  return {f:{p_uid:S.ann.uid,p_template:t.id,p_contacts:cts,p_from:from?iso(from):null,p_to:to?iso(to):null,p_campaign:$('#annCamp').value||null,p_language:$('#annLang').value||'',p_city:$('#annCity').value.trim(),p_tag:$('#annTag').value.trim()},
+  return {f:{p_uid:S.ann.uid,p_template:t.id,p_contacts:cts,p_from:from?iso(from):null,p_to:to?iso(to):null,p_campaign:$('#annCamp').value||null,p_language:$('#annLang').value||'',p_city:$('#annCity').value.trim(),p_tag:$('#annTag').value.trim(),p_lost:ld&&$('#annLost').checked,p_again:$('#annAgain').checked},
     params:['{first_name}',...vals].join('|'),header:$('#annHdr')?.value.trim()||'',per,limit:Math.max(0,Math.round(+$('#annMax').value||0))}}
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,v=t.dataset.v;
   if(a!=='tbAnn'&&!a.startsWith('ann'))return;
   const missing=er=>/batch_announce/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er;
   if(a==='tbAnn')return tbAnnModal(v).catch(er=>fail(er));
+  if(a==='annRange'){const l=$('#annL');l.checked=true;$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=false;
+    $('#annFrom').value=v==='all'?'2000-01-01':toDateInput(sod(now())-(+v)*DAY);$('#annTo').value=toDateInput(now());$('#annMsg').textContent='';
+    $$('[data-act=annRange]').forEach(b=>b.setAttribute('aria-pressed',b===t?'true':'false'));return}
   const r=annRead();if(!r)return;
   if(a==='annCount'){t.disabled=true;try{const n=await rpc('batch_announce_preview',r.f),all=(n.contacts||0)+(n.leads||0),tot=r.limit?Math.min(all,r.limit):all,days=Math.ceil(tot/r.per);
       const last=sod(now())+(Math.max(days,1)-1)*DAY,start=tbDay(S.ann.x.starts),left=Math.max(1,Math.round((start-sod(now()))/DAY)),L=x=>(+x||0).toLocaleString('en-IN');
-      $('#annMsg').innerHTML=`<b>${L(tot)}</b> would get it (${L(n.contacts)} old contacts + ${L(n.leads)} leads${r.limit&&all>tot?`, first ${L(tot)}`:''})${tot?` · ${days} day${days>1?'s':''} at ${L(r.per)} a day · last messages on ${esc(fmtD(last))}`:''}.`+
+      $('#annMsg').innerHTML=`<b>${L(tot)}</b> would get it (${L(n.contacts)} old contacts + ${L(n.leads)} leads${n.lost?`, of which ${L(n.lost)} Lost`:''}${r.limit&&all>tot?`; first ${L(tot)} only`:''})${tot?` · ${days} day${days>1?'s':''} at ${L(r.per)} a day · last messages on ${esc(fmtD(last))}`:''}.`+
         (tot&&last>=start?`<div class="prio-hot" style="margin-top:4px">⚠ That is after the batch starts (${esc(fmtD(start))}). To finish in time, set Messages per day to about ${L(Math.ceil(tot/left))}, if your WhatsApp sending limit allows.</div>`:'')}
     catch(er){fail(missing(er))}finally{t.disabled=false}return}
   if(a==='annGo')arm(t,async()=>{t.disabled=true;try{const x=await rpc('batch_announce_send',{...r.f,p_params:r.params,p_header:r.header,p_per_day:r.per,p_limit:r.limit});closeModal();
-      toast(x.added?`${x.added} queued (${x.leads} leads + ${x.contacts} old contacts): ${x.per_day} a day over ${x.days} day${x.days>1?'s':''}`:'No one new to send to');if(S.view==='training')V.training.load()}
+      toast(x.added?`${x.added} queued${r.f.p_again?' (reminder)':''} (${x.leads} leads + ${x.contacts} old contacts): ${x.per_day} a day over ${x.days} day${x.days>1?'s':''}`:'No one new to send to');if(S.view==='training')V.training.load()}
     catch(er){fail(missing(er))}finally{t.disabled=false}},'Click again to start sending')});
 V.training={mount(){
   return head('Training calendar','Upcoming batches from the training Google Calendar, for everyone to see while talking to leads.',isAdmin()?`<button class="btn" data-act="tbLink">${ic('cal')}Calendar link</button>`:'')+`<div id="vb">${loadingHTML}</div>`;
@@ -573,7 +587,7 @@ V.training={mount(){
       <div class="small muted">${esc(tbFmt(x.starts,x.ends))} · ${days} day${days>1?'s':''}${i.camp&&cDet(i.camp).timing?' · '+esc(cDet(i.camp).timing):''}</div>
       ${x.location||(i.camp&&cDet(i.camp).venue)?`<div class="small">📍 ${esc(x.location||cDet(i.camp).venue)}</div>`:''}
       <div class="small muted">Google Calendar: “${esc(x.title)}”</div></div>
-      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce to old contacts</button>`:''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting</span>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
+      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce or remind</button>`:''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting</span>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
   // three months at a glance
   const months=[0,1,2].map(k=>{const f=new Date(new Date(t0).getFullYear(),new Date(t0).getMonth()+k,1);const y=f.getFullYear(),m=f.getMonth(),dn=new Date(y,m+1,0).getDate(),lead=(f.getDay()+6)%7;
     let cells='';for(let i=0;i<lead;i++)cells+='<i></i>';
