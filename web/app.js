@@ -490,15 +490,17 @@ const tbFmt=(a,b)=>{const A=new Date(tbDay(a)),B=new Date(tbDay(b));const m=x=>x
    (old data) in daily batches. Each number gets one announcement per batch and template (supabase/batch-announce.sql). */
 const TB_LANG={Chennai:'Tamil',Vijayawada:'Telugu',Hyderabad:'Telugu',Mysuru:'Kannada',Mumbai:'Hindi'};
 const TPL_LANG={ta:'Tamil',te:'Telugu',en:'English',hi:'Hindi',kn:'Kannada',ml:'Malayalam'};
-const TB_POSTER={Chennai:'chn',Vijayawada:'vjw',Hyderabad:'hyd'};
+const TB_POSTER={Chennai:'msme-gac-chn.png',Vijayawada:'msme-gac-vjw.png',Hyderabad:'msme-gac-hyd.png',Mumbai:'msme-gaa-mumbai.png',Mysuru:'msme-gac-mysuru.png'};
 async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)return;const i=tbInfo(x);
   let tpls=S.annTpls;
   if(!tpls){const {data,error}=await sb.from('wa_templates').select('id,name,language,params,body,header_type,header_url,status,account_id').order('name');if(error)return fail(error);
     tpls=S.annTpls=(data||[]).filter(t=>!t.status||/approved|synced/i.test(t.status))}
   if(!tpls.length)return toast('No approved WhatsApp templates yet. Sync them in Settings → WhatsApp.');
   const lang=TB_LANG[i.city]||'',code=Object.keys(TPL_LANG).find(k=>TPL_LANG[k]===lang);
-  const pick=tpls.find(t=>/new_batch/i.test(t.name)&&t.language===code)||tpls.find(t=>/new_batch/i.test(t.name)&&t.language==='en')||tpls.find(t=>t.name==='gac_seats')||tpls[0];
-  S.ann={uid,x,i,venue:String(x.location||(i.camp&&cDet(i.camp).venue)||'').replace(/\s*\n\s*/g,', '),dates:tbFmt(x.starts,x.ends)};
+  // the course's own "new batch" template (gac_new_batch / gaa_new_batch) in the city's language, else English, else the seats message
+  const pre=i.kind==='gaa'?'gaa_':'gac_',nb=t=>/new_batch/i.test(t.name)&&t.name.toLowerCase().startsWith(pre);
+  const pick=tpls.find(t=>nb(t)&&t.language===code)||tpls.find(t=>nb(t)&&t.language==='en')||tpls.find(t=>t.name===(i.kind==='gaa'?'gaa_seat':'gac_seats')&&t.language==='en')||tpls[0];
+  S.ann={uid,x,i,venue:String(x.location||(i.camp&&cDet(i.camp).venue)||'').replace(/\s*\n\s*/g,', ').replace(/,\s*,/g,','),dates:tbFmt(x.starts,x.ends)};
   modal(`<h2>Announce this batch to old contacts</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) in daily batches, between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets this announcement once; anyone who replies comes into the Pipeline for a call.</p>
   <div id="annForm"><label class="field"><span>WhatsApp template</span><select class="input" id="annTpl">${tpls.map(t=>opt(t.id,`${t.name} (${TPL_LANG[t.language]||t.language})`,pick.id)).join('')}</select></label>
   <div id="annVals"></div>
@@ -517,7 +519,7 @@ const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
   const def=n===1?[`the ${course}${A.i.city?' in '+A.i.city:''} on ${A.dates}`]:[A.i.city||'',A.dates,A.venue,d.timing||'',d.fee||''];
-  const hdr=t.header_type?(t.header_url||(TB_POSTER[A.i.city]?`https://ggfacademy.github.io/dialbook/media/msme-gac-${TB_POSTER[A.i.city]}.png`:'')):'';
+  const hdr=t.header_type&&t.header_type!=='image'?t.header_url||'':t.header_type?(TB_POSTER[A.i.city]?`https://ggfacademy.github.io/dialbook/media/${TB_POSTER[A.i.city]}`:t.header_url||''):'';   // image: the city's batch poster
   $('#annVals').innerHTML=`${n?`<div class="grid2" style="margin-top:12px">${Array.from({length:n},(_,k)=>`<label class="field"><span>Value {{${k+2}}}</span><input class="input annP" value="${esc(String(def[k]??'').replace(/\s*\n\s*/g,', '))}"></label>`).join('')}</div>`:''}
     ${t.header_type?`<label class="field" style="margin-top:12px"><span>${esc(t.header_type)} link (https)</span><input class="input" id="annHdr" value="${esc(hdr)}"></label>`:''}
     <div class="small muted" style="margin-top:12px">Preview ({{1}} is each contact's first name):</div><div class="ann-prev" id="annPrev"></div>`;annPrev()}
