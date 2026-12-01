@@ -32,7 +32,8 @@ grant select on public.batch_announcements to authenticated;
 -- Who gets it: the contact list (old data) and/or the leads that came in (were added or enquired again) between two dates.
 -- Leads: open ones, and Lost ones too when p_lost (except Wrong number, Asked not to be contacted, Personal number,
 -- Joined another institute and course already completed); Converted leads never. Everyone: not "do not contact", not
--- already in a running sequence, and not already sent this announcement.
+-- already in a running sequence (unless p_busy: they get this as well), and not already sent this announcement.
+-- A language filter keeps leads with no language saved (only the contact list is filtered strictly).
 -- Lost leads need the "whatsapp" Edge Function version that sends sequences marked include_lost to Lost leads.
 alter table public.nurture_sequences add column if not exists include_lost boolean not null default false;
 drop function if exists public.batch_announce_preview(text, uuid, uuid, text, text, text);
@@ -43,9 +44,13 @@ drop function if exists public.batch_announce_send(text, uuid, text, text, boole
 drop function if exists public.batch_announce_pick(uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean);
 drop function if exists public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean);
 drop function if exists public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int, boolean);
+drop function if exists public.batch_announce_pick(uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean);
+drop function if exists public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean);
+drop function if exists public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int, boolean, boolean);
 -- p_again (a reminder): people who already got this announcement get it again (with the latest wording and picture)
 create or replace function public.batch_announce_pick(p_seq uuid, p_contacts boolean, p_from timestamptz, p_to timestamptz,
-  p_campaign uuid, p_language text, p_city text, p_tag text, p_lost boolean default false, p_again boolean default false)
+  p_campaign uuid, p_language text, p_city text, p_tag text, p_lost boolean default false, p_again boolean default false,
+  p_busy boolean default false)
 returns table(id uuid, created_at timestamptz, is_contact boolean, is_lost boolean)
 language sql stable security definer set search_path = public as $$
   select l.id, l.created_at, l.contact_only, l.stage = 'lost' from public.leads l
@@ -58,27 +63,35 @@ language sql stable security definer set search_path = public as $$
               and ((l.created_at >= p_from and l.created_at < coalesce(p_to, now()))
                    or (l.last_enquiry_at >= p_from and l.last_enquiry_at < coalesce(p_to, now())))))
      and (p_campaign is null or l.campaign_id = p_campaign)
-     and (coalesce(p_language, '') = '' or lower(l.language) = lower(p_language))
+     and (coalesce(p_language, '') = '' or lower(l.language) = lower(p_language) or (not l.contact_only and coalesce(l.language, '') = ''))
      and (coalesce(trim(p_city), '') = '' or l.city ilike '%' || trim(p_city) || '%')
      and (coalesce(trim(p_tag), '') = '' or exists (select 1 from unnest(l.tags) t where lower(t) = lower(trim(p_tag))))
      and not exists (select 1 from public.nurture_enrollments e
-                      where e.lead_id = l.id and (e.status = 'active' or (e.sequence_id = p_seq and not coalesce(p_again, false))))
+                      where e.lead_id = l.id
+                        and ((e.status = 'active' and (not coalesce(p_busy, false) or e.sequence_id is not distinct from p_seq))
+                             or (e.sequence_id = p_seq and not coalesce(p_again, false))))
 $$;
-revoke execute on function public.batch_announce_pick(uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean) from anon, authenticated, public;
+revoke execute on function public.batch_announce_pick(uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean, boolean) from anon, authenticated, public;
 
--- How many would get it: { contacts, leads, lost } (lost = how many of the leads are Lost)
+-- How many would get it: { contacts, leads, lost, busy } (lost = how many of the leads are Lost; busy = leads left out
+-- because they are already in a running sequence, shown so the sender can include them)
 create or replace function public.batch_announce_preview(p_uid text, p_template uuid, p_contacts boolean default true,
   p_from timestamptz default null, p_to timestamptz default null, p_campaign uuid default null,
-  p_language text default '', p_city text default '', p_tag text default '', p_lost boolean default false, p_again boolean default false)
+  p_language text default '', p_city text default '', p_tag text default '', p_lost boolean default false, p_again boolean default false,
+  p_busy boolean default false)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
-declare seq uuid; r jsonb;
+declare seq uuid; r jsonb; nb int := 0;
 begin
   if not public.is_mgr() then raise exception 'only managers can do this'; end if;
   select sequence_id into seq from public.batch_announcements where batch_uid = p_uid and template_id = p_template;
   select jsonb_build_object('contacts', count(*) filter (where is_contact), 'leads', count(*) filter (where not is_contact),
                             'lost', count(*) filter (where is_lost)) into r
-    from public.batch_announce_pick(seq, p_contacts, p_from, p_to, p_campaign, p_language, p_city, p_tag, p_lost, p_again);
-  return r;
+    from public.batch_announce_pick(seq, p_contacts, p_from, p_to, p_campaign, p_language, p_city, p_tag, p_lost, p_again, p_busy);
+  if not coalesce(p_busy, false) then
+    select count(*) - ((r->>'contacts')::int + (r->>'leads')::int) into nb
+      from public.batch_announce_pick(seq, p_contacts, p_from, p_to, p_campaign, p_language, p_city, p_tag, p_lost, p_again, true);
+  end if;
+  return r || jsonb_build_object('busy', greatest(nb, 0));
 end $$;
 
 -- Create (or update) the announcement and queue everyone: p_per_day messages today, the next p_per_day tomorrow from
@@ -86,7 +99,8 @@ end $$;
 create or replace function public.batch_announce_send(p_uid text, p_template uuid, p_params text, p_header text default '',
   p_contacts boolean default true, p_from timestamptz default null, p_to timestamptz default null,
   p_campaign uuid default null, p_language text default '', p_city text default '', p_tag text default '',
-  p_per_day int default 250, p_limit int default 0, p_lost boolean default false, p_again boolean default false)
+  p_per_day int default 250, p_limit int default 0, p_lost boolean default false, p_again boolean default false,
+  p_busy boolean default false)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare b public.training_batches; t public.wa_templates; a public.batch_announcements; seq uuid; step jsonb;
   per int := greatest(10, least(coalesce(p_per_day, 250), 5000)); n int; nl int; h int; tz text := 'Asia/Kolkata'; day0 timestamptz;
@@ -118,7 +132,7 @@ begin
   day0 := date_trunc('day', now() at time zone tz) at time zone tz;     -- today 00:00 India time
   with pick as (
     select id, is_contact, row_number() over (order by is_contact, created_at desc, id) - 1 rn
-      from public.batch_announce_pick(seq, p_contacts, p_from, p_to, p_campaign, p_language, p_city, p_tag, p_lost, p_again)
+      from public.batch_announce_pick(seq, p_contacts, p_from, p_to, p_campaign, p_language, p_city, p_tag, p_lost, p_again, p_busy)
      order by is_contact, created_at desc, id
      limit case when coalesce(p_limit, 0) > 0 then p_limit else null end
   ), sched as (
@@ -133,7 +147,7 @@ begin
   ) select count(*), count(*) filter (where not exists (select 1 from public.leads l where l.id = ins.lead_id and l.contact_only)) into n, nl from ins;
   insert into public.batch_announcements(batch_uid, template_id, sequence_id, params, header_url, filters, added, created_by)
   values (p_uid, p_template, seq, coalesce(p_params, ''), coalesce(btrim(p_header), ''),
-          jsonb_build_object('contacts', p_contacts, 'from', p_from, 'to', p_to, 'lost', p_lost, 'again', p_again, 'campaign', p_campaign, 'language', p_language,
+          jsonb_build_object('contacts', p_contacts, 'from', p_from, 'to', p_to, 'lost', p_lost, 'again', p_again, 'busy', p_busy, 'campaign', p_campaign, 'language', p_language,
                              'city', p_city, 'tag', p_tag, 'per_day', per, 'limit', p_limit), n, auth.uid())
   on conflict (batch_uid, template_id) do update
     set sequence_id = excluded.sequence_id, params = excluded.params, header_url = excluded.header_url, filters = excluded.filters,
@@ -152,11 +166,11 @@ language sql stable security definer set search_path = public as $$
    group by a.batch_uid
 $$;
 
-revoke execute on function public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean) from anon, public;
-revoke execute on function public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int, boolean, boolean) from anon, public;
+revoke execute on function public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean, boolean) from anon, public;
+revoke execute on function public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int, boolean, boolean, boolean) from anon, public;
 revoke execute on function public.batch_announce_status() from anon, public;
-grant execute on function public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean) to authenticated;
-grant execute on function public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int, boolean, boolean) to authenticated;
+grant execute on function public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean, boolean) to authenticated;
+grant execute on function public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int, boolean, boolean, boolean) to authenticated;
 grant execute on function public.batch_announce_status() to authenticated;
 
 notify pgrst, 'reload schema';
