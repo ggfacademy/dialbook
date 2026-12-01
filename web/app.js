@@ -486,6 +486,59 @@ function tbInfo(b){const w=String(b.title||'').toLowerCase().split(/[^a-z]+/).fi
 const tbDay=d=>new Date(d+'T00:00:00').getTime();
 const tbFmt=(a,b)=>{const A=new Date(tbDay(a)),B=new Date(tbDay(b));const m=x=>x.toLocaleDateString('en-IN',{month:'short'});
   return a===b?`${A.getDate()} ${m(A)} ${A.getFullYear()}`:A.getMonth()===B.getMonth()?`${A.getDate()}–${B.getDate()} ${m(B)} ${B.getFullYear()}`:`${A.getDate()} ${m(A)} – ${B.getDate()} ${m(B)} ${B.getFullYear()}`};
+/* Training calendar → "Announce to old contacts": one approved WhatsApp template, sent through Interakt to the contact list
+   (old data) in daily batches. Each number gets one announcement per batch and template (supabase/batch-announce.sql). */
+const TB_LANG={Chennai:'Tamil',Vijayawada:'Telugu',Hyderabad:'Telugu',Mysuru:'Kannada',Mumbai:'Hindi'};
+const TPL_LANG={ta:'Tamil',te:'Telugu',en:'English',hi:'Hindi',kn:'Kannada',ml:'Malayalam'};
+const TB_POSTER={Chennai:'chn',Vijayawada:'vjw',Hyderabad:'hyd'};
+async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)return;const i=tbInfo(x);
+  let tpls=S.annTpls;
+  if(!tpls){const {data,error}=await sb.from('wa_templates').select('id,name,language,params,body,header_type,header_url,status,account_id').order('name');if(error)return fail(error);
+    tpls=S.annTpls=(data||[]).filter(t=>!t.status||/approved|synced/i.test(t.status))}
+  if(!tpls.length)return toast('No approved WhatsApp templates yet. Sync them in Settings → WhatsApp.');
+  const lang=TB_LANG[i.city]||'',code=Object.keys(TPL_LANG).find(k=>TPL_LANG[k]===lang);
+  const pick=tpls.find(t=>/new_batch/i.test(t.name)&&t.language===code)||tpls.find(t=>/new_batch/i.test(t.name)&&t.language==='en')||tpls.find(t=>t.name==='gac_seats')||tpls[0];
+  S.ann={uid,x,i,venue:String(x.location||(i.camp&&cDet(i.camp).venue)||'').replace(/\s*\n\s*/g,', '),dates:tbFmt(x.starts,x.ends)};
+  modal(`<h2>Announce this batch to old contacts</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) in daily batches, between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets this announcement once; anyone who replies comes into the Pipeline for a call.</p>
+  <div id="annForm"><label class="field"><span>WhatsApp template</span><select class="input" id="annTpl">${tpls.map(t=>opt(t.id,`${t.name} (${TPL_LANG[t.language]||t.language})`,pick.id)).join('')}</select></label>
+  <div id="annVals"></div>
+  <div class="grid2" style="margin-top:12px"><label class="field"><span>Send to contacts who speak</span><select class="input" id="annLang">${langOpts(lang,'Any language')}</select></label>
+  <label class="field"><span>City contains</span><input class="input" id="annCity" placeholder="blank = any city"></label>
+  <label class="field"><span>Program of the contacts</span><select class="input" id="annCamp">${campOpts('','Any program')}</select></label>
+  <label class="field"><span>Tag</span><input class="input" id="annTag" placeholder="blank = any"></label>
+  <label class="field"><span>Numbers per day</span><input class="input" type="number" id="annPer" min="10" max="5000" value="250"></label>
+  <label class="field"><span>Most numbers in total</span><input class="input" type="number" id="annMax" min="0" placeholder="blank = all that match"></label></div>
+  <p class="small muted">Every message is a paid marketing message in Interakt, so check the wallet balance first. Start with about 250 a day: if many people block or report the messages, Meta lowers the number's sending limit.</p>
+  <div id="annMsg" class="small" style="margin:8px 0"></div>
+  <div class="row"><button class="btn" data-act="annCount">Count numbers</button><button class="btn primary" data-act="annGo">${ic('send')}Start sending</button><button class="btn ghost" data-act="closeMd">Cancel</button></div></div>`);
+  annVals();$('#annTpl').onchange=annVals;
+  $('#annForm').addEventListener('input',e=>{if(e.target.matches('.annP,#annHdr'))annPrev();else $('#annMsg').textContent=''})}
+const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
+function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
+  const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
+  const def=n===1?[`the ${course}${A.i.city?' in '+A.i.city:''} on ${A.dates}`]:[A.i.city||'',A.dates,A.venue,d.timing||'',d.fee||''];
+  const hdr=t.header_type?(t.header_url||(TB_POSTER[A.i.city]?`https://ggfacademy.github.io/dialbook/media/msme-gac-${TB_POSTER[A.i.city]}.png`:'')):'';
+  $('#annVals').innerHTML=`${n?`<div class="grid2" style="margin-top:12px">${Array.from({length:n},(_,k)=>`<label class="field"><span>Value {{${k+2}}}</span><input class="input annP" value="${esc(String(def[k]??'').replace(/\s*\n\s*/g,', '))}"></label>`).join('')}</div>`:''}
+    ${t.header_type?`<label class="field" style="margin-top:12px"><span>${esc(t.header_type)} link (https)</span><input class="input" id="annHdr" value="${esc(hdr)}"></label>`:''}
+    <div class="small muted" style="margin-top:12px">Preview ({{1}} is each contact's first name):</div><div class="ann-prev" id="annPrev"></div>`;annPrev()}
+function annPrev(){const t=annTpl(),b=$('#annPrev');if(!t||!b)return;const ps=['Ravi',...$$('.annP').map(x=>x.value)],h=$('#annHdr')?.value.trim()||'';
+  b.innerHTML=`${t.header_type==='image'&&/^https:\/\//.test(h)?`<img src="${esc(h)}" alt="">`:t.header_type?`<div class="small muted">[${esc(t.header_type)}]</div>`:''}<div>${esc(String(t.body||t.name).replace(/\{\{(\d+)\}\}/g,(m,k)=>ps[k-1]||m))}</div>`}
+function annRead(){const t=annTpl();if(!t)return null;const per=Math.round(+$('#annPer').value||0);if(per<10){toast('Numbers per day: at least 10');return null}
+  const vals=$$('.annP').map(x=>x.value.replace(/\|/g,'/').replace(/\s*\n\s*/g,', ').trim());if(vals.some(v=>!v)){toast('Fill in every value of the message');return null}
+  return {f:{p_uid:S.ann.uid,p_template:t.id,p_campaign:$('#annCamp').value||null,p_language:$('#annLang').value||'',p_city:$('#annCity').value.trim(),p_tag:$('#annTag').value.trim()},
+    params:['{first_name}',...vals].join('|'),header:$('#annHdr')?.value.trim()||'',per,limit:Math.max(0,Math.round(+$('#annMax').value||0))}}
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,v=t.dataset.v;
+  if(a!=='tbAnn'&&!a.startsWith('ann'))return;
+  const missing=er=>/batch_announce/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er;
+  if(a==='tbAnn')return tbAnnModal(v).catch(er=>fail(er));
+  const r=annRead();if(!r)return;
+  if(a==='annCount'){t.disabled=true;try{const n=await rpc('batch_announce_preview',r.f);const tot=r.limit?Math.min(n,r.limit):n,days=Math.ceil(tot/r.per);
+      $('#annMsg').innerHTML=`<b>${tot.toLocaleString('en-IN')}</b> contact${tot===1?'':'s'} would get it${tot?` · ${days} day${days>1?'s':''} at ${r.per} a day`:''}.`}
+    catch(er){fail(missing(er))}finally{t.disabled=false}return}
+  if(a==='annGo')arm(t,async()=>{t.disabled=true;try{const x=await rpc('batch_announce_send',{...r.f,p_params:r.params,p_header:r.header,p_per_day:r.per,p_limit:r.limit});closeModal();
+      toast(x.added?`${x.added} contacts queued: ${x.per_day} a day over ${x.days} day${x.days>1?'s':''}`:'No new contacts to send to');if(S.view==='training')V.training.load()}
+    catch(er){fail(missing(er))}finally{t.disabled=false}},'Click again to start sending')});
 V.training={mount(){
   return head('Training calendar','Upcoming batches from the training Google Calendar, for everyone to see while talking to leads.',isAdmin()?`<button class="btn" data-act="tbLink">${ic('cal')}Calendar link</button>`:'')+`<div id="vb">${loadingHTML}</div>`;
 },async load(){
@@ -496,6 +549,7 @@ V.training={mount(){
   const t0=sod(now()),all=b.data||[];const up=all.filter(x=>tbDay(x.ends)>=t0);S.tb=all;
   const ids=[...new Set(up.map(x=>tbInfo(x).camp?.id).filter(Boolean))];
   const cnt={};await Promise.all(ids.map(async id=>{const {count}=await sb.from('leads').select('id',{count:'exact',head:true}).eq('campaign_id',id).not('stage','in','(won,lost)');cnt[id]=count||0}));
+  const ann={};if(isMgr()){const {data}=await sb.rpc('batch_announce_status');for(const r of data||[])ann[r.batch_uid]=r}
   if(rv!==S.rv)return;
   const s=st.data||{};
   const bar=`<div class="tb-sync small muted">${s.linked?`Synced from Google Calendar${s.last_sync?' · '+esc(rel(s.last_sync)):''}${s.last_error?` · <span class="prio-hot">${esc(s.last_error)}</span>`:''}`:`Showing the batches copied from Google Calendar on 16 Nov.${isAdmin()?' Click <b>Calendar link</b> to keep it in step automatically.':''}`}</div>`;
@@ -507,7 +561,7 @@ V.training={mount(){
       <div class="small muted">${esc(tbFmt(x.starts,x.ends))} · ${days} day${days>1?'s':''}${i.camp&&cDet(i.camp).timing?' · '+esc(cDet(i.camp).timing):''}</div>
       ${x.location||(i.camp&&cDet(i.camp).venue)?`<div class="small">📍 ${esc(x.location||cDet(i.camp).venue)}</div>`:''}
       <div class="small muted">Google Calendar: “${esc(x.title)}”</div></div>
-      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
+      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce to old contacts</button>`:''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting</span>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
   // three months at a glance
   const months=[0,1,2].map(k=>{const f=new Date(new Date(t0).getFullYear(),new Date(t0).getMonth()+k,1);const y=f.getFullYear(),m=f.getMonth(),dn=new Date(y,m+1,0).getDate(),lead=(f.getDay()+6)%7;
     let cells='';for(let i=0;i<lead;i++)cells+='<i></i>';
