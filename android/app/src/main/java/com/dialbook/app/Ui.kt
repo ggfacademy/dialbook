@@ -38,20 +38,20 @@ open class BaseActivity : Activity() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     companion object {
-        val BG = Color.parseColor("#F7FAFD")
+        val BG = Color.parseColor("#F6F9FB")
         val SURFACE = Color.WHITE
-        val FG = Color.parseColor("#1B2333")
-        val MUTED = Color.parseColor("#55627A")
-        val LINE = Color.parseColor("#DCE6F2")
-        val ACCENT = Color.parseColor("#2F6FB5")
-        val ACCENT_SOFT = Color.parseColor("#E3EEFB")
-        val CALL = Color.parseColor("#12834A")
+        val FG = Color.parseColor("#1F2937")
+        val MUTED = Color.parseColor("#667180")
+        val LINE = Color.parseColor("#E3EAEF")
+        val ACCENT = Color.parseColor("#1F86D8")
+        val ACCENT_SOFT = Color.parseColor("#E5F2FB")
+        val CALL = Color.parseColor("#178A57")
         val DANGER = Color.parseColor("#BD3434")
-        val NAVY = Color.parseColor("#24599A")      // sky-blue header bands, tab bar and status bar
-        val NAVY2 = Color.parseColor("#3F7FC4")
-        val GOLD = Color.parseColor("#174A86")      // avatar on the header band
+        val NAVY = Color.parseColor("#14967E")      // header bands run teal → blue (NAVY → NAVY2); status bar
+        val NAVY2 = Color.parseColor("#1C75C9")     // tab bar
+        val GOLD = Color.parseColor("#0B5E8F")      // avatar on the header band
         val GOLD_HI = Color.parseColor("#FFFFFF")   // selected tab, highlights on the header band
-        val ON_NAVY = Color.parseColor("#DCE8F7")
+        val ON_NAVY = Color.parseColor("#E3F4F8")
         val CALL_SOFT = Color.parseColor("#E1F3E8")
         val WARN = Color.parseColor("#A86300")
         val AVATAR = intArrayOf(0xFF3A7BD5.toInt(), 0xFF12834A.toInt(), 0xFF946600.toInt(), 0xFF8A4FC4.toInt(),
@@ -67,9 +67,9 @@ open class BaseActivity : Activity() {
 
     fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    /** Inter, the same font as the website (res/font). */
-    val regularFont: Typeface by lazy { try { resources.getFont(R.font.inter_regular) } catch (e: Exception) { Typeface.DEFAULT } }
-    val boldFont: Typeface by lazy { try { resources.getFont(R.font.inter_semibold) } catch (e: Exception) { Typeface.DEFAULT_BOLD } }
+    /** DM Sans, the same font as the website (res/font). */
+    val regularFont: Typeface by lazy { try { resources.getFont(R.font.dm_sans_regular) } catch (e: Exception) { Typeface.DEFAULT } }
+    val boldFont: Typeface by lazy { try { resources.getFont(R.font.dm_sans_semibold) } catch (e: Exception) { Typeface.DEFAULT_BOLD } }
 
     fun <T> io(work: suspend () -> T, done: (T) -> Unit, failed: (Exception) -> Unit = { toast(it.message ?: "Something went wrong") }) {
         scope.launch {
@@ -191,7 +191,7 @@ open class BaseActivity : Activity() {
 
     /** Bottom tab bar: (key, label, icon). */
     fun bottomNav(items: List<Triple<String, String, Int>>, current: String, badges: Map<String, Int> = emptyMap(), onPick: (String) -> Unit): LinearLayout = row().apply {
-        setBackgroundColor(NAVY); setPadding(dp(6), dp(6), dp(6), dp(8)); elevation = dp(8).toFloat()
+        setBackgroundColor(NAVY2); setPadding(dp(6), dp(6), dp(6), dp(8)); elevation = dp(8).toFloat()
         for ((key, label, res) in items) {
             val on = key == current
             val cell = LinearLayout(this@BaseActivity).apply {
@@ -220,7 +220,7 @@ open class BaseActivity : Activity() {
         val sv = ScrollView(this).apply { setBackgroundColor(BG); isFillViewport = true; addView(content) }
         root.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         if (bottom != null) root.addView(bottom, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        window.navigationBarColor = if (bottom != null) NAVY else Color.WHITE
+        window.navigationBarColor = if (bottom != null) NAVY2 else Color.WHITE
         setContentView(root)
         return content
     }
