@@ -493,8 +493,8 @@ const TPL_LANG={ta:'Tamil',te:'Telugu',en:'English',hi:'Hindi',kn:'Kannada',ml:'
 const TB_POSTER={Chennai:'msme-gac-chn.png',Vijayawada:'msme-gac-vjw.png',Hyderabad:'msme-gac-hyd.png',Mumbai:'msme-gaa-mumbai.png',Mysuru:'msme-gac-mysuru.png'};
 async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)return;const i=tbInfo(x);
   let tpls=S.annTpls;
-  if(!tpls){const {data,error}=await sb.from('wa_templates').select('id,name,language,params,body,header_type,header_url,status,account_id').order('name');if(error)return fail(error);
-    tpls=S.annTpls=(data||[]).filter(t=>!t.status||/approved|synced/i.test(t.status))}
+  if(!tpls){const {data,error}=await sb.from('wa_templates').select('id,name,language,params,body,header_type,header_url,status,account_id,unsupported').order('name');if(error)return fail(error);
+    tpls=S.annTpls=(data||[]).filter(t=>(!t.status||/approved|synced/i.test(t.status))&&!t.unsupported)}
   if(!tpls.length)return toast('No approved WhatsApp templates yet. Sync them in Settings → WhatsApp.');
   const lang=TB_LANG[i.city]||'',code=Object.keys(TPL_LANG).find(k=>TPL_LANG[k]===lang);
   // the course's own announcement template (gac_batch_announce / gac_new_batch…) in the city's language, else English, else the seats
@@ -1665,7 +1665,7 @@ async function waLibLoad(sel){const box=$('#waLib');if(!box)return;
     :'<p class="small muted">No files yet. Upload the brochure below; it stays here for everyone.</p>'}
 function waTemplateModal(){
   const accId=$('#waAcc')?.value||S.wa.sendAcc;const acc=S.wa.accounts.find(a=>a.id===accId);const l=S.wa.threadLead;
-  const list=S.wa.templates.filter(t=>t.account_id===accId&&!/REJECTED|DISABLED|PAUSED/i.test(t.status));
+  const list=S.wa.templates.filter(t=>t.account_id===accId&&!/REJECTED|DISABLED|PAUSED/i.test(t.status)&&!t.unsupported);   // not carousels Dialpro can't send
   if(!list.length)return modal(`<h2>No templates yet</h2><p class="muted">${acc&&(acc.provider==='meta'||acc.provider==='twilio')?'Create and get templates approved in your provider, then press “Sync templates” in Settings → WhatsApp.':'Add message templates for this number in Settings → WhatsApp.'}</p>`);
   modal(`<h2>Send a template</h2><label class="field" style="margin-top:12px"><span>Template</span><select class="input" id="tplSel">${list.map(t=>opt(t.id,`${t.name} (${t.language})${t.status&&t.status!=='APPROVED'?' · '+t.status:''}`)).join('')}</select></label><div id="tplBody" style="margin-top:12px"></div><div class="row" style="margin-top:12px"><button class="btn primary" data-act="waTplSend">Send template</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
   const draw=()=>{const t=list.find(x=>x.id===$('#tplSel').value);const n=t.params||0;const first=(l?.name||'').split(' ')[0];
@@ -1757,7 +1757,7 @@ function waTemplatesModal(id){
   const manual=a.provider==='custom'||a.provider==='qr',canSync=!manual||(a.provider==='custom'&&/api\.interakt\.ai/i.test(a.config?.url||''));
   modal(`<h2>Templates · ${esc(a.name)}</h2>${manual?'<p class="small muted">Add the templates approved with your provider (or, for your own WhatsApp, ready-made messages). Use {{1}}, {{2}} for values filled in when sending.</p>':'<p class="small muted">Templates are created and approved in your provider. Press Sync to fetch the latest.</p>'}
     <div class="row" style="margin:10px 0">${canSync?`<button class="btn primary sm" data-act="waSync" data-id="${id}">Sync approved templates from ${a.provider==='custom'?'Interakt':'the provider'}</button>`:''}</div>
-    <div class="list">${list.map(t=>`<div class="li" style="align-items:flex-start"><div class="grow"><b>${esc(t.name)}</b> <span class="small muted">${esc(t.language)} · ${esc(t.status)}${t.category?' · '+esc(t.category):''}${t.header_type?' · '+esc(t.header_type)+' header':''}</span><div class="small" style="white-space:pre-wrap">${esc(t.body)}</div></div><button class="btn sm ghost" data-act="waTplDel" data-id="${t.id}" data-v="${id}" aria-label="Delete">${ic('x')}</button></div>`).join('')||'<p class="muted small">No templates yet.</p>'}</div>
+    <div class="list">${list.map(t=>`<div class="li" style="align-items:flex-start"><div class="grow"><b>${esc(t.name)}</b> <span class="small muted">${esc(t.language)} · ${esc(t.status)}${t.category?' · '+esc(t.category):''}${t.header_type?' · '+esc(t.header_type)+' header':''}</span>${t.unsupported?`<div class="small" style="color:#b42318;margin:2px 0"><b>Can't be sent from Dialpro.</b> ${esc(t.unsupported)}</div>`:''}<div class="small" style="white-space:pre-wrap">${esc(t.body)}</div></div><button class="btn sm ghost" data-act="waTplDel" data-id="${t.id}" data-v="${id}" aria-label="Delete">${ic('x')}</button></div>`).join('')||'<p class="muted small">No templates yet.</p>'}</div>
     ${manual?`<h3 style="margin-top:16px">Add a template</h3><div class="grid2" style="margin-top:8px"><label class="field"><span>Template name</span><input class="input mono" id="ntName" placeholder="e.g. followup_1"></label><label class="field"><span>Language code</span><input class="input mono" id="ntLang" value="en"></label></div>
       <label class="field" style="margin-top:8px"><span>Message</span><textarea class="input" id="ntBody" rows="3" placeholder="Hi {{1}}, thanks for your interest in {{2}}."></textarea></label>
       <div class="grid2" style="margin-top:8px"><label class="field"><span>Header</span><select class="input" id="ntHType">${opt('','None (or text)','')}${opt('image','Image','')}${opt('video','Video','')}${opt('document','Document (PDF)','')}</select></label><label class="field"><span>Header file link</span><input class="input mono" id="ntHUrl" placeholder="https://… (public link to the image, video or PDF)"></label></div>
@@ -1820,7 +1820,7 @@ async function nuSettings(){
         <div class="list" style="max-width:760px">${cs.map(c=>`<div class="li" style="flex-direction:column;align-items:stretch"><b>${esc(c.name)}</b><div class="grid2" style="margin-top:6px">${sts.map(x=>`<label class="field"><span>“${esc(x.name)}”</span><select class="input" data-sp="autoMsg.campStages.${c.id}.${esc(x.id)}">${opt('','— same as above —',d.autoMsg.campStages[c.id][x.id]||'')}${S.nu.seqs.map(q=>opt(q.id,q.name+(q.active?'':' (off)'),d.autoMsg.campStages[c.id][x.id]||'')).join('')}</select></label>`).join('')}</div></div>`).join('')}</div>`})()}
       <p class="small muted">Moving a lead to a stage with a message also puts a call in the owner's follow-ups for tomorrow 11 am. Press <b>Save changes</b> at the top after choosing.</p>`})()}</div>`;
 }
-function nuStepRow(st,i,accId){const tpls=S.wa.templates.filter(t=>t.account_id===accId&&!/REJECTED|DISABLED|PAUSED/i.test(t.status));const t=tpls.find(x=>x.id===st.template_id);
+function nuStepRow(st,i,accId){const tpls=S.wa.templates.filter(t=>t.account_id===accId&&!/REJECTED|DISABLED|PAUSED/i.test(t.status)&&(!t.unsupported||t.id===st.template_id));const t=tpls.find(x=>x.id===st.template_id);
   return `<div class="nu-step" data-i="${i}" style="border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:end">
     <label class="field"><span>Day</span><input class="input nuDay" type="number" min="0" max="365" value="${esc(st.day??0)}"></label>
     <label class="field"><span>Template</span><select class="input nuTpl">${opt('','— pick —',st.template_id||'')}${tpls.map(x=>opt(x.id,`${x.name} (${x.language})`,st.template_id||'')).join('')}</select></label>
