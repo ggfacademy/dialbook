@@ -1605,7 +1605,8 @@ V.wa={mount(){
 }};
 
 async function waThread(rv,keepComposer){
-  const id=S.wa.lead;const [lr,mr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('wa_messages').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(300)]);
+  const id=S.wa.lead;const [lr,mr,ar]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('wa_messages').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(300),
+    sb.from('activities').select('text,created_at').eq('lead_id',id).like('text','Came from an ad%').order('created_at',{ascending:false}).limit(1)]);
   if(rv!==S.rv||S.wa.lead!==id)return;const th=$('#waThread');if(!th)return;
   const l=lr.data;if(!l){th.innerHTML='<div class="empty" style="margin:16px">This lead is not available to you.</div>';return}
   const msgs=(mr.data||[]).reverse();const lastIn=[...msgs].reverse().find(m=>m.direction==='in')?.created_at;
@@ -1617,12 +1618,15 @@ async function waThread(rv,keepComposer){
     return sep+`<div class="bub ${m.direction}"><div class="bub-in">${m.template_name?`<span class="tag" style="margin-bottom:4px">Template · ${esc(m.template_name)}</span><br>`:''}<span class="bub-t">${esc(m.body)||'<i>(empty)</i>'}</span>${m.error?waErrHTML(m.error):''}
     <div class="bub-meta" title="${esc((a?a.name+' · ':'')+fmtDT(m.created_at))}">${m.direction==='out'?esc(m.sender_id?nameOf(m.sender_id).split(' ')[0]:'Automatic')+' · ':''}${esc(dd.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} ${m.direction==='out'?tick(m.status):''}</div></div></div>`}).join('')||'<p class="muted small" style="text-align:center">No messages yet. Say hello, or send an approved template.</p>';
   const needT=waNeedsTemplate(acc,lastIn);
+  // the Facebook/Instagram ad the chat came from ("Hello! Can I get more info on this?" says nothing by itself)
+  const adTxt=ar?.data?.[0]?.text||'',adBody=((adTxt.match(/ body: (.*?)(?: · (?:headline|media_type|image_url|video_url):|$)/s)||[])[1]||(adTxt.match(/ headline: (.*?)(?: · |$)/s)||[])[1]||'').split('\n').map(x=>x.trim()).filter(Boolean)[0]||'';
+  const adNote=adTxt?`<div class="wa-adnote">📣 Came from a Facebook/Instagram ad${adBody?`: “${esc(adBody.slice(0,140))}”`:''}${camp(l.campaign_id)?`<br>Program: <b>${esc(camp(l.campaign_id).name)}</b>`:'<br><b>Program not known: ask which training and which city.</b>'}</div>`:'';
   if(!keepComposer||!$('#waMsgs')){
-    th.innerHTML=`<div class="wa-head"><button class="btn sm ghost wa-back" data-act="waBack" aria-label="Back to chats">‹</button>${avatar(l.name||l.phone)}<div class="grow" style="min-width:0"><div class="wa-hname"><b>${esc(l.name||'Unnamed')}</b>${stagePill(l.stage)}<span id="waWin"></span></div><div class="small muted wa-hsub">${esc(l.phone)}${camp(l.campaign_id)?' · '+esc(camp(l.campaign_id).name):''}${isMgr()&&l.assigned_to?' · '+esc(nameOf(l.assigned_to)):''}</div></div><button class="btn sm" data-act="lead" data-id="${l.id}">${ic('leads')}<span class="hide-sm">Open lead</span></button><a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a></div>
+    th.innerHTML=`<div class="wa-head"><button class="btn sm ghost wa-back" data-act="waBack" aria-label="Back to chats">‹</button>${avatar(l.name||l.phone)}<div class="grow" style="min-width:0"><div class="wa-hname"><b>${esc(l.name||'Unnamed')}</b>${stagePill(l.stage)}<span id="waWin"></span></div><div class="small muted wa-hsub">${esc(l.phone)}${camp(l.campaign_id)?' · '+esc(camp(l.campaign_id).name):' · <b class="wa-noprog">Program not known: ask which training and city</b>'}${isMgr()&&l.assigned_to?' · '+esc(nameOf(l.assigned_to)):''}</div></div><button class="btn sm" data-act="lead" data-id="${l.id}">${ic('leads')}<span class="hide-sm">Open lead</span></button><a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a></div>
       <div class="wa-msgs" id="waMsgs"></div>
       <div class="wa-comp" id="waComp"></div>`;
   }
-  $('#waMsgs').innerHTML=bubbles;$('#waMsgs').scrollTop=$('#waMsgs').scrollHeight;
+  $('#waMsgs').innerHTML=adNote+bubbles;$('#waMsgs').scrollTop=$('#waMsgs').scrollHeight;
   const win=$('#waWin');if(win){const left=lastIn?ts(lastIn)+DAY-now():0;win.innerHTML=!acc||acc.provider==='qr'?'':left>0?`<span class="wa-win ok" title="Free messages are allowed until ${esc(fmtDT(ts(lastIn)+DAY))}">Reply window · ${left>36e5?Math.floor(left/36e5)+'h':Math.max(1,Math.round(left/6e4))+'m'} left</span>`:'<span class="wa-win tpl" title="The customer has not messaged in the last 24 hours">Template only</span>'}
   const comp=$('#waComp');const typed=$('#waText')?.value||'';
   comp.innerHTML=usable.length?`<div class="wa-tbar"><label class="wa-from"><span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,`${a.name} · ${a.provider==='qr'?'own WhatsApp':PROV[a.provider]}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Open in the WhatsApp app">↗<span> Open in WhatsApp app</span></a></div>
