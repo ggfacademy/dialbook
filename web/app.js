@@ -534,7 +534,7 @@ const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
   const def=n===1?[`the ${course}${A.i.city?' in '+A.i.city:''} on ${A.dates}`]:[A.i.city||'',A.dates,A.venue,d.timing||'',d.fee||''];
-  const hdr=t.header_type&&t.header_type!=='image'?t.header_url||'':t.header_type?(TB_POSTER[A.i.city]?`https://ggfacademy.github.io/dialbook/media/${TB_POSTER[A.i.city]}`:t.header_url||''):'';   // image: the city's batch poster
+  const hdr=t.header_type&&t.header_type!=='image'?t.header_url||'':t.header_type?(A.x.poster_url||(TB_POSTER[A.i.city]?`https://ggfacademy.github.io/dialbook/media/${TB_POSTER[A.i.city]}`:t.header_url||'')):'';   // image: this batch's poster, else the city's
   $('#annVals').innerHTML=`${n?`<div class="grid2" style="margin-top:12px">${Array.from({length:n},(_,k)=>`<label class="field"><span>Value {{${k+2}}}</span><input class="input annP" value="${esc(String(def[k]??'').replace(/\s*\n\s*/g,', '))}"></label>`).join('')}</div>`:''}
     ${t.header_type?`<label class="field" style="margin-top:12px"><span>${esc(t.header_type)} link (https)</span><input class="input" id="annHdr" value="${esc(hdr)}"></label>`:''}
     ${t.header_type==='image'?`<div class="row" style="gap:8px;margin-top:6px"><label class="btn sm">${ic('up')}Upload your ad design (JPG or PNG)<input type="file" id="annUp" accept="image/jpeg,image/png" hidden></label><span class="small muted" id="annUpMsg">Up to 5 MB. It is sent as the message's picture.</span></div>`
@@ -574,6 +574,19 @@ document.addEventListener('click',async e=>{
   if(a==='annGo')arm(t,async()=>{t.disabled=true;try{const x=await rpc('batch_announce_send',{...r.f,p_params:r.params,p_header:r.header,p_per_day:r.per,p_limit:r.limit});closeModal();
       toast(x.added?`${x.added} queued${r.f.p_again?' (reminder)':''} (${x.leads} leads + ${x.contacts} old contacts): ${x.per_day} a day over ${x.days} day${x.days>1?'s':''}`:'No one new to send to');if(S.view==='training')V.training.load()}
     catch(er){fail(missing(er))}finally{t.disabled=false}},'Click again to start sending')});
+// A batch's poster: shown to new enquiries of that program in their first WhatsApp message (supabase/welcome-pack.sql)
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbPoster]');if(!t)return;const uid=t.dataset.v;
+  const inp=document.createElement('input');inp.type='file';inp.accept='image/jpeg,image/png';
+  inp.onchange=async()=>{const f=inp.files[0];if(!f)return;
+    if(!/^image\/(jpeg|png)$/.test(f.type))return toast('Choose a JPG or PNG picture');
+    if(f.size>5*1024*1024)return toast('That picture is bigger than 5 MB. WhatsApp allows up to 5 MB.');
+    t.disabled=true;t.textContent='Uploading…';
+    try{const path=Date.now()+'-poster-'+f.name.replace(/[^\w.\-]+/g,'_').slice(-60);
+      const {error}=await sb.storage.from('wa-media').upload(path,f,{contentType:f.type,upsert:false});if(error)throw error;
+      await rpc('training_batch_poster',{p_uid:uid,p_url:sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl});
+      toast('Poster saved. New enquiries for this batch get it in their first WhatsApp message.');if(S.view==='training')V.training.load()}
+    catch(er){fail(/training_batch_poster/.test(er?.message||'')?{message:'Run supabase/welcome-pack.sql in Supabase first.'}:er);t.disabled=false;t.textContent='🖼️ Add batch poster'}};
+  inp.click()});
 V.training={mount(){
   return head('Training calendar','Upcoming batches from the training Google Calendar, for everyone to see while talking to leads.',isAdmin()?`<button class="btn" data-act="tbLink">${ic('cal')}Calendar link</button>`:'')+`<div id="vb">${loadingHTML}</div>`;
 },async load(){
@@ -596,7 +609,7 @@ V.training={mount(){
       <div class="small muted">${esc(tbFmt(x.starts,x.ends))} · ${days} day${days>1?'s':''}${i.camp&&cDet(i.camp).timing?' · '+esc(cDet(i.camp).timing):''}</div>
       ${x.location||(i.camp&&cDet(i.camp).venue)?`<div class="small">📍 ${esc(x.location||cDet(i.camp).venue)}</div>`:''}
       <div class="small muted">Google Calendar: “${esc(x.title)}”</div></div>
-      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce or remind</button>`:''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting</span>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
+      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce or remind</button>`:''}${isMgr()&&e>=t0?(x.poster_url?`<span class="tb-poster"><a href="${esc(x.poster_url)}" target="_blank" rel="noopener"><img src="${esc(x.poster_url)}" alt="Batch poster" loading="lazy"></a><button class="btn sm ghost" data-act="tbPoster" data-v="${esc(x.uid)}">Change poster</button></span>`:`<button class="btn sm" data-act="tbPoster" data-v="${esc(x.uid)}">🖼️ Add batch poster</button>`):''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting</span>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
   // three months at a glance
   const months=[0,1,2].map(k=>{const f=new Date(new Date(t0).getFullYear(),new Date(t0).getMonth()+k,1);const y=f.getFullYear(),m=f.getMonth(),dn=new Date(y,m+1,0).getDate(),lead=(f.getDay()+6)%7;
     let cells='';for(let i=0;i<lead;i++)cells+='<i></i>';
@@ -1580,6 +1593,12 @@ function waErrHTML(err){const e=String(err||'');let why='The provider did not ac
   else if(/param|variable|placeholder/i.test(e))why='The template values do not match the template (number of {{1}}, {{2}}… values).';
   else if(/unauth|token|api key|401|403/i.test(e))why='The WhatsApp provider rejected the API key. Check Settings → WhatsApp.';
   return `<div class="wa-err"><b>⚠ Not delivered</b><span>${esc(why)}</span><details><summary>Details</summary>${esc(e)}</details></div>`}
+// A message's text, or for a picture / video sent as a file ("📎 name, caption, link") the picture itself
+function waBodyHTML(m){const b=String(m.body||''),url=(m.media_type==='image'||m.media_type==='video')?(b.match(/https:\/\/\S+/g)||[]).pop():'';
+  if(!url)return `<span class="bub-t">${esc(b)||'<i>(empty)</i>'}</span>`;
+  const cap=b.split('\n').filter(x=>!x.startsWith('📎')&&x.trim()!==url).join('\n').trim(),name=(b.match(/^📎 (.+)$/m)||[])[1]||'';
+  return (m.media_type==='image'?`<a href="${esc(url)}" target="_blank" rel="noopener" title="Open full size"><img class="bub-img" src="${esc(url)}" alt="${esc(name||'Picture')}" loading="lazy"></a>`
+    :`<video class="bub-img" src="${esc(url)}" controls preload="metadata"></video>`)+(cap?`<span class="bub-t">${esc(cap)}</span>`:'')}
 function tick(s){return s==='read'?'<span title="Read" style="color:var(--accent)">✓✓</span>':s==='delivered'?'<span title="Delivered">✓✓</span>':s==='failed'?'<span title="Not sent" class="prio-hot">!</span>':s==='queued'?'<span title="Sending">…</span>':'<span title="Sent">✓</span>'}
 function fmtWhen(t){t=ts(t);if(!t)return'';return sod(t)===sod(now())?new Date(t).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):fmtD(t)}
 
@@ -1615,7 +1634,7 @@ async function waThread(rv,keepComposer){
   const acc=S.wa.accounts.find(a=>a.id===S.wa.sendAcc);
   let lastDay='';const bubbles=msgs.map(m=>{const a=S.wa.accounts.find(x=>x.id===m.account_id);const dd=new Date(ts(m.created_at));const day=dd.toDateString();
     const sep=day!==lastDay?`<div class="wa-day"><span>${esc(day===new Date().toDateString()?'Today':day===new Date(now()-DAY).toDateString()?'Yesterday':dd.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}))}</span></div>`:'';lastDay=day;
-    return sep+`<div class="bub ${m.direction}"><div class="bub-in">${m.template_name?`<span class="tag" style="margin-bottom:4px">Template · ${esc(m.template_name)}</span><br>`:''}<span class="bub-t">${esc(m.body)||'<i>(empty)</i>'}</span>${m.error?waErrHTML(m.error):''}
+    return sep+`<div class="bub ${m.direction}"><div class="bub-in">${m.template_name?`<span class="tag" style="margin-bottom:4px">Template · ${esc(m.template_name)}</span><br>`:''}${waBodyHTML(m)}${m.error?waErrHTML(m.error):''}
     <div class="bub-meta" title="${esc((a?a.name+' · ':'')+fmtDT(m.created_at))}">${m.direction==='out'?esc(m.sender_id?nameOf(m.sender_id).split(' ')[0]:'Automatic')+' · ':''}${esc(dd.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} ${m.direction==='out'?tick(m.status):''}</div></div></div>`}).join('')||'<p class="muted small" style="text-align:center">No messages yet. Say hello, or send an approved template.</p>';
   const needT=waNeedsTemplate(acc,lastIn);
   // the Facebook/Instagram ad the chat came from ("Hello! Can I get more info on this?" says nothing by itself)
@@ -1627,6 +1646,7 @@ async function waThread(rv,keepComposer){
       <div class="wa-comp" id="waComp"></div>`;
   }
   $('#waMsgs').innerHTML=adNote+bubbles;$('#waMsgs').scrollTop=$('#waMsgs').scrollHeight;
+  $$('#waMsgs .bub-img').forEach(im=>im.addEventListener(im.tagName==='IMG'?'load':'loadedmetadata',()=>{const b=$('#waMsgs');if(b)b.scrollTop=b.scrollHeight},{once:true}));
   const win=$('#waWin');if(win){const left=lastIn?ts(lastIn)+DAY-now():0;win.innerHTML=!acc||acc.provider==='qr'?'':left>0?`<span class="wa-win ok" title="Free messages are allowed until ${esc(fmtDT(ts(lastIn)+DAY))}">Reply window · ${left>36e5?Math.floor(left/36e5)+'h':Math.max(1,Math.round(left/6e4))+'m'} left</span>`:'<span class="wa-win tpl" title="The customer has not messaged in the last 24 hours">Template only</span>'}
   const comp=$('#waComp');const typed=$('#waText')?.value||'';
   comp.innerHTML=usable.length?`<div class="wa-tbar"><label class="wa-from"><span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,`${a.name} · ${a.provider==='qr'?'own WhatsApp':PROV[a.provider]}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Open in the WhatsApp app">↗<span> Open in WhatsApp app</span></a></div>
