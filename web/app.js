@@ -501,20 +501,25 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
   const pre=i.kind==='gaa'?'gaa_':'gac_',nb=t=>/new_batch/i.test(t.name)&&t.name.toLowerCase().startsWith(pre);
   const pick=tpls.find(t=>nb(t)&&t.language===code)||tpls.find(t=>nb(t)&&t.language==='en')||tpls.find(t=>t.name===(i.kind==='gaa'?'gaa_seat':'gac_seats')&&t.language==='en')||tpls[0];
   S.ann={uid,x,i,venue:String(x.location||(i.camp&&cDet(i.camp).venue)||'').replace(/\s*\n\s*/g,', ').replace(/,\s*,/g,','),dates:tbFmt(x.starts,x.ends)};
-  modal(`<h2>Announce this batch to old contacts</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) in daily batches, between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets this announcement once; anyone who replies comes into the Pipeline for a call.</p>
+  modal(`<h2>Announce this batch to old contacts</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) and, if you choose, the leads of a period, in daily batches between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets this announcement once; anyone who replies comes into the Pipeline for a call.</p>
   <div id="annForm"><label class="field"><span>WhatsApp template</span><select class="input" id="annTpl">${tpls.map(t=>opt(t.id,`${t.name} (${TPL_LANG[t.language]||t.language})`,pick.id)).join('')}</select></label>
   <div id="annVals"></div>
-  <div class="grid2" style="margin-top:12px"><label class="field"><span>Send to contacts who speak</span><select class="input" id="annLang">${langOpts(lang,'Any language')}</select></label>
+  <div class="field" style="margin-top:14px"><span>Who gets it</span>
+    <label class="row" style="gap:8px"><input type="checkbox" id="annC" checked>Old contact list (old data kept for messages)</label>
+    <label class="row" style="gap:8px"><input type="checkbox" id="annL">Leads that came in between</label>
+    <div class="row" style="gap:8px;padding-left:26px"><input class="input" type="date" id="annFrom" value="${toDateInput(sod(now())-90*DAY)}" max="${toDateInput(now())}" style="width:auto" disabled><span>and</span><input class="input" type="date" id="annTo" value="${toDateInput(now())}" max="${toDateInput(now())}" style="width:auto" disabled></div>
+    <div class="small muted" style="padding-left:26px">Open leads only: Converted and Lost leads are left out. Leads with no language saved are included only when Language is “Any language”.</div></div>
+  <div class="grid2" style="margin-top:12px"><label class="field"><span>Language</span><select class="input" id="annLang">${langOpts(lang,'Any language')}</select></label>
   <label class="field"><span>City contains</span><input class="input" id="annCity" placeholder="blank = any city"></label>
-  <label class="field"><span>Program of the contacts</span><select class="input" id="annCamp">${campOpts('','Any program')}</select></label>
+  <label class="field"><span>Program</span><select class="input" id="annCamp">${campOpts('','Any program')}</select></label>
   <label class="field"><span>Tag</span><input class="input" id="annTag" placeholder="blank = any"></label>
-  <label class="field"><span>Numbers per day</span><input class="input" type="number" id="annPer" min="10" max="5000" value="250"></label>
-  <label class="field"><span>Most numbers in total</span><input class="input" type="number" id="annMax" min="0" placeholder="blank = all that match"></label></div>
+  <label class="field"><span>Messages per day</span><input class="input" type="number" id="annPer" min="10" max="5000" value="250"></label>
+  <label class="field"><span>Most messages in total</span><input class="input" type="number" id="annMax" min="0" placeholder="blank = everyone who matches"></label></div>
   <p class="small muted">Every message is a paid marketing message in Interakt, so check the wallet balance first. Start with about 250 a day: if many people block or report the messages, Meta lowers the number's sending limit.</p>
   <div id="annMsg" class="small" style="margin:8px 0"></div>
   <div class="row"><button class="btn" data-act="annCount">Count numbers</button><button class="btn primary" data-act="annGo">${ic('send')}Start sending</button><button class="btn ghost" data-act="closeMd">Cancel</button></div></div>`);
   annVals();$('#annTpl').onchange=annVals;
-  $('#annForm').addEventListener('input',e=>{if(e.target.matches('.annP,#annHdr'))annPrev();else $('#annMsg').textContent=''})}
+  $('#annForm').addEventListener('input',e=>{if(e.target.matches('.annP,#annHdr'))return annPrev();if(e.target.id==='annL')$('#annFrom').disabled=$('#annTo').disabled=!e.target.checked;$('#annMsg').textContent=''})}
 const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
@@ -527,7 +532,10 @@ function annPrev(){const t=annTpl(),b=$('#annPrev');if(!t||!b)return;const ps=['
   b.innerHTML=`${t.header_type==='image'&&/^https:\/\//.test(h)?`<img src="${esc(h)}" alt="">`:t.header_type?`<div class="small muted">[${esc(t.header_type)}]</div>`:''}<div>${esc(String(t.body||t.name).replace(/\{\{(\d+)\}\}/g,(m,k)=>ps[k-1]||m))}</div>`}
 function annRead(){const t=annTpl();if(!t)return null;const per=Math.round(+$('#annPer').value||0);if(per<10){toast('Numbers per day: at least 10');return null}
   const vals=$$('.annP').map(x=>x.value.replace(/\|/g,'/').replace(/\s*\n\s*/g,', ').trim());if(vals.some(v=>!v)){toast('Fill in every value of the message');return null}
-  return {f:{p_uid:S.ann.uid,p_template:t.id,p_campaign:$('#annCamp').value||null,p_language:$('#annLang').value||'',p_city:$('#annCity').value.trim(),p_tag:$('#annTag').value.trim()},
+  const cts=$('#annC').checked,ld=$('#annL').checked;if(!cts&&!ld){toast('Choose the old contact list, leads from a period, or both');return null}
+  let from=null,to=null;if(ld){const a=$('#annFrom').value,b=$('#annTo').value;if(!a||!b){toast('Choose both dates for the leads');return null}
+    from=new Date(a+'T00:00:00').getTime();to=new Date(b+'T00:00:00').getTime()+DAY;if(to<=from){toast('The second date must be on or after the first');return null}}
+  return {f:{p_uid:S.ann.uid,p_template:t.id,p_contacts:cts,p_from:from?iso(from):null,p_to:to?iso(to):null,p_campaign:$('#annCamp').value||null,p_language:$('#annLang').value||'',p_city:$('#annCity').value.trim(),p_tag:$('#annTag').value.trim()},
     params:['{first_name}',...vals].join('|'),header:$('#annHdr')?.value.trim()||'',per,limit:Math.max(0,Math.round(+$('#annMax').value||0))}}
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,v=t.dataset.v;
@@ -535,11 +543,13 @@ document.addEventListener('click',async e=>{
   const missing=er=>/batch_announce/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er;
   if(a==='tbAnn')return tbAnnModal(v).catch(er=>fail(er));
   const r=annRead();if(!r)return;
-  if(a==='annCount'){t.disabled=true;try{const n=await rpc('batch_announce_preview',r.f);const tot=r.limit?Math.min(n,r.limit):n,days=Math.ceil(tot/r.per);
-      $('#annMsg').innerHTML=`<b>${tot.toLocaleString('en-IN')}</b> contact${tot===1?'':'s'} would get it${tot?` · ${days} day${days>1?'s':''} at ${r.per} a day`:''}.`}
+  if(a==='annCount'){t.disabled=true;try{const n=await rpc('batch_announce_preview',r.f),all=(n.contacts||0)+(n.leads||0),tot=r.limit?Math.min(all,r.limit):all,days=Math.ceil(tot/r.per);
+      const last=sod(now())+(Math.max(days,1)-1)*DAY,start=tbDay(S.ann.x.starts),left=Math.max(1,Math.round((start-sod(now()))/DAY)),L=x=>(+x||0).toLocaleString('en-IN');
+      $('#annMsg').innerHTML=`<b>${L(tot)}</b> would get it (${L(n.contacts)} old contacts + ${L(n.leads)} leads${r.limit&&all>tot?`, first ${L(tot)}`:''})${tot?` · ${days} day${days>1?'s':''} at ${L(r.per)} a day · last messages on ${esc(fmtD(last))}`:''}.`+
+        (tot&&last>=start?`<div class="prio-hot" style="margin-top:4px">⚠ That is after the batch starts (${esc(fmtD(start))}). To finish in time, set Messages per day to about ${L(Math.ceil(tot/left))}, if your WhatsApp sending limit allows.</div>`:'')}
     catch(er){fail(missing(er))}finally{t.disabled=false}return}
   if(a==='annGo')arm(t,async()=>{t.disabled=true;try{const x=await rpc('batch_announce_send',{...r.f,p_params:r.params,p_header:r.header,p_per_day:r.per,p_limit:r.limit});closeModal();
-      toast(x.added?`${x.added} contacts queued: ${x.per_day} a day over ${x.days} day${x.days>1?'s':''}`:'No new contacts to send to');if(S.view==='training')V.training.load()}
+      toast(x.added?`${x.added} queued (${x.leads} leads + ${x.contacts} old contacts): ${x.per_day} a day over ${x.days} day${x.days>1?'s':''}`:'No one new to send to');if(S.view==='training')V.training.load()}
     catch(er){fail(missing(er))}finally{t.disabled=false}},'Click again to start sending')});
 V.training={mount(){
   return head('Training calendar','Upcoming batches from the training Google Calendar, for everyone to see while talking to leads.',isAdmin()?`<button class="btn" data-act="tbLink">${ic('cal')}Calendar link</button>`:'')+`<div id="vb">${loadingHTML}</div>`;

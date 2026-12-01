@@ -1,4 +1,4 @@
--- Dialbook Pro – announce a new training batch to the old contact list (Training calendar → "Announce to old contacts").
+-- Dialbook Pro – announce a new training batch to the old contact list and/or the leads of a period (Training calendar → "Announce to old contacts").
 -- Run once in Supabase → SQL Editor. Safe to run again. Needs sales-tools.sql (contact list batches) and nurture.sql.
 --
 -- Each announcement is a one-message automatic-message sequence for one batch and one WhatsApp template
@@ -29,26 +29,55 @@ drop policy if exists ba_sel on public.batch_announcements;
 create policy ba_sel on public.batch_announcements for select to authenticated using (public.is_mgr());
 grant select on public.batch_announcements to authenticated;
 
--- How many contact-list numbers would get it (numbers that already got this announcement are not counted)
-create or replace function public.batch_announce_preview(p_uid text, p_template uuid, p_campaign uuid default null,
+-- Who gets it: the contact list (old data) and/or the leads that came in (were added or enquired again) between two dates.
+-- Leads: open ones only – Converted and Lost leads are left out. Everyone: not "do not contact", not already in a
+-- running sequence, and not already sent this announcement.
+drop function if exists public.batch_announce_preview(text, uuid, uuid, text, text, text);
+drop function if exists public.batch_announce_send(text, uuid, text, text, uuid, text, text, text, int, int);
+create or replace function public.batch_announce_pick(p_seq uuid, p_contacts boolean, p_from timestamptz, p_to timestamptz,
+  p_campaign uuid, p_language text, p_city text, p_tag text)
+returns table(id uuid, created_at timestamptz, is_contact boolean)
+language sql stable security definer set search_path = public as $$
+  select l.id, l.created_at, l.contact_only from public.leads l
+   where not l.dnd and coalesce(l.phone_key, '') <> '' and l.stage not in ('won', 'lost')
+     and ((p_contacts and l.contact_only)
+          or (p_from is not null and not l.contact_only
+              and ((l.created_at >= p_from and l.created_at < coalesce(p_to, now()))
+                   or (l.last_enquiry_at >= p_from and l.last_enquiry_at < coalesce(p_to, now())))))
+     and (p_campaign is null or l.campaign_id = p_campaign)
+     and (coalesce(p_language, '') = '' or lower(l.language) = lower(p_language))
+     and (coalesce(trim(p_city), '') = '' or l.city ilike '%' || trim(p_city) || '%')
+     and (coalesce(trim(p_tag), '') = '' or exists (select 1 from unnest(l.tags) t where lower(t) = lower(trim(p_tag))))
+     and not exists (select 1 from public.nurture_enrollments e where e.lead_id = l.id and (e.status = 'active' or e.sequence_id = p_seq))
+$$;
+revoke execute on function public.batch_announce_pick(uuid, boolean, timestamptz, timestamptz, uuid, text, text, text) from anon, authenticated, public;
+
+-- How many would get it: { contacts, leads }
+create or replace function public.batch_announce_preview(p_uid text, p_template uuid, p_contacts boolean default true,
+  p_from timestamptz default null, p_to timestamptz default null, p_campaign uuid default null,
   p_language text default '', p_city text default '', p_tag text default '')
-returns int language plpgsql stable security definer set search_path = public as $$
-declare seq uuid; n int;
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare seq uuid; r jsonb;
 begin
   if not public.is_mgr() then raise exception 'only managers can do this'; end if;
   select sequence_id into seq from public.batch_announcements where batch_uid = p_uid and template_id = p_template;
-  select count(*) into n from public.contact_batch_pick(seq, p_campaign, p_language, p_city, p_tag);
-  return n;
+  select jsonb_build_object('contacts', count(*) filter (where is_contact), 'leads', count(*) filter (where not is_contact)) into r
+    from public.batch_announce_pick(seq, p_contacts, p_from, p_to, p_campaign, p_language, p_city, p_tag);
+  return r;
 end $$;
 
--- Create (or update) the announcement and queue the numbers: the first p_per_day today, the next tomorrow, …
+-- Create (or update) the announcement and queue everyone: p_per_day messages today, the next p_per_day tomorrow from
+-- the start of sending hours, … (leads from the chosen period first, newest first; then the contact list).
 create or replace function public.batch_announce_send(p_uid text, p_template uuid, p_params text, p_header text default '',
+  p_contacts boolean default true, p_from timestamptz default null, p_to timestamptz default null,
   p_campaign uuid default null, p_language text default '', p_city text default '', p_tag text default '',
   p_per_day int default 250, p_limit int default 0)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare b public.training_batches; t public.wa_templates; a public.batch_announcements; seq uuid; r jsonb; step jsonb;
+declare b public.training_batches; t public.wa_templates; a public.batch_announcements; seq uuid; step jsonb;
+  per int := greatest(10, least(coalesce(p_per_day, 250), 5000)); n int; nl int; h int; tz text := 'Asia/Kolkata'; day0 timestamptz;
 begin
   if not public.is_mgr() then raise exception 'only managers can do this'; end if;
+  if not coalesce(p_contacts, false) and p_from is null then raise exception 'Choose the contact list, leads from a period, or both.'; end if;
   select * into b from public.training_batches where uid = p_uid;
   if not found then raise exception 'That batch is no longer in the training calendar.'; end if;
   select * into t from public.wa_templates where id = p_template;
@@ -67,18 +96,31 @@ begin
             true, false, null, t.account_id, false, false, jsonb_build_array(step))
     returning id into seq;
   else
-    -- the waiting numbers get the latest wording too
-    update public.nurture_sequences set steps = jsonb_build_array(step), active = true, account_id = t.account_id where id = seq;
+    update public.nurture_sequences set steps = jsonb_build_array(step), active = true, account_id = t.account_id where id = seq;   -- waiting numbers get the latest wording
   end if;
-  r := public.contact_batch_send(seq, p_campaign, p_language, p_city, p_tag, p_per_day, p_limit);
+  select coalesce(nullif(data->'nurture'->>'startHour', '')::int, 9) into h from public.settings where id = 1;
+  day0 := date_trunc('day', now() at time zone tz) at time zone tz;     -- today 00:00 India time
+  with pick as (
+    select id, is_contact, row_number() over (order by is_contact, created_at desc, id) - 1 rn
+      from public.batch_announce_pick(seq, p_contacts, p_from, p_to, p_campaign, p_language, p_city, p_tag)
+     order by is_contact, created_at desc, id
+     limit case when coalesce(p_limit, 0) > 0 then p_limit else null end
+  ), sched as (
+    select id, is_contact, case when rn / per = 0 then now() else day0 + (rn / per) * interval '1 day' + make_interval(hours => h) end t from pick
+  ), ins as (
+    insert into public.nurture_enrollments(sequence_id, lead_id, enrolled_at, next_at)
+    select seq, sched.id, sched.t, sched.t from sched
+    on conflict (sequence_id, lead_id) do nothing
+    returning lead_id
+  ) select count(*), count(*) filter (where not exists (select 1 from public.leads l where l.id = ins.lead_id and l.contact_only)) into n, nl from ins;
   insert into public.batch_announcements(batch_uid, template_id, sequence_id, params, header_url, filters, added, created_by)
   values (p_uid, p_template, seq, coalesce(p_params, ''), coalesce(btrim(p_header), ''),
-          jsonb_build_object('campaign', p_campaign, 'language', p_language, 'city', p_city, 'tag', p_tag, 'per_day', p_per_day, 'limit', p_limit),
-          coalesce((r->>'added')::int, 0), auth.uid())
+          jsonb_build_object('contacts', p_contacts, 'from', p_from, 'to', p_to, 'campaign', p_campaign, 'language', p_language,
+                             'city', p_city, 'tag', p_tag, 'per_day', per, 'limit', p_limit), n, auth.uid())
   on conflict (batch_uid, template_id) do update
     set sequence_id = excluded.sequence_id, params = excluded.params, header_url = excluded.header_url, filters = excluded.filters,
         added = public.batch_announcements.added + excluded.added, updated_at = now();
-  return r || jsonb_build_object('sequence_id', seq);
+  return jsonb_build_object('added', n, 'leads', nl, 'contacts', n - nl, 'per_day', per, 'days', ceil(n::numeric / per)::int, 'sequence_id', seq);
 end $$;
 
 -- For the Training calendar cards: per batch, how many numbers were queued, how many got it, how many still wait
@@ -92,11 +134,11 @@ language sql stable security definer set search_path = public as $$
    group by a.batch_uid
 $$;
 
-revoke execute on function public.batch_announce_preview(text, uuid, uuid, text, text, text) from anon, public;
-revoke execute on function public.batch_announce_send(text, uuid, text, text, uuid, text, text, text, int, int) from anon, public;
+revoke execute on function public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text) from anon, public;
+revoke execute on function public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int) from anon, public;
 revoke execute on function public.batch_announce_status() from anon, public;
-grant execute on function public.batch_announce_preview(text, uuid, uuid, text, text, text) to authenticated;
-grant execute on function public.batch_announce_send(text, uuid, text, text, uuid, text, text, text, int, int) to authenticated;
+grant execute on function public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text) to authenticated;
+grant execute on function public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int) to authenticated;
 grant execute on function public.batch_announce_status() to authenticated;
 
 notify pgrst, 'reload schema';
