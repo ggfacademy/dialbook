@@ -512,7 +512,8 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
     <div class="row" style="gap:8px;padding-left:26px"><input class="input" type="date" id="annFrom" value="${toDateInput(sod(now())-90*DAY)}" max="${toDateInput(now())}" style="width:auto" disabled><span>and</span><input class="input" type="date" id="annTo" value="${toDateInput(now())}" max="${toDateInput(now())}" style="width:auto" disabled></div>
     <div class="row" style="gap:6px;padding-left:26px">${[['30','Last 30 days'],['90','3 months'],['180','6 months'],['365','1 year'],['all','All time']].map(([v,l])=>`<button type="button" class="chip-toggle" data-act="annRange" data-v="${v}">${l}</button>`).join('')}</div>
     <label class="row" style="gap:8px;padding-left:26px;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="annLost" disabled style="margin-top:3px"><span>Include Lost leads too<br><span class="small muted">Not those lost as Wrong number, Asked not to be contacted, Personal number, Joined another institute or Already completed.</span></span></label>
-    <div class="small muted" style="padding-left:26px">Converted leads and “do not contact” numbers are never sent. Leads with no language saved are included only when Language is “Any language”.</div>
+    <label class="row" style="gap:8px;padding-left:26px;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="annBusy" disabled style="margin-top:3px"><span>Also leads already getting automatic WhatsApp follow-ups<br><span class="small muted">They get this message as well as their follow-ups.</span></span></label>
+    <div class="small muted" style="padding-left:26px">Converted leads and “do not contact” numbers are never sent. Leads with no language saved are always included. To reach one program's leads, choose it under Program below.</div>
     <label class="row" style="gap:8px;margin-top:8px;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="annAgain" style="margin-top:3px"><span><b>This is a reminder</b>: also send to people who already got this message for this batch</span></label></div>
   <div class="grid2" style="margin-top:12px"><label class="field"><span>Language</span><select class="input" id="annLang">${langOpts(lang,'Any language')}</select></label>
   <label class="field"><span>City contains</span><input class="input" id="annCity" placeholder="blank = any city"></label>
@@ -524,7 +525,11 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
   <div id="annMsg" class="small" style="margin:8px 0"></div>
   <div class="row"><button class="btn" data-act="annCount">Count numbers</button><button class="btn primary" data-act="annGo">${ic('send')}Start sending</button><button class="btn ghost" data-act="closeMd">Cancel</button></div></div>`);
   annVals();$('#annTpl').onchange=annVals;
-  $('#annForm').addEventListener('input',e=>{if(e.target.matches('.annP,#annHdr'))return annPrev();if(e.target.id==='annL')$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=!e.target.checked;$('#annMsg').textContent=''})}
+  $('#annForm').addEventListener('input',e=>{if(e.target.matches('.annP,#annHdr'))return annPrev();if(e.target.id==='annL')$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=$('#annBusy').disabled=!e.target.checked;$('#annMsg').textContent=''});
+  // a program's leads: the contact list has no program, so choosing one ticks the leads (all time, any language)
+  $('#annCamp').addEventListener('change',e=>{if(!e.target.value)return;const l=$('#annL');
+    if(!l.checked){l.checked=true;$('#annFrom').value='2000-01-01';$('#annTo').value=toDateInput(now());$$('[data-act=annRange]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v==='all'?'true':'false'))}
+    $('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=$('#annBusy').disabled=false;$('#annLang').value='';$('#annMsg').textContent=''})}
 const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
@@ -548,20 +553,22 @@ function annRead(){const t=annTpl();if(!t)return null;const per=Math.round(+$('#
   const cts=$('#annC').checked,ld=$('#annL').checked;if(!cts&&!ld){toast('Choose the old contact list, leads from a period, or both');return null}
   let from=null,to=null;if(ld){const a=$('#annFrom').value||'2000-01-01',b=$('#annTo').value;if(!a||!b){toast('Choose both dates for the leads');return null}
     from=new Date(a+'T00:00:00').getTime();to=new Date(b+'T00:00:00').getTime()+DAY;if(to<=from){toast('The second date must be on or after the first');return null}}
-  return {f:{p_uid:S.ann.uid,p_template:t.id,p_contacts:cts,p_from:from?iso(from):null,p_to:to?iso(to):null,p_campaign:$('#annCamp').value||null,p_language:$('#annLang').value||'',p_city:$('#annCity').value.trim(),p_tag:$('#annTag').value.trim(),p_lost:ld&&$('#annLost').checked,p_again:$('#annAgain').checked},
+  return {f:{p_uid:S.ann.uid,p_template:t.id,p_contacts:cts,p_from:from?iso(from):null,p_to:to?iso(to):null,p_campaign:$('#annCamp').value||null,p_language:$('#annLang').value||'',p_city:$('#annCity').value.trim(),p_tag:$('#annTag').value.trim(),p_lost:ld&&$('#annLost').checked,p_again:$('#annAgain').checked,p_busy:ld&&$('#annBusy').checked},
     params:['{first_name}',...vals].join('|'),header:$('#annHdr')?.value.trim()||'',per,limit:Math.max(0,Math.round(+$('#annMax').value||0))}}
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,v=t.dataset.v;
   if(a!=='tbAnn'&&!a.startsWith('ann'))return;
   const missing=er=>/batch_announce/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er;
   if(a==='tbAnn')return tbAnnModal(v).catch(er=>fail(er));
-  if(a==='annRange'){const l=$('#annL');l.checked=true;$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=false;
+  if(a==='annRange'){const l=$('#annL');l.checked=true;$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=$('#annBusy').disabled=false;
     $('#annFrom').value=v==='all'?'2000-01-01':toDateInput(sod(now())-(+v)*DAY);$('#annTo').value=toDateInput(now());$('#annMsg').textContent='';
     $$('[data-act=annRange]').forEach(b=>b.setAttribute('aria-pressed',b===t?'true':'false'));return}
   const r=annRead();if(!r)return;
   if(a==='annCount'){t.disabled=true;try{const n=await rpc('batch_announce_preview',r.f),all=(n.contacts||0)+(n.leads||0),tot=r.limit?Math.min(all,r.limit):all,days=Math.ceil(tot/r.per);
       const last=sod(now())+(Math.max(days,1)-1)*DAY,start=tbDay(S.ann.x.starts),left=Math.max(1,Math.round((start-sod(now()))/DAY)),L=x=>(+x||0).toLocaleString('en-IN');
       $('#annMsg').innerHTML=`<b>${L(tot)}</b> would get it (${L(n.contacts)} old contacts + ${L(n.leads)} leads${n.lost?`, of which ${L(n.lost)} Lost`:''}${r.limit&&all>tot?`; first ${L(tot)} only`:''})${tot?` · ${days} day${days>1?'s':''} at ${L(r.per)} a day · last messages on ${esc(fmtD(last))}`:''}.`+
+        (n.busy?`<div class="small" style="margin-top:4px">${L(n.busy)} more lead${n.busy>1?'s are':' is'} left out because ${n.busy>1?'they are':'it is'} already getting automatic WhatsApp follow-ups. Tick “Also leads already getting automatic WhatsApp follow-ups” to include them.</div>`:'')+
+        (!tot&&!n.busy?`<div class="small muted" style="margin-top:4px">No one matches. To reach a program's leads, choose the Program (this ticks “Existing leads”, All time and Any language), then count again.</div>`:'')+
         (tot&&last>=start?`<div class="prio-hot" style="margin-top:4px">⚠ That is after the batch starts (${esc(fmtD(start))}). To finish in time, set Messages per day to about ${L(Math.ceil(tot/left))}, if your WhatsApp sending limit allows.</div>`:'')}
     catch(er){fail(missing(er))}finally{t.disabled=false}return}
   if(a==='annGo')arm(t,async()=>{t.disabled=true;try{const x=await rpc('batch_announce_send',{...r.f,p_params:r.params,p_header:r.header,p_per_day:r.per,p_limit:r.limit});closeModal();
