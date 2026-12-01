@@ -497,8 +497,10 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
     tpls=S.annTpls=(data||[]).filter(t=>!t.status||/approved|synced/i.test(t.status))}
   if(!tpls.length)return toast('No approved WhatsApp templates yet. Sync them in Settings → WhatsApp.');
   const lang=TB_LANG[i.city]||'',code=Object.keys(TPL_LANG).find(k=>TPL_LANG[k]===lang);
-  // the course's own "new batch" template (gac_new_batch / gaa_new_batch) in the city's language, else English, else the seats message
-  const pre=i.kind==='gaa'?'gaa_':'gac_',nb=t=>/new_batch/i.test(t.name)&&t.name.toLowerCase().startsWith(pre);
+  // the course's own announcement template (gac_batch_announce / gac_new_batch…) in the city's language, else English, else the seats
+  // message. Only templates with one picture at the top: carousel templates (cards) come through the sync without a header and
+  // WhatsApp refuses them when Dialpro sends them (error 132012).
+  const pre=i.kind==='gaa'?'gaa_':'gac_',nb=t=>/new_batch|batch_announce/i.test(t.name)&&t.name.toLowerCase().startsWith(pre)&&t.header_type==='image';
   const pick=tpls.find(t=>nb(t)&&t.language===code)||tpls.find(t=>nb(t)&&t.language==='en')||tpls.find(t=>t.name===(i.kind==='gaa'?'gaa_seat':'gac_seats')&&t.language==='en')||tpls[0];
   S.ann={uid,x,i,venue:String(x.location||(i.camp&&cDet(i.camp).venue)||'').replace(/\s*\n\s*/g,', ').replace(/,\s*,/g,','),dates:tbFmt(x.starts,x.ends)};
   modal(`<h2>Announce or remind on WhatsApp</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) and, if you choose, the leads of a period, in daily batches between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets it once, unless you tick “This is a reminder”. Anyone who replies comes into the Pipeline for a call. Only admins and managers can send this.</p>
@@ -531,7 +533,7 @@ function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,
   $('#annVals').innerHTML=`${n?`<div class="grid2" style="margin-top:12px">${Array.from({length:n},(_,k)=>`<label class="field"><span>Value {{${k+2}}}</span><input class="input annP" value="${esc(String(def[k]??'').replace(/\s*\n\s*/g,', '))}"></label>`).join('')}</div>`:''}
     ${t.header_type?`<label class="field" style="margin-top:12px"><span>${esc(t.header_type)} link (https)</span><input class="input" id="annHdr" value="${esc(hdr)}"></label>`:''}
     ${t.header_type==='image'?`<div class="row" style="gap:8px;margin-top:6px"><label class="btn sm">${ic('up')}Upload your ad design (JPG or PNG)<input type="file" id="annUp" accept="image/jpeg,image/png" hidden></label><span class="small muted" id="annUpMsg">Up to 5 MB. It is sent as the message's picture.</span></div>`
-      :`<p class="small muted" style="margin-top:10px">This template has no picture. To send your ad design (JPG), choose a template with an image, such as gac_new_batch or gaa_new_batch.</p>`}
+      :`<p class="small muted" style="margin-top:10px">This template has no picture at the top, so your ad design (JPG) can't go with it. Choose a template made in Interakt with <b>Header: Image</b>. Carousel (card) templates can't be sent from Dialpro.</p>`}
     <div class="small muted" style="margin-top:12px">Preview ({{1}} is each contact's first name):</div><div class="ann-prev" id="annPrev"></div>`;annPrev();
   const up=$('#annUp');if(up)up.onchange=async e=>{const f=e.target.files[0];if(!f)return;const m=$('#annUpMsg');
     if(!/^image\/(jpeg|png)$/.test(f.type)){toast('Choose a JPG or PNG picture');e.target.value='';return}
