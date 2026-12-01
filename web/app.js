@@ -133,10 +133,14 @@ function barChart(b){
   let g='';for(let k=0;k<=tk;k++){const v=mx*k/tk,y=T+ih-ih*k/tk;g+=`<line x1="${L}" x2="${W-R_}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/><text x="${L-6}" y="${y+3}" text-anchor="end">${Math.round(v)}</text>`}
   const every=Math.ceil(b.length/12);
   b.forEach((x,i)=>{const X=L+i*bw+gap/2,w=bw-gap,ha=ih*x.a/mx,hb=ih*x.b/mx,y0=T+ih;
-    const dl=`style="animation-delay:${Math.min(i*45,700)}ms"`;g+=`<rect class="gb" ${dl} x="${X}" y="${y0-ha}" width="${w}" height="${ha}" fill="var(--call)" rx="2"><title>${esc(x.label)}: ${x.a} connected</title></rect><rect class="gb" ${dl} x="${X}" y="${y0-ha-hb}" width="${w}" height="${hb}" fill="var(--warn)" opacity=".75" rx="2"><title>${esc(x.label)}: ${x.b} not connected</title></rect>`;
+    const dl=`style="animation-delay:${Math.min(i*45,700)}ms"`;g+=`<rect class="gb" ${dl} x="${X}" y="${y0-ha}" width="${w}" height="${ha}" fill="var(--s3)" rx="3"><title>${esc(x.label)}: ${x.a} connected</title></rect><rect class="gb" ${dl} x="${X}" y="${y0-ha-hb}" width="${w}" height="${hb}" fill="var(--s4)" opacity=".85" rx="3"><title>${esc(x.label)}: ${x.b} not connected</title></rect>`;
     if(i%every===0)g+=`<text x="${X+w/2}" y="${H-6}" text-anchor="middle">${esc(x.label)}</text>`});
-  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Calls over time">${g}</svg><div class="legend"><span><i style="background:var(--call)"></i>Connected</span><span><i style="background:var(--warn);opacity:.75"></i>Not connected</span></div></div>`;
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Calls over time">${g}</svg><div class="legend"><span><i style="background:var(--s3)"></i>Connected</span><span><i style="background:var(--s4);opacity:.85"></i>Not connected</span></div></div>`;
 }
+/* Donut chart: one slice per row (its colour and share), the total in the middle */
+function donut(rows,total){const R=52,C=2*Math.PI*R;let acc=0;
+  const segs=total?rows.map(r=>{const len=r.v/total*C,gap=rows.length>1&&len>4?2:0,s=`<circle class="seg" cx="70" cy="70" r="${R}" stroke="${r.color}" stroke-dasharray="${(len-gap).toFixed(2)} ${(C-len+gap).toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}"><title>${esc(r.label)}: ${r.v}</title></circle>`;acc+=len;return s}).join(''):`<circle class="seg" cx="70" cy="70" r="${R}" stroke="var(--ring-track)"/>`;
+  return `<div class="donut"><svg viewBox="0 0 140 140" role="img" aria-label="${total} leads">${segs}<circle class="hole" cx="70" cy="70" r="41"/></svg><div class="dn"><b data-count="${total}">${total}</b><span>leads</span></div></div>`}
 function hbars(rows){const mx=Math.max(1,...rows.map(r=>r.v));
   return rows.map((r,i)=>{const tag=r.act?'button':'div',at=r.act?` type="button" data-act="${esc(r.act)}" data-v="${esc(r.key)}" title="Show these ${r.v} leads"`:` title="${esc(r.label)}"`;
     return `<${tag} class="hbar${r.act?' hbar-btn':''}"${at} style="--d:${Math.min(i*60,600)}ms"><span class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.label)}</span><div class="track"><div class="fill" style="width:${r.v/mx*100}%;background:${r.color||'var(--accent)'}"></div></div><span class="num small" style="text-align:right">${r.v}${r.share!=null?`<small class="hbar-share">${r.share}%</small>`:''}</span></${tag}>`}).join('')||'<p class="muted small">No data yet.</p>'}
@@ -200,7 +204,7 @@ function heroRings(rows,agent,ls){const b=$('#hRings');if(!b)return;
   const ring=(lbl,v,g,col)=>{const p=g?Math.min(1,v/g):(v?1:0);return `<div class="ring"><div class="ring-box"><svg viewBox="0 0 84 84" aria-hidden="true"><circle class="t" cx="42" cy="42" r="36"/><circle class="v" cx="42" cy="42" r="36" stroke-dasharray="${C.toFixed(1)}" style="stroke:${g&&v>=g?'var(--ring-ok)':col};--c:${C.toFixed(1)};stroke-dashoffset:${(C*(1-p)).toFixed(1)}"/></svg><div class="n"><span data-count="${v}">${v}</span>${g?`<small>of ${g}</small>`:''}</div></div><span class="lbl">${lbl}</span></div>`};
   const due=(ls.overdue||0)+(ls.today||0);
   b.innerHTML=(pick.length?ring('Calls today',sum('calls'),goal('calls'),'var(--ring-a)')+ring('Connected',sum('connected'),goal('connected'),'var(--ring-b)')+ring('Converted',sum('converted'),goal('converted'),'var(--ring-ok)'):'')+
-    `<div class="hero-stats"><div><b data-count="${due}">${due}</b><span>Follow-ups due</span></div><div><b data-count="${ls.fresh||0}">${ls.fresh||0}</b><span>Never called</span></div></div>`;countUp(b)}
+    `<div class="hero-stats"><div class="hs" style="--c:var(--s4)"><span class="hs-ico">${ic('clock')}</span><div><b data-count="${due}">${due}</b><span>Follow-ups due</span></div></div><div class="hs" style="--c:var(--s5)"><span class="hs-ico">${ic('phone')}</span><div><b data-count="${ls.fresh||0}">${ls.fresh||0}</b><span>Never called</span></div></div></div>`;countUp(b)}
 /* Numbers count up from 0 when a card appears */
 function countUp(root){if(matchMedia('(prefers-reduced-motion: reduce)').matches||!$('#main.anim'))return;
   (root||document).querySelectorAll('[data-count]').forEach(el=>{const end=+el.dataset.count||0;if(end<2)return;const t0=performance.now(),D=900;
@@ -229,12 +233,13 @@ async function lrLoad(){const c=$('#lrCard');if(!c)return;const seq=S.lr.seq=(S.
 function lrShow(d){const c=$('#lrCard');if(!c)return;S.lr.data=d;const L=S.lr,camp_=L.by==='camp';
   const by={},key={};for(const l of d.rows){const k=camp_?(camp(l.campaign_id)?.name||'No campaign'):((l.source||'').trim().toUpperCase()||'Source not set');by[k]=(by[k]||0)+1;
     if(!(k in key))key[k]=camp_?(l.campaign_id&&camp(l.campaign_id)?l.campaign_id:'_none'):((l.source||'').trim()?l.source:'_none')}
-  const pal=['#3a7bd5','var(--call)','var(--warn)','var(--accent)','#8e5bd0','#c8644f','#2f9e9e'];
-  const col=(k,i)=>camp_?(k==='No campaign'?'var(--muted)':pal[i%pal.length]):/facebook|instagram/i.test(k)?'#3a7bd5':/whatsapp|interakt/i.test(k)?'var(--call)':/google/i.test(k)?'var(--warn)':'var(--accent)';
+  // one colour per line, in order, so the donut's slices are easy to tell apart
+  const pal=['#5b8def','#3fbf6f','#f5944d','#9b4bf2','#22b3a0','#ef6b8f','#f2b84b','#7b8794'];
+  const col=(k,i)=>k==='No campaign'||k==='Source not set'?'#c3cbd3':pal[i%pal.length];
   const tot=d.rows.length||1;
   const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([label,v],i)=>({label,v,share:Math.round(v/tot*100),color:col(label,i),...(key[label]!=null?{act:'lrOpen',key:(camp_?'c:':'s:')+key[label]}:{})}));
   const dates=L.p==='c'?`<label class="field" style="flex:0 1 150px"><span>From</span><input class="input" type="date" id="lrFrom" value="${toDateInput(L.from??sod(now()))}" max="${toDateInput(now())}"></label><label class="field" style="flex:0 1 150px"><span>To</span><input class="input" type="date" id="lrTo" value="${toDateInput(L.to??sod(now()))}" max="${toDateInput(now())}"></label>`:'';
-  c.innerHTML=`<div class="row" style="align-items:stretch;gap:24px;flex-wrap:wrap"><div class="lr-total"><div class="row" style="gap:8px"><span class="dash-ico">${ic('leads')}</span><h2 style="margin:0">Leads received</h2></div><div class="num" style="font-size:3rem;font-weight:700;line-height:1.1;margin-top:6px" data-count="${d.rows.length}">${d.rows.length}</div><div class="small muted">${esc(d.label)}${d.agent?' · assigned to '+esc(nameOf(d.agent)):''}</div><button class="btn sm" data-act="lrOpen" data-v="" style="margin-top:10px" title="Open these leads in Leads">Open these leads</button></div>
+  c.innerHTML=`<div class="row" style="align-items:stretch;gap:24px;flex-wrap:wrap"><div class="lr-total"><div class="row" style="gap:8px"><span class="dash-ico">${ic('leads')}</span><h2 style="margin:0">Leads received</h2></div>${donut(rows,d.rows.length)}<div class="small muted">${esc(d.label)}${d.agent?' · assigned to '+esc(nameOf(d.agent)):''}</div><button class="btn sm" data-act="lrOpen" data-v="" style="margin-top:10px" title="Open these leads in Leads">Open these leads</button></div>
     <div class="hbar-wide" style="flex:1;min-width:260px"><div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px">
       <label class="field" style="flex:0 1 180px"><span>Period</span><select class="input" id="lrP">${LR_P.map(([v,l])=>opt(v,l,L.p)).join('')}</select></label>${dates}
       <span class="spacer"></span><div class="row" style="gap:4px"><button class="chip-toggle" data-act="lrBy" data-v="src" aria-pressed="${!camp_}">By source</button><button class="chip-toggle" data-act="lrBy" data-v="camp" aria-pressed="${camp_}">By campaign</button></div></div>
@@ -272,7 +277,7 @@ V.home={mount(){
     ${kpiTile('spark','var(--s4)','Interested',t.intr||0,`${t.recorded||0} calls recorded`)}
     ${kpiTile('flag','var(--s3)','Converted',t.conv||0,`<b>${t.conn?pct(t.conv/t.conn):'0%'}</b> of connected`)}
     ${kpiTile('clock','var(--danger)','Follow-ups due',fuDue,`<b>${ls.overdue||0}</b> overdue · tap to open`,null,ls.overdue?'alert':'','followups')}</div>`;
-  const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--call)':'var(--warn)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--muted)'}].filter(r=>r.v).sort((a,b)=>b.v-a.v);
+  const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--s3)':'var(--s4)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--s8)'}].filter(r=>r.v).sort((a,b)=>b.v-a.v);
   const srows=S.cfg.stages.map(s=>({id:s.id,label:s.name,v:ls.stages?.[s.id]?.n||0,color:stageColor(s.id)}));
   html+=`<div class="card dash-card" style="--c:var(--s2);margin-bottom:16px">${cardH('cols','Lead pipeline',`${(ls.total||0).toLocaleString('en-IN')} leads · ${inr(ls.stages?.won?.value)} won value · ${ls.fresh||0} never called`,`<button class="btn sm" data-act="nav" data-v="pipeline">Open pipeline</button>`)}${pipeTiles(srows,ls.total||0)}</div>
   <div class="dash-grid"><div class="card dash-card" style="--c:var(--s3)">${cardH('chart',S.range==='0'?'Calls by hour':'Calls per day')}${barChart(buckets(st,from,to))}</div>
@@ -650,7 +655,7 @@ V.reports={mount(){const r=S.rep;
   if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;S.repStats=st;const work=S.repWork=workDays(wc);S.repConv=cv;
   const t=st.totals||{};const ag=[...(isMgr()?(r.agent?S.team.filter(m=>m.id===r.agent):agents()):[S.me]).map(m=>({name:m.name,s:st.by_agent?.[m.id]||{}})),...(st.by_agent?.ai&&!r.agent?[{name:'AI agent',s:st.by_agent.ai}]:[])];
   const mx=Math.max(1,...ag.map(x=>x.s.n||0));const ranked=ag.slice().sort((a,b)=>(b.s.conv||0)-(a.s.conv||0)||(b.s.n||0)-(a.s.n||0));
-  const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--call)':'var(--warn)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--muted)'}].filter(x=>x.v).sort((a,b)=>b.v-a.v);
+  const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--s3)':'var(--s4)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--s8)'}].filter(x=>x.v).sort((a,b)=>b.v-a.v);
   const per=`${fmtD(from)}${to-from>DAY?' – '+fmtD(to-DAY):''}`;
   vb.innerHTML=`<div class="set-body rep-body" data-cur="${S.repTab||'ov'}" style="display:flex;flex-direction:column;gap:16px">
   <div data-tab="ov"><p class="small muted" style="margin:0 0 10px">${esc(per)}${r.agent?' · '+esc(nameOf(r.agent)):''}${r.camp?' · '+esc(camp(r.camp)?.name||''):''}</p><div class="kpis" style="margin:0">
