@@ -1266,7 +1266,7 @@ const NAV=[['home','Dashboard','home'],['leads','Leads','leads'],['dialer','Call
 const TABS=['home','leads','dialer','followups','wa'];
 const DAILY=[...TABS,'chat'];
 function renderNav(){
-  const badge=v=>v==='chat'&&S.tcUnread?`<span class="badge" style="background:var(--s2)">${S.tcUnread>99?'99+':S.tcUnread}</span>`:v==='followups'&&S.badge?`<span class="badge">${S.badge>99?'99+':S.badge}</span>`:v==='wa'&&S.wa&&S.wa.unread?`<span class="badge" style="background:var(--call)">${S.wa.unread>99?'99+':S.wa.unread}</span>`:'';
+  const badge=v=>v==='chat'&&S.tcUnread?`<span class="badge chat">${S.tcUnread>99?'99+':S.tcUnread}</span>`:v==='followups'&&S.badge?`<span class="badge">${S.badge>99?'99+':S.badge}</span>`:v==='wa'&&S.wa&&S.wa.unread?`<span class="badge wa">${S.wa.unread>99?'99+':S.wa.unread}</span>`:'';
   const cur=v=>S.view===v?' aria-current="page"':'';
   const btn=([v,l,i])=>`<button class="nav-btn" data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${l}</span>${badge(v)}</button>`;
   $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(btn).join('')}<div class="nav-group">Manage</div>${NAV.filter(n=>!DAILY.includes(n[0])).map(btn).join('')}`;
