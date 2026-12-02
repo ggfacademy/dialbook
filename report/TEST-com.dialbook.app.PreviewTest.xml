@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.dialbook.app.PreviewTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-02T08:57:16" hostname="runnervm3lb7s" time="29.871">
+  <properties/>
+  <testcase name="screens" classname="com.dialbook.app.PreviewTest" time="29.871"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
