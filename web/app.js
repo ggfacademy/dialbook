@@ -329,7 +329,7 @@ function leadQuery(select='*',opts,f=S.lf){
   if(f.from)q=q.gte(dcol,iso(new Date(f.from+'T00:00:00').getTime()));
   if(f.to)q=q.lt(dcol,iso(new Date(f.to+'T00:00:00').getTime()+DAY));
   const s=f.q.replace(/[%,()*\\"]/g,' ').trim();
-  if(s){const d=s.replace(/\D/g,'');const lc=s.toLowerCase();const camps=S.campaigns.filter(c=>c.name.toLowerCase().includes(lc)).map(c=>c.id);
+  if(s){const d0=s.replace(/\D/g,''),d=d0.length>10?d0.slice(-10):d0;const lc=s.toLowerCase();const camps=S.campaigns.filter(c=>c.name.toLowerCase().includes(lc)).map(c=>c.id);
     // name, phone, city, company, email, course (tags), notes, source and campaign name
     q=q.or([`name.ilike.%${s}%`,`city.ilike.%${s}%`,`company.ilike.%${s}%`,`email.ilike.%${s}%`,`source.ilike.%${s}%`,`note.ilike.%${s}%`,...(S.hasTagsText?[`tags_text.ilike.%${s}%`]:[]),...(camps.length?[`campaign_id.in.(${camps.join(',')})`]:[]),...(d.length>=3?[`phone_key.like.%${d}%`]:[])].join(','))}
   return q;
@@ -341,7 +341,7 @@ const LTABS=()=>{const pay=S.cfg.stages.find(x=>/pay/i.test(x.name));const has=i
 const ltabOn=set=>['fu','prio','stage'].every(k=>(S.lf[k]||'')===(set[k]||''));
 function ltabsHTML(){const c=S.ltc||{};return LTABS().map(([id,l,set])=>`<button class="ltab${ltabOn(set)?' on':''}${id==='over'?' red':''}" role="tab" aria-selected="${ltabOn(set)}" data-act="ltab" data-v="${id}">${esc(l)}<span class="num">${c[id]??'…'}</span></button>`).join('')}
 async function ltabsCount(rv){const base={...S.lf,fu:'',prio:'',stage:''};
-  const rs=await Promise.all(LTABS().map(([id,,set])=>leadQuery('id',{count:'exact',head:true},{...base,...set}).then(r=>[id,r.count??0],()=>[id,'–'])));
+  const rs=await Promise.all(LTABS().map(([id,,set])=>leadQuery('id',{count:'exact',head:true},{...base,...set}).then(r=>[id,r.error?'–':(r.count??0)],()=>[id,'–'])));
   if(rv!==S.rv)return;S.ltc=Object.fromEntries(rs);const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
 const thSort=(k,label)=>{const on=S.lsort.k===k;return `<button class="th-sort${on?' on':''}" data-act="lSort" data-v="${k}" title="Sort by ${esc(label.toLowerCase())}">${esc(label)}<span aria-hidden="true">${on?(S.lsort.asc?'▲':'▼'):'↕'}</span></button>`};
 /* When the lead came in (added, or enquired again) and from where; never-called leads older than 30 minutes are flagged */
@@ -379,11 +379,14 @@ V.leads={mount(){const f=S.lf;
    <button class="btn sm ghost more-btn" data-act="moreF" aria-expanded="${!!S.moreF}">${S.moreF?'Fewer filters':'More filters'}${!S.moreF&&['stage','source','prio','lang','fu'].filter(k=>f[k]).length?` (${['stage','source','prio','lang','fu'].filter(k=>f[k]).length} on)`:''}</button>
    ${['stage','camp','agent','source','prio','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div><div id="vb">${loadingHTML}</div>`;
 },async load(){
-  const rv=S.rv;const from=S.page*S.PS;ltabsCount(rv);
+  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;ltabsCount(rv);
   const so=S.lsort,sk=so.k==='came'?(S.hasEnq?'last_enquiry_at':'created_at'):so.k;
   let lq=leadQuery('*',{count:'exact'});lq=sk?lq.order(sk,{ascending:so.asc,nullsFirst:false}).order('updated_at',{ascending:false}):lq.order('updated_at',{ascending:false});
-  const {data,count}=await R(lq.range(from,from+S.PS-1));
-  if(rv!==S.rv)return;S.pageLeads=data;const vb=$('#vb');if(!vb)return;
+  let res;try{res=await R(lq.range(from,from+S.PS-1))}catch(e){
+    if(rv===S.rv&&tok===S.lqTok){const vb=$('#vb'),lc=$('#lcount');if(lc)lc.textContent='';if(vb)vb.innerHTML=`<div class="empty"><div class="em-ic">${ic('leads')}</div><h3>Could not load the leads</h3><p>${esc(e?.message||String(e))}. Check your internet and search again.</p></div>`}
+    throw e}
+  const {data,count}=res;
+  if(rv!==S.rv||tok!==S.lqTok)return;S.pageLeads=data;const vb=$('#vb');if(!vb)return;
   const lc=$('#lcount');if(lc)lc.textContent=`${count} ${S.lf.q||Object.values(S.lf).some(Boolean)?'matching leads':isMgr()?'leads in total':'leads assigned to you'}`;
   let html='';
   if(S.sel.size&&isMgr())html+=`<div class="bulk"><b>${S.sel.size} selected</b>
