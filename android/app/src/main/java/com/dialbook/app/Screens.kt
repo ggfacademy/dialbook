@@ -214,6 +214,9 @@ class OutcomeActivity : BaseActivity() {
     private var lostReason = ""
     private var lostBox: LinearLayout? = null
     private val reasonViews = mutableListOf<Pair<String, TextView>>()
+    /** The lead has no program yet: ask which one they want. null = not answered, "" = Not sure yet. */
+    private var progLead = ""
+    private var program: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -237,6 +240,8 @@ class OutcomeActivity : BaseActivity() {
         list.add(text("Loading outcomes…", 14f, MUTED))
         lostBox = column(0).apply { visibility = android.view.View.GONE }
         c.add(lostBox!!, 14)
+        val progBox = column(0).apply { visibility = android.view.View.GONE }
+        c.add(progBox, 20)
 
         c.add(section("Next follow-up"), 20)
         val (hs, chips) = chipRow()
@@ -251,13 +256,21 @@ class OutcomeActivity : BaseActivity() {
             val d = picked ?: run { toast("Pick an outcome first"); return@button }
             val askReason = needsReason(d)
             if (askReason && lostReason.isEmpty()) { toast("Pick why the lead is lost"); return@button }
+            if (progLead.isNotEmpty() && program == null && d.optBoolean("connected") && !askReason) {
+                toast("Pick the program they want, or Not sure yet"); return@button
+            }
             val args = JSONObject().put("p_call", callId).put("p_outcome", d.getString("id")).put("p_note", notes.text.toString().trim())
                 .put("p_follow_up", if (followUp > 0) Fmt.iso(followUp) else JSONObject.NULL)
             val leadId = intent.getStringExtra("lead_id") ?: ""
+            val prog = program ?: ""
             io({
                 Api.rpc(this, "set_call_outcome", args)
                 if (askReason && leadId.isNotEmpty()) {
                     try { Api.rpc(this, "set_lost_reason", JSONObject().put("p_lead", leadId).put("p_reason", lostReason)) }
+                    catch (e: ApiError) { if (e.code != 404) throw e }   // database not updated yet
+                }
+                if (prog.isNotEmpty() && progLead.isNotEmpty()) {
+                    try { Api.rpc(this, "set_lead_program", JSONObject().put("p_lead", progLead).put("p_campaign", prog)) }
                     catch (e: ApiError) { if (e.code != 404) throw e }   // database not updated yet
                 }
             }, {
@@ -288,6 +301,18 @@ class OutcomeActivity : BaseActivity() {
             if (arr.length() % 2 == 1) r?.add(android.view.View(this), 8, 1f)
             if (arr.length() == 0) list.add(text("Could not load outcomes. Check your internet and reopen this screen.", 14f, DANGER))
         })
+
+        // A lead without a program (a new caller, a "Hello, can I get more info?" chat): ask which one they want
+        if (!intent.getBooleanExtra("program_asked", false)) io({
+            val lid = (intent.getStringExtra("lead_id") ?: "").ifEmpty {
+                JSONArray(Api.get(this, "/rest/v1/calls?select=lead_id&id=eq.$callId")).optJSONObject(0)?.optString("lead_id") ?: ""
+            }
+            val camp = if (lid.isEmpty() || lid == "null") "x"
+                else JSONArray(Api.get(this, "/rest/v1/leads?select=campaign_id&id=eq.$lid")).optJSONObject(0)?.optString("campaign_id") ?: "x"
+            if (camp.isEmpty() || camp == "null") lid else ""
+        }, { lid ->
+            if (lid.isNotEmpty()) { progLead = lid; programChoices(progBox) { program = it } }
+        }, { /* offline: no question */ })
     }
 
     private fun needsReason(d: JSONObject) = d.optString("stage") == "lost" && d.optString("id") != "dnd" && !d.optString("name").contains("wrong", true)
@@ -373,9 +398,18 @@ class UnknownCallActivity : BaseActivity() {
 
         val name = input("Their name (optional)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
         c.add(name, 16)
+        // Which program they want, so the lead lands in the right program (and gets its welcome messages)
+        var program: String? = null
+        val progBox = column(0)
+        c.add(progBox, 16)
+        programChoices(progBox) { program = it }
         c.add(button("Add as lead", CALL) {
+            if (seconds > 0 && program == null && progBox.visibility == android.view.View.VISIBLE) {
+                toast("Pick the program they want, or Not sure yet"); return@button
+            }
             val args = JSONObject().put("p_phone", number).put("p_name", name.text.toString().trim()).put("p_direction", direction)
                 .put("p_started_at", Fmt.iso(start)).put("p_duration", seconds).put("p_external_id", externalId)
+            program?.let { if (it.isNotEmpty()) args.put("p_campaign", it) }
             io({
                 val o = JSONObject(Api.rpc(this, "add_call_lead", args))
                 val callId = o.getString("call_id")
@@ -390,7 +424,7 @@ class UnknownCallActivity : BaseActivity() {
                 if (direction != "missed") {
                     startActivity(Intent(this, OutcomeActivity::class.java).putExtra("call_id", o.getString("call_id"))
                         .putExtra("lead_name", o.optString("lead_name")).putExtra("lead_id", o.optString("lead_id"))
-                        .putExtra("seconds", seconds).putExtra("direction", direction))
+                        .putExtra("seconds", seconds).putExtra("direction", direction).putExtra("program_asked", true))
                 }
                 finish()
             })

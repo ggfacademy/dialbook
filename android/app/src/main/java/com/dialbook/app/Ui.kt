@@ -250,6 +250,37 @@ open class BaseActivity : Activity() {
         return root
     }
 
+    /** "Which program do they want?" for a lead without one: the CRM's programs, then "Not sure yet".
+     *  [onPick] gets the program's id, or "" for Not sure yet. Stays hidden when the programs can't be loaded. */
+    fun programChoices(box: LinearLayout, onPick: (String) -> Unit) {
+        box.visibility = View.GONE
+        io({ org.json.JSONArray(Api.get(this, "/rest/v1/campaigns?select=id,name&active=eq.true&order=name.asc")) }, { arr ->
+            box.removeAllViews()
+            val opts = (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.optString("id").isNotEmpty() }
+                .map { it.optString("id") to it.optString("name") }
+            if (opts.isNotEmpty()) {
+                box.visibility = View.VISIBLE
+                box.add(section("Which program do they want?"))
+                val views = mutableListOf<Pair<String, TextView>>()
+                (opts + ("" to "Not sure yet")).forEachIndexed { i, (id, label) ->
+                    val v = chip(label, false) {
+                        for ((vid, tv) in views) {
+                            val sel = vid == id
+                            tv.setTextColor(if (sel) ACCENT else FG)
+                            tv.typeface = if (sel) boldFont else regularFont
+                            tv.background = if (sel) rounded(ACCENT_SOFT, ACCENT, 20) else rounded(SURFACE, LINE, 20)
+                        }
+                        onPick(id)
+                    }
+                    v.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    v.setPadding(dp(16), dp(10), dp(16), dp(10))
+                    box.add(v, if (i == 0) 8 else 6)
+                    views.add(id to v)
+                }
+            }
+        }, { box.visibility = View.GONE })
+    }
+
     fun startCall(phone: String) {
         val uri = Uri.parse("tel:" + Fmt.e164(phone))
         val intent = if (has(android.Manifest.permission.CALL_PHONE)) Intent(Intent.ACTION_CALL, uri) else Intent(Intent.ACTION_DIAL, uri)
