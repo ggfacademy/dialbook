@@ -563,6 +563,7 @@ document.addEventListener('click',async e=>{
   if(a==='annRange'){const l=$('#annL');l.checked=true;$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=$('#annBusy').disabled=false;
     $('#annFrom').value=v==='all'?'2000-01-01':toDateInput(sod(now())-(+v)*DAY);$('#annTo').value=toDateInput(now());$('#annMsg').textContent='';
     $$('[data-act=annRange]').forEach(b=>b.setAttribute('aria-pressed',b===t?'true':'false'));return}
+  if(a==='annNo'){$('#annMsg').textContent='';return}
   const r=annRead();if(!r)return;
   if(a==='annCount'){t.disabled=true;try{const n=await rpc('batch_announce_preview',r.f),all=(n.contacts||0)+(n.leads||0),tot=r.limit?Math.min(all,r.limit):all,days=Math.ceil(tot/r.per);
       const last=sod(now())+(Math.max(days,1)-1)*DAY,start=tbDay(S.ann.x.starts),left=Math.max(1,Math.round((start-sod(now()))/DAY)),L=x=>(+x||0).toLocaleString('en-IN');
@@ -571,9 +572,18 @@ document.addEventListener('click',async e=>{
         (!tot&&!n.busy?`<div class="small muted" style="margin-top:4px">No one matches. To reach a program's leads, choose the Program (this ticks “Existing leads”, All time and Any language), then count again.</div>`:'')+
         (tot&&last>=start?`<div class="prio-hot" style="margin-top:4px">⚠ That is after the batch starts (${esc(fmtD(start))}). To finish in time, set Messages per day to about ${L(Math.ceil(tot/left))}, if your WhatsApp sending limit allows.</div>`:'')}
     catch(er){fail(missing(er))}finally{t.disabled=false}return}
-  if(a==='annGo')arm(t,async()=>{t.disabled=true;try{const x=await rpc('batch_announce_send',{...r.f,p_params:r.params,p_header:r.header,p_per_day:r.per,p_limit:r.limit});closeModal();
-      toast(x.added?`${x.added} queued${r.f.p_again?' (reminder)':''} (${x.leads} leads + ${x.contacts} old contacts): ${x.per_day} a day over ${x.days} day${x.days>1?'s':''}`:'No one new to send to');if(S.view==='training')V.training.load()}
-    catch(er){fail(missing(er))}finally{t.disabled=false}},'Click again to start sending')});
+  // Start sending: count first and ask in a box that stays until answered (a "click again" button reverted after
+  // 4 seconds without saying so, and announcements were never sent)
+  if(a==='annGo'){t.disabled=true;try{const n=await rpc('batch_announce_preview',r.f),all=(n.contacts||0)+(n.leads||0),tot=r.limit?Math.min(all,r.limit):all,days=Math.max(1,Math.ceil(tot/r.per)),L=x=>(+x||0).toLocaleString('en-IN');
+      $('#annMsg').innerHTML=tot?`<div class="ann-confirm" role="alertdialog" aria-label="Confirm sending"><b>Send this WhatsApp message to ${L(tot)} ${tot>1?'people':'person'}?</b>
+        <div class="small">${L(n.contacts)} old contacts + ${L(n.leads)} leads · ${L(Math.min(tot,r.per))} today${days>1?`, then ${L(r.per)} a day for ${days-1} more day${days>2?'s':''}`:''} · between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each message is a paid marketing message in Interakt.</div>
+        <div class="row" style="margin-top:8px"><button class="btn primary" data-act="annYes">${ic('send')}Yes, start sending</button><button class="btn ghost" data-act="annNo">Not now</button></div></div>`
+        :`<div class="prio-hot">No one matches, so there is nothing to send. Change who gets it and press Count numbers.</div>`;
+      $('#annMsg').scrollIntoView({block:'nearest'})}
+    catch(er){fail(missing(er))}finally{t.disabled=false}return}
+  if(a==='annYes'){t.disabled=true;t.textContent='Starting…';try{const x=await rpc('batch_announce_send',{...r.f,p_params:r.params,p_header:r.header,p_per_day:r.per,p_limit:r.limit});closeModal();
+      toast(x.added?`Sending started: ${x.added} queued${r.f.p_again?' (reminder)':''} (${x.leads} leads + ${x.contacts} old contacts), ${x.per_day} a day over ${x.days} day${x.days>1?'s':''}`:'No one new to send to: everyone who matches already got it');if(S.view==='training')V.training.load()}
+    catch(er){fail(missing(er));t.disabled=false;t.textContent='Yes, start sending'}return}});
 // A batch's poster: shown to new enquiries of that program in their first WhatsApp message (supabase/welcome-pack.sql)
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbPoster]');if(!t)return;const uid=t.dataset.v;
   const inp=document.createElement('input');inp.type='file';inp.accept='image/jpeg,image/png';
