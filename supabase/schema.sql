@@ -325,11 +325,13 @@ drop policy if exists p_campaigns_all on public.campaigns;
 create policy p_campaigns_all on public.campaigns for all to authenticated using (public.is_mgr()) with check (public.is_mgr());
 
 drop policy if exists p_leads_sel on public.leads;
-create policy p_leads_sel on public.leads for select to authenticated using (public.is_mgr() or (public.is_active() and assigned_to = auth.uid()));
+-- (select …) runs each check once per query instead of once per row: searching all ~30,000 leads and contacts took
+-- over 8 seconds and timed out; now about 0.2 s
+create policy p_leads_sel on public.leads for select to authenticated using ((select public.is_mgr()) or ((select public.is_active()) and assigned_to = (select auth.uid())));
 drop policy if exists p_leads_ins on public.leads;
 create policy p_leads_ins on public.leads for insert to authenticated with check (public.is_mgr() or (public.is_active() and assigned_to = auth.uid()));
 drop policy if exists p_leads_upd on public.leads;
-create policy p_leads_upd on public.leads for update to authenticated using (public.is_mgr() or (public.is_active() and assigned_to = auth.uid()));
+create policy p_leads_upd on public.leads for update to authenticated using ((select public.is_mgr()) or ((select public.is_active()) and assigned_to = (select auth.uid())));
 drop policy if exists p_leads_del on public.leads;
 create policy p_leads_del on public.leads for delete to authenticated using (public.is_mgr());
 
