@@ -102,26 +102,57 @@ with t as (
    order by c.lead_id, c.started_at desc)
 update public.leads l set assigned_to = t.agent_id from t where l.id = t.lead_id and l.assigned_to is null;
 
--- After a call with an unknown number, the telecaller tapped "Add as lead" in the phone app
+-- The program a lead wants, picked by the telecaller after a call (phone app or website) when the lead had none.
+-- Setting it starts that program's automatic WhatsApp messages (the welcome pack), as for any new enquiry.
+-- Telecallers can only fill in a missing program; managers can change it.
+create or replace function public.set_lead_program(p_lead uuid, p_campaign uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare l public.leads; c public.campaigns;
+begin
+  if not public.is_active() then raise exception 'not approved'; end if;
+  select * into l from public.leads where id = p_lead;
+  if not found then raise exception 'lead not found'; end if;
+  if not (public.is_mgr() or l.assigned_to = auth.uid() or l.created_by = auth.uid()) then raise exception 'not your lead'; end if;
+  select * into c from public.campaigns where id = p_campaign and active;
+  if not found then raise exception 'That program is no longer available.'; end if;
+  if l.campaign_id = c.id then return jsonb_build_object('campaign_id', c.id, 'changed', false); end if;
+  if l.campaign_id is not null and not public.is_mgr() then return jsonb_build_object('campaign_id', l.campaign_id, 'changed', false); end if;
+  update public.leads set campaign_id = c.id where id = l.id;
+  insert into public.activities(lead_id, actor_id, kind, text) values (l.id, auth.uid(), 'note', 'Program set after a call: ' || c.name);
+  return jsonb_build_object('campaign_id', c.id, 'changed', true);
+end $$;
+revoke execute on function public.set_lead_program(uuid, uuid) from anon, public;
+grant execute on function public.set_lead_program(uuid, uuid) to authenticated;
+
+-- After a call with an unknown number, the telecaller tapped "Add as lead" in the phone app (with the program they
+-- want, when known)
+drop function if exists public.add_call_lead(text, text, text, timestamptz, int, text);
 create or replace function public.add_call_lead(
-  p_phone text, p_name text, p_direction text, p_started_at timestamptz, p_duration int, p_external_id text)
+  p_phone text, p_name text, p_direction text, p_started_at timestamptz, p_duration int, p_external_id text,
+  p_campaign uuid default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare k text := right(regexp_replace(coalesce(p_phone,''), '\D', '', 'g'), 10); lid uuid;
+declare k text := right(regexp_replace(coalesce(p_phone,''), '\D', '', 'g'), 10); lid uuid; camp uuid; res jsonb;
 begin
   if not public.is_active() then raise exception 'not approved'; end if;
   if length(k) < 6 then raise exception 'this number is too short'; end if;
+  select id into camp from public.campaigns where id = p_campaign and active;
   delete from public.personal_numbers where owner_id = auth.uid() and phone_key = k;
   if not exists (select 1 from public.leads where phone_key = k) then
-    insert into public.leads(name, phone, source, assigned_to, created_by)
+    insert into public.leads(name, phone, source, assigned_to, created_by, campaign_id)
     values (coalesce(nullif(trim(p_name), ''), 'New caller ' || right(k, 4)), p_phone,
-            case when p_direction = 'outgoing' then 'PHONE CALL' else 'Incoming call' end, auth.uid(), auth.uid())
+            case when p_direction = 'outgoing' then 'PHONE CALL' else 'Incoming call' end, auth.uid(), auth.uid(), camp)
     returning id into lid;
-    insert into public.activities(lead_id, actor_id, kind, text) values (lid, auth.uid(), 'created', 'Added by the telecaller after a phone call');
+    insert into public.activities(lead_id, actor_id, kind, text) values (lid, auth.uid(), 'created',
+      'Added by the telecaller after a phone call' || coalesce(' · program: ' || (select name from public.campaigns where id = camp), ''));
   end if;
-  return public.log_phone_call(p_phone, p_direction, p_started_at, p_duration, p_external_id);
+  res := public.log_phone_call(p_phone, p_direction, p_started_at, p_duration, p_external_id);
+  if lid is null and camp is not null then        -- the number was already a lead: fill in its program if it had none
+    begin perform public.set_lead_program((res->>'lead_id')::uuid, camp); exception when others then null; end;
+  end if;
+  return res;
 end $$;
-revoke execute on function public.add_call_lead(text, text, text, timestamptz, int, text) from anon, public;
-grant execute on function public.add_call_lead(text, text, text, timestamptz, int, text) to authenticated;
+revoke execute on function public.add_call_lead(text, text, text, timestamptz, int, text, uuid) from anon, public;
+grant execute on function public.add_call_lead(text, text, text, timestamptz, int, text, uuid) to authenticated;
 
 -- "Personal number": only for leads the phone app added from an unknown incoming call
 create or replace function public.mark_personal(p_lead uuid) returns void

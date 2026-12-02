@@ -1028,14 +1028,23 @@ function setDecor(){
 function modal(html){histMark('md');$('#md').innerHTML=`<div class="overlay modal-ov" data-act="closeMd"></div><div class="modal" role="dialog" aria-modal="true"><button class="btn sm ghost x" data-act="closeMd" aria-label="Close">${ic('x')}</button>${html}</div>`;setTimeout(()=>$('#md .modal input:not([type=checkbox]),#md .modal select')?.focus(),30)}
 function closeModal(){$('#md').innerHTML='';if(S.lostRes){const f=S.lostRes;S.lostRes=null;f(null)}}
 function fuTime(v){const d=new Date();const at11=n=>{d.setDate(d.getDate()+n);d.setHours(11,0,0,0);return d.getTime()};return v==='1h'?now()+36e5:v==='3h'?now()+3*36e5:v==='tmr'?at11(1):v==='2d'?at11(2):v==='7d'?at11(7):null}
-function outcomeForm(p,noTimer){return `<div class="field"><span>Call outcome</span><div class="dispo-grid">${S.cfg.dispositions.map(d=>`<button type="button" class="dispo" data-act="pick" data-p="${p}" data-v="${d.id}" aria-pressed="false">${esc(d.name)}<small>${d.connected?'Connected':'Not connected'}${d.stage?' · to '+esc(stage(d.stage)?.name||''):''}</small></button>`).join('')}</div></div>
+function outcomeForm(p,noTimer,lead){return `<div class="field"><span>Call outcome</span><div class="dispo-grid">${S.cfg.dispositions.map(d=>`<button type="button" class="dispo" data-act="pick" data-p="${p}" data-v="${d.id}" aria-pressed="false">${esc(d.name)}<small>${d.connected?'Connected':'Not connected'}${d.stage?' · to '+esc(stage(d.stage)?.name||''):''}</small></button>`).join('')}</div></div>
+<div id="${p}Prog">${needProg(lead)?progAskHTML(p):''}</div>
 <div class="grid2" style="margin-top:12px">${noTimer?'':`<div class="field"><span>Call duration (mm:ss)</span><div class="row"><input class="input mono" id="${p}Dur" value="00:00" style="width:90px" aria-label="Call duration"><button type="button" class="btn sm" data-act="timer" data-p="${p}" id="${p}TBtn">Start timer</button></div></div>`}
 <div class="field"><span>Next follow-up</span><input class="input" type="datetime-local" id="${p}Fu" aria-label="Next follow-up"><div class="row" style="gap:2px">${[['1h','1 hr'],['3h','3 hrs'],['tmr','Tomorrow'],['2d','2 days'],['7d','1 week'],['none','None']].map(([v,l])=>`<button type="button" class="btn sm ghost" data-act="fuq" data-p="${p}" data-v="${v}">${l}</button>`).join('')}</div></div></div>
 <div class="field" style="margin-top:12px"><span>Notes</span><textarea class="input" id="${p}Note" placeholder="What did they say? Budget, timeline, objections"></textarea></div>`}
 function parseDur(s){s=String(s||'').trim();if(s.includes(':')){const[a,b]=s.split(':');return(+a||0)*60+(+b||0)}return Math.round((+s||0)*60)}
 function tStart(p){const t=S.tm[p]||(S.tm[p]={});if(t.iv)return;t.start=now()-parseDur($('#'+p+'Dur')?.value)*1000;t.iv=setInterval(()=>{const s=Math.round((now()-t.start)/1000);const inp=$('#'+p+'Dur');if(!inp){tStop(p);return}inp.value=mmss(s);const big=$('#'+p+'Big');if(big)big.textContent=mmss(s)},1000);const b=$('#'+p+'TBtn');if(b)b.textContent='Stop timer';$('#'+p+'Big')?.classList.add('live')}
 function tStop(p){const t=S.tm[p];if(t&&t.iv){clearInterval(t.iv);t.iv=null}const b=$('#'+p+'TBtn');if(b)b.textContent='Start timer';$('#'+p+'Big')?.classList.remove('live')}
-function readOutcome(p){const fv=$('#'+p+'Fu').value;return{outcome:S.pick[p],secs:$('#'+p+'Dur')?parseDur($('#'+p+'Dur').value):0,note:$('#'+p+'Note').value.trim(),fu:fv?new Date(fv).getTime():null}}
+function readOutcome(p){const fv=$('#'+p+'Fu').value,pc=$('#'+p+'Camp');return{outcome:S.pick[p],secs:$('#'+p+'Dur')?parseDur($('#'+p+'Dur').value):0,note:$('#'+p+'Note').value.trim(),fu:fv?new Date(fv).getTime():null,askProg:!!pc,camp:pc?.value||''}}
+// A lead without a program (a new caller, a "Hello! Can I get more info on this?" chat): ask which one they want
+const progList=()=>S.campaigns.filter(c=>c.active!==false);
+const needProg=l=>!!(l&&!l.campaign_id&&!l.contact_only&&progList().length);
+function progAskHTML(p){return `<div class="field prog-ask" style="margin-top:12px"><span>Which program do they want?</span><select class="input" id="${p}Camp" aria-label="Which program do they want?"><option value="">Pick the program…</option>${progList().map(c=>opt(c.id,c.name)).join('')}<option value="_unsure">Not sure yet</option></select><div class="small muted" style="margin-top:4px">This lead has no program yet. Picking one also starts that program's welcome messages on WhatsApp.</div></div>`}
+function progAsk(p,l){const box=$('#'+p+'Prog');if(!box)return;if(!needProg(l)){box.innerHTML='';return}if(!$('#'+p+'Camp'))box.innerHTML=progAskHTML(p)}
+// The program is needed when they picked up and stay interested (not for "Did not pick" or "Not interested")
+const progMissing=o=>{const d=dispo(o.outcome);return !!(o.askProg&&!o.camp&&d?.connected&&d.stage!=='lost')};
+async function saveProg(leadId,o){if(o.camp&&o.camp!=='_unsure')await rpc('set_lead_program',{p_lead:leadId,p_campaign:o.camp})}
 
 function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
   $('#dw').innerHTML=`<div class="overlay" data-act="closeDw"></div><div class="drawer" role="dialog" aria-modal="true" aria-label="Lead details">
@@ -1054,7 +1063,7 @@ async function loadDrawer(){
   const [lr,cr,ar,air]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5)]);
   if(S.openLead!==id)return;
   if(lr.error)throw lr.error;const l=lr.data;if(!l){closeDrawer();toast('This lead is not available to you.');return}
-  S.lead=l;nuLeadBox(l).catch(()=>{});
+  S.lead=l;nuLeadBox(l).catch(()=>{});progAsk('dw',l);
   const aiBtn=aiReady()&&(isMgr()||l.assigned_to===S.me.id)&&!l.dnd?`<button class="btn" data-act="aiOne">${ic('spark')}AI call</button>`:'';
   $('#dwHead').innerHTML=`<div style="padding-right:44px"><h1>${esc(l.name||'Unnamed')}</h1><div class="row" style="margin-top:6px">${stagePill(l.stage)}${prioLabel(l.priority)}${l.campaign_id?`<span class="tag">${esc(camp(l.campaign_id)?.name||'')}</span>`:''}${l.dnd?'<span class="tag">Do not contact</span>':''}${l.contact_only?'<span class="tag">Contact list</span>':''}</div>${l.stage==='lost'&&l.lost_reason?`<div class="small muted" style="margin-top:6px">Lost: ${esc(l.lost_reason)}</div>`:''}</div>
     <div class="dial-phone" style="margin-top:12px;font-size:1.3rem">${esc(l.phone)}</div>
@@ -1094,7 +1103,7 @@ async function loadDrawer(){
     return `<div class="tl">${txt}<div class="meta">${esc(nameOf(a.actor_id))} · ${esc(fmtDT(a.created_at))}</div></div>`}).join('')}</div>`:'<p class="muted small">No activity yet.</p>';
 }
 function pendingModal(callId){
-  modal(`<h2>Add call outcome</h2><div style="margin-top:12px">${outcomeForm('pm',true)}</div><div class="row" style="margin-top:12px"><button class="btn primary" data-act="savePending" data-id="${callId}">Save</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
+  modal(`<h2>Add call outcome</h2><div style="margin-top:12px">${outcomeForm('pm',true,S.lead)}</div><div class="row" style="margin-top:12px"><button class="btn primary" data-act="savePending" data-id="${callId}">Save</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
 }
 function leadModal(id){
   const l=id?S.lead:{name:'',phone:'',stage:'new',assigned_to:isMgr()?'':S.me.id,source:'',campaign_id:S.lf.camp&&S.lf.camp!=='_none'?S.lf.camp:'',tags:[]};
@@ -1182,7 +1191,7 @@ V.dialer={live:false,mount(){
     ${l.call_count?`<div class="small muted">Called ${l.call_count} time${l.call_count>1?'s':''} · last: ${esc(dispo(l.last_outcome)?.name||'')} ${rel(l.last_call_at)}</div>`:'<div class="small muted">First call</div>'}
     <div class="row" style="margin-top:14px"><a class="btn call lg" href="tel:${esc(normPhone(l.phone))}" data-act="dial" data-p="dc">${ic('phone')}Call now</a><button class="btn" data-act="waDial">${ic('msg')}WhatsApp</button><button class="btn" data-act="copy" data-v="${esc(l.phone)}">${ic('copy')}Copy</button><button class="btn ghost" data-act="dSkip">${ic('skip')}Skip</button></div>
     <div class="row" style="margin:16px 0 4px;align-items:baseline"><span class="timer" id="dcBig">00:00</span><span class="small muted">the timer starts when you tap Call now</span></div>
-    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">${outcomeForm('dc')}
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">${outcomeForm('dc',false,l)}
     <div class="row" style="margin-top:14px"><button class="btn primary lg" data-act="saveCall" data-p="dc">Save and next lead</button><button class="btn" data-act="lead" data-id="${l.id}">Full details</button></div></div>
   <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
     ${(()=>{const sc=scriptFor(l);return `<div class="card"><h2>Call script${sc?' · '+esc(sc.title):''}</h2><div class="script">${sc?esc(fillTpl(sc.body,l)):'No script for this lead yet. Add one in Settings → Call scripts (by program and language), or under Campaigns → Edit.'}</div></div>`})()}
@@ -1192,9 +1201,10 @@ V.dialer={live:false,mount(){
 async function saveCall(p){
   const leadId=p==='dc'?S.dialLead?.id:S.openLead;if(!leadId)return;
   const o=readOutcome(p);if(!o.outcome)return toast('Pick a call outcome first');
+  if(progMissing(o))return toast('Pick the program they want, or Not sure yet');
   let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return}
   tStop(p);
-  try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why})}catch(e){return fail(e)}
+  try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why});await saveProg(leadId,o)}catch(e){return fail(e)}
   toast('Call saved'+(o.fu?' · follow-up '+fmtDT(o.fu):''));
   if(p==='dc'){const D=S.dialer;D.saved++;if(dispo(o.outcome)?.connected)D.conn++;D.i++;S.pick.dc=null;render()}
   else{S.pick.dw=null;$$('#dw .dispo').forEach(b=>b.setAttribute('aria-pressed','false'));$('#dwDur').value='00:00';$('#dwNote').value='';$('#dwFu').value='';loadDrawer()}
@@ -1480,8 +1490,8 @@ document.addEventListener('click',async e=>{
     case'fuq':$('#'+p+'Fu').value=v==='none'?'':toLocalInput(fuTime(v));break;
     case'saveCall':saveCall(p);break;
     case'logPending':S.pick.pm=null;pendingModal(id);break;
-    case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return toast('Not saved: pick a reason, or a different outcome')}
-      await rpc('set_call_outcome',{p_call:id,p_outcome:o.outcome,p_note:o.note,p_follow_up:o.fu?iso(o.fu):null});if(why&&S.hasLost&&S.lead)await rpc('set_lost_reason',{p_lead:S.lead.id,p_reason:why});closeModal();toast('Outcome saved');loadDrawer();break}
+    case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');if(progMissing(o))return toast('Pick the program they want, or Not sure yet');let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return toast('Not saved: pick a reason, or a different outcome')}
+      await rpc('set_call_outcome',{p_call:id,p_outcome:o.outcome,p_note:o.note,p_follow_up:o.fu?iso(o.fu):null});if(why&&S.hasLost&&S.lead)await rpc('set_lost_reason',{p_lead:S.lead.id,p_reason:why});if(S.lead)await saveProg(S.lead.id,o);closeModal();toast('Outcome saved');loadDrawer();break}
     case'lostPick':{const r=v||($('#lostOther')?.value||'').trim();if(!r)return toast('Pick or type a reason');const f=S.lostRes;S.lostRes=null;closeModal();if(f)f(r);break}
     case'playRec':{const {data,error}=await sb.storage.from('recordings').createSignedUrl(v,3600);if(error)throw error;const box=t.parentElement;box.innerHTML=`<audio controls autoplay src="${esc(data.signedUrl)}"></audio>`;break}
     case'addNote':{const tx=$('#dwNoteAdd').value.trim();if(!tx||!S.openLead)return;await addActivity(S.openLead,'note',tx);$('#dwNoteAdd').value='';loadDrawer();break}

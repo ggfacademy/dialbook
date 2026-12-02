@@ -72,10 +72,13 @@ class PreviewTest {
                         {"id":"k2","started_at":"${at(-1.2)}","duration":0,"direction":"outgoing","lead_id":"l2","lead_name":"Madhavan R","lead_phone":"+91 98401 23456"}]"""
                     path.startsWith("/rest/v1/settings") -> """[{"data":{"company":"Global Gold Foundation","dispositions":$dispos,
                         "scripts":[{"name":"GAC Tamil","language":"Tamil","body":"Vanakkam {first_name}, I am {agent} from {company}..."}]}}]"""
+                    path.startsWith("/rest/v1/leads") && path.contains("id=eq.l2") -> "[" + "{" + leads.substringAfter("{\"id\":\"l2\"").substringBefore("},").let { "\"id\":\"l2\"$it" } + "}]"
                     path.startsWith("/rest/v1/leads") && path.contains("id=eq.") -> "[" + leads.substringAfter("[").substringBefore("},") + "}]"
                     path.startsWith("/rest/v1/leads") && path.contains("next_follow_up_at=lt") -> leads.replace(Regex(""",\s*\{"id":"l[245]"[^}]*\}"""), "")
                     path.startsWith("/rest/v1/leads") -> leads
                     path.startsWith("/rest/v1/calls") -> """[{"id":"k9","outcome":"callback","started_at":"${at(-24.0)}","duration":245,"source":"phone","note":"Asked for weekend timings","recording_path":"x"}]"""
+                    path.startsWith("/rest/v1/campaigns") && path.contains("active=eq.true") -> """[{"id":"c1","name":"Gold Appraisal Training - Chennai"},{"id":"c2","name":"Gold Appraisal Training - Hyderabad"},
+                        {"id":"c3","name":"Gold Appraisal Training - Vijayawada"},{"id":"c4","name":"Gold Audit and Appraisal – Mumbai"},{"id":"c5","name":"Gold Audit and Appraisal – Mysuru"}]"""
                     path.startsWith("/rest/v1/campaigns") -> """[{"name":"Gold Appraisal – Chennai","script":""}]"""
                     else -> "[]"
                 }
@@ -130,6 +133,9 @@ class PreviewTest {
         val oc = Robolectric.buildActivity(OutcomeActivity::class.java, Intent(app, OutcomeActivity::class.java)
             .putExtra("call_id", "k1").putExtra("lead_name", "Karthik Raja").putExtra("lead_id", "l1").putExtra("seconds", 184L)).setup().get()
         settle(); clickText(oc.window.decorView, "●  Interested"); shot(oc, "5-call-outcome")
+        val oc2 = Robolectric.buildActivity(OutcomeActivity::class.java, Intent(app, OutcomeActivity::class.java)
+            .putExtra("call_id", "k2").putExtra("lead_name", "Madhavan R").putExtra("lead_id", "l2").putExtra("seconds", 95L)).setup().get()
+        settle(); clickText(oc2.window.decorView, "Gold Appraisal Training - Hyderabad"); shot(oc2, "5b-call-outcome-no-program")
         val un = Robolectric.buildActivity(UnknownCallActivity::class.java, Intent(app, UnknownCallActivity::class.java)
             .putExtra("number", "+91 90031 22334").putExtra("external_id", "x1").putExtra("direction", "incoming").putExtra("start", now - 1_800_000).putExtra("seconds", 95L)).setup().get()
         shot(un, "6-new-number")
