@@ -276,7 +276,8 @@ V.home={mount(){
     ${kpiTile('clock','var(--s5)','Talk time',null,`avg ${dur(t.conn?t.talk/t.conn:0)} per call`,dur(t.talk).replace(/ \d+s$/,''))}
     ${kpiTile('spark','var(--s4)','Interested',t.intr||0,`${t.recorded||0} calls recorded`)}
     ${kpiTile('flag','var(--s3)','Converted',t.conv||0,`<b>${t.conn?pct(t.conv/t.conn):'0%'}</b> of connected`)}
-    ${kpiTile('clock','var(--danger)','Follow-ups due',fuDue,`<b>${ls.overdue||0}</b> overdue · tap to open`,null,ls.overdue?'alert':'','followups')}</div>`;
+    ${kpiTile('clock','var(--danger)','Follow-ups due',fuDue,`<b>${ls.overdue||0}</b> overdue · tap to open`,null,ls.overdue?'alert':'','followups')}
+    ${kpiTile('leads','var(--s7)','Not contacted yet',ls.fresh||0,`open leads never called · tap to open`,null,'','@dashFresh')}</div>`;
   const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--s3)':'var(--s4)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--s8)'}].filter(r=>r.v).sort((a,b)=>b.v-a.v);
   const srows=S.cfg.stages.map(s=>({id:s.id,label:s.name,v:ls.stages?.[s.id]?.n||0,color:stageColor(s.id)}));
   html+=`<div class="card dash-card" style="--c:var(--s2);margin-bottom:16px">${cardH('cols','Lead pipeline',`${(ls.total||0).toLocaleString('en-IN')} leads · ${inr(ls.stages?.won?.value)} won value · ${ls.fresh||0} never called`,`<button class="btn sm" data-act="nav" data-v="pipeline">Open pipeline</button>`)}${pipeTiles(srows,ls.total||0)}</div>
@@ -295,8 +296,8 @@ V.home={mount(){
 }};
 /* Dashboard pieces: card header with icon, KPI tile, pipeline stage tiles, compact follow-up rows */
 function cardH(icon,title,sub,right){return `<div class="dash-h"><span class="dash-ico">${ic(icon)}</span><div class="grow" style="min-width:0"><h2>${esc(title)}</h2>${sub?`<div class="small muted">${sub}</div>`:''}</div>${right||''}</div>`}
-function kpiTile(icon,col,lbl,n,sub,txt,cls,nav){const tag=nav?'button':'div';
-  return `<${tag} class="kpi ${cls||''}${nav?' kpi-btn':''}" style="--k:${col}"${nav?` type="button" data-act="nav" data-v="${nav}"`:''}><div class="kpi-top"><span class="lbl">${esc(lbl)}</span><span class="kpi-ico">${ic(icon)}</span></div><div class="val"${n!=null?` data-count="${n}"`:''}>${n!=null?n:esc(txt)}</div><div class="sub">${sub}</div></${tag}>`}
+function kpiTile(icon,col,lbl,n,sub,txt,cls,nav){const tag=nav?'button':'div';   // nav: a page, or "@action"
+  return `<${tag} class="kpi ${cls||''}${nav?' kpi-btn':''}" style="--k:${col}"${nav?(nav[0]==='@'?` type="button" data-act="${nav.slice(1)}"`:` type="button" data-act="nav" data-v="${nav}"`):''}><div class="kpi-top"><span class="lbl">${esc(lbl)}</span><span class="kpi-ico">${ic(icon)}</span></div><div class="val"${n!=null?` data-count="${n}"`:''}>${n!=null?n:esc(txt)}</div><div class="sub">${sub}</div></${tag}>`}
 function pipeTiles(rows,total){return `<div class="pipe-tiles">${rows.map(r=>`<button type="button" class="pipe-tile" style="--c:${r.color}" data-act="dashStage" data-v="${esc(r.id)}" title="Open ${esc(r.label)} leads"><span class="small">${esc(r.label)}</span><b class="num" data-count="${r.v}">${r.v.toLocaleString('en-IN')}</b><span class="pipe-pct"><i style="width:${total?Math.max(2,r.v/total*100):0}%"></i></span><span class="small muted">${total?Math.round(r.v/total*100):0}%</span></button>`).join('')}</div>`}
 function fuMini(list){if(!list||!list.length)return '<p class="muted small">Nothing scheduled.</p>';
   return `<div class="fu-mini">${list.map(l=>{const f=ts(l.next_follow_up_at),late=f<now();return `<div class="fu-mini-row${late?' late':''}"><button type="button" class="fu-mini-main" data-act="lead" data-id="${l.id}">${avatar(l.name)}<span class="grow" style="min-width:0"><span class="lead-name">${esc(l.name||'Unnamed')} ${prioLabel(l.priority)}</span><span class="small ${late?'prio-hot':'muted'}">${late?'Overdue · ':''}${esc(fmtDT(f))}</span></span></button><a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a></div>`}).join('')}</div>`}
@@ -319,7 +320,7 @@ function leadQuery(select='*',opts,f=S.lf){
   if(f.lang)q=f.lang==='_none'?q.eq('language',''):q.eq('language',f.lang);
   if(f.fu==='due')q=q.lt('next_follow_up_at',iso(endToday())).not('stage','in','(won,lost)');
   if(f.fu==='over')q=q.lt('next_follow_up_at',iso(now())).not('stage','in','(won,lost)');
-  if(f.fu==='fresh')q=q.eq('call_count',0);
+  if(f.fu==='fresh')q=q.eq('call_count',0).not('stage','in','(won,lost)');   // open leads never called (as the dashboard counts them)
   if(f.fu==='contacts')q=q.eq('contact_only',true).eq('dnd',false);
   if(S.hasContacts&&!['contacts','dnd','all'].includes(f.fu)&&!f.q.trim())q=q.eq('contact_only',false); // the contact list is hidden unless asked for or searched
   if(f.fu==='dnd')q=q.eq('dnd',true);
@@ -1466,6 +1467,7 @@ document.addEventListener('click',async e=>{
     case'stageLeads':{const [k,key]=v.includes(':')?v.split(':'):['stage',v];S.lf={q:'',stage:k==='stage'?key:'',camp:k==='camp'?key:S.pf.camp,agent:k==='agent'?key:S.pf.agent,source:'',prio:'',fu:''};S.page=0;go('leads');break}
     case'pfBy':S.pf.by=v;render();break;
     case'copy':copyText(v);break;
+    case'dashFresh':S.lf={...S.lf,q:'',stage:'',prio:'',lang:'',fu:'fresh',camp:'',source:'',from:'',to:'',agent:isMgr()?(S.hAgent||''):S.lf.agent};S.page=0;S.sel.clear();go('leads');break;
     case'dashStage':S.lf={...S.lf,q:'',stage:v,prio:'',lang:'',fu:'',camp:'',source:'',from:'',to:'',agent:isMgr()?(S.hAgent||''):S.lf.agent};S.page=0;S.sel.clear();go('leads');break;
     case'lsJump':{const el=document.getElementById(v);if(el)el.scrollIntoView({behavior:'smooth',block:'start'});break}
     case'wa':if(waUsable().length)openChat(S.openLead);else msgModal();break;
