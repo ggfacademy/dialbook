@@ -530,6 +530,14 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
   $('#annCamp').addEventListener('change',e=>{if(!e.target.value)return;const l=$('#annL');
     if(!l.checked){l.checked=true;$('#annFrom').value='2000-01-01';$('#annTo').value=toDateInput(now());$$('[data-act=annRange]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v==='all'?'true':'false'))}
     $('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=$('#annBusy').disabled=false;$('#annLang').value='';$('#annMsg').textContent=''})}
+// Try again for those WhatsApp held back ("healthy ecosystem": too many promotional messages from all businesses)
+const annRetryAt=()=>sod(now())+2*DAY+10*36e5;   // in 2 days, 10 am
+function annRetryModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid),st=S.annSt?.[uid];if(!x||!st?.held)return;const i=tbInfo(x),later=annRetryAt(),start=tbDay(x.starts);
+  modal(`<h2>Try again for people WhatsApp held back</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(tbFmt(x.starts,x.ends))}</p>
+  <p><b>${st.held.toLocaleString('en-IN')} ${st.held>1?'people':'person'}</b> did not get this announcement because WhatsApp limits how many promotional messages one person gets from all businesses. A few days later it often goes through.</p>
+  <p class="small muted">Only these people get it again, with the announcement's latest wording and picture. Nobody who received it gets it twice. Each delivered message is a paid marketing message, so check the Interakt wallet.</p>
+  <div class="row" style="margin-top:12px">${later<start?`<button class="btn primary" data-act="annRetryGo" data-v="${esc(uid)}" data-when="later">${ic('send')}Try again on ${esc(fmtD(later))} at 10 am</button>`:''}<button class="btn${later<start?'':' primary'}" data-act="annRetryGo" data-v="${esc(uid)}" data-when="now">Try again now</button><button class="btn ghost" data-act="closeMd">Cancel</button></div>
+  ${later<start?'<p class="small muted" style="margin-top:8px">Best: 2 days from now. WhatsApp is less likely to hold it back again.</p>':''}`)}
 const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
@@ -560,6 +568,11 @@ document.addEventListener('click',async e=>{
   if(a!=='tbAnn'&&!a.startsWith('ann'))return;
   const missing=er=>/batch_announce/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er;
   if(a==='tbAnn')return tbAnnModal(v).catch(er=>fail(er));
+  if(a==='annRetry')return annRetryModal(v);
+  if(a==='annRetryGo'){t.disabled=true;const at=t.dataset.when==='later'?annRetryAt():null;
+    try{const x=await rpc('batch_announce_retry',{p_uid:v,p_at:at?iso(at):null});closeModal();
+      toast(x.retried?`${x.retried.toLocaleString('en-IN')} will get the announcement again ${at?'on '+fmtD(at)+' from 10 am':'from now'}`:'No one to try again: everyone has received it or is already waiting');if(S.view==='training')V.training.load()}
+    catch(er){fail(/batch_announce_retry/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er);t.disabled=false}return}
   if(a==='annRange'){const l=$('#annL');l.checked=true;$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=$('#annBusy').disabled=false;
     $('#annFrom').value=v==='all'?'2000-01-01':toDateInput(sod(now())-(+v)*DAY);$('#annTo').value=toDateInput(now());$('#annMsg').textContent='';
     $$('[data-act=annRange]').forEach(b=>b.setAttribute('aria-pressed',b===t?'true':'false'));return}
@@ -607,7 +620,7 @@ V.training={mount(){
   const t0=sod(now()),all=b.data||[];const up=all.filter(x=>tbDay(x.ends)>=t0);S.tb=all;
   const ids=[...new Set(up.map(x=>tbInfo(x).camp?.id).filter(Boolean))];
   const cnt={};await Promise.all(ids.map(async id=>{const {count}=await sb.from('leads').select('id',{count:'exact',head:true}).eq('campaign_id',id).not('stage','in','(won,lost)');cnt[id]=count||0}));
-  const ann={};if(isMgr()){const {data}=await sb.rpc('batch_announce_status');for(const r of data||[])ann[r.batch_uid]=r}
+  const ann={};if(isMgr()){const {data}=await sb.rpc('batch_announce_status');for(const r of data||[])ann[r.batch_uid]=r}S.annSt=ann;
   if(rv!==S.rv)return;
   const s=st.data||{};
   const bar=`<div class="tb-sync small muted">${s.linked?`Synced from Google Calendar${s.last_sync?' · '+esc(rel(s.last_sync)):''}${s.last_error?` · <span class="prio-hot">${esc(s.last_error)}</span>`:''}`:`Showing the batches copied from Google Calendar on 16 Nov.${isAdmin()?' Click <b>Calendar link</b> to keep it in step automatically.':''}`}</div>`;
@@ -619,7 +632,7 @@ V.training={mount(){
       <div class="small muted">${esc(tbFmt(x.starts,x.ends))} · ${days} day${days>1?'s':''}${i.camp&&cDet(i.camp).timing?' · '+esc(cDet(i.camp).timing):''}</div>
       ${x.location||(i.camp&&cDet(i.camp).venue)?`<div class="small">📍 ${esc(x.location||cDet(i.camp).venue)}</div>`:''}
       <div class="small muted">Google Calendar: “${esc(x.title)}”</div></div>
-      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce or remind</button>`:''}${isMgr()&&e>=t0?(x.poster_url?`<span class="tb-poster"><a href="${esc(x.poster_url)}" target="_blank" rel="noopener"><img src="${esc(x.poster_url)}" alt="Batch poster" loading="lazy"></a><button class="btn sm ghost" data-act="tbPoster" data-v="${esc(x.uid)}">Change poster</button></span>`:`<button class="btn sm" data-act="tbPoster" data-v="${esc(x.uid)}">🖼️ Add batch poster</button>`):''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting</span>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
+      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce or remind</button>`:''}${isMgr()&&e>=t0?(x.poster_url?`<span class="tb-poster"><a href="${esc(x.poster_url)}" target="_blank" rel="noopener"><img src="${esc(x.poster_url)}" alt="Batch poster" loading="lazy"></a><button class="btn sm ghost" data-act="tbPoster" data-v="${esc(x.uid)}">Change poster</button></span>`:`<button class="btn sm" data-act="tbPoster" data-v="${esc(x.uid)}">🖼️ Add batch poster</button>`):''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting${ann[x.uid].held?` · ${ann[x.uid].held.toLocaleString('en-IN')} held back by WhatsApp`:''}</span>`:''}${isMgr()&&e>=t0&&ann[x.uid]?.held?`<button class="btn sm" data-act="annRetry" data-v="${esc(x.uid)}">↻ Try again for ${ann[x.uid].held.toLocaleString('en-IN')} held back</button>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
   // three months at a glance
   const months=[0,1,2].map(k=>{const f=new Date(new Date(t0).getFullYear(),new Date(t0).getMonth()+k,1);const y=f.getFullYear(),m=f.getMonth(),dn=new Date(y,m+1,0).getDate(),lead=(f.getDay()+6)%7;
     let cells='';for(let i=0;i<lead;i++)cells+='<i></i>';

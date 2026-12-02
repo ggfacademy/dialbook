@@ -155,16 +155,61 @@ begin
   return jsonb_build_object('added', n, 'leads', nl, 'contacts', n - nl, 'per_day', per, 'days', ceil(n::numeric / per)::int, 'sequence_id', seq);
 end $$;
 
--- For the Training calendar cards: per batch, how many numbers were queued, how many got it, how many still wait
-create or replace function public.batch_announce_status() returns table(batch_uid text, queued int, sent int, waiting int)
+-- Who WhatsApp held back: their announcement failed because WhatsApp limits how many promotional messages one person
+-- gets from all businesses ("healthy ecosystem engagement"), and they have not received it since. Often goes through a
+-- few days later. Not those who are converted, "do not contact", or lost (unless the announcement includes Lost leads).
+create or replace function public.batch_announce_held(p_seq uuid, p_tpl text, p_since timestamptz)
+returns table(lead_id uuid) language sql stable security definer set search_path = public as $$
+  select e.lead_id from public.nurture_enrollments e
+    join public.leads l on l.id = e.lead_id
+    join public.nurture_sequences s on s.id = e.sequence_id
+   where e.sequence_id = p_seq and e.status <> 'active'
+     and not l.dnd and l.stage <> 'won' and (l.stage <> 'lost' or s.include_lost)
+     and exists (select 1 from public.wa_messages w where w.lead_id = e.lead_id and w.direction = 'out' and w.template_name = p_tpl
+                  and w.created_at >= p_since and w.status = 'failed' and w.error ilike '%healthy ecosystem%')
+     and not exists (select 1 from public.wa_messages w where w.lead_id = e.lead_id and w.direction = 'out' and w.template_name = p_tpl
+                  and w.created_at >= p_since and w.status in ('sent', 'delivered', 'read'))
+$$;
+revoke execute on function public.batch_announce_held(uuid, text, timestamptz) from anon, authenticated, public;
+
+-- For the Training calendar cards: per batch, how many numbers were queued, how many got it, how many still wait,
+-- and how many WhatsApp held back (they can be tried again)
+drop function if exists public.batch_announce_status();
+create or replace function public.batch_announce_status() returns table(batch_uid text, queued int, sent int, waiting int, held int)
 language sql stable security definer set search_path = public as $$
   select a.batch_uid, sum(a.added)::int,
          coalesce(sum((select count(*) from public.nurture_enrollments e where e.sequence_id = a.sequence_id and e.last_sent_at is not null)), 0)::int,
-         coalesce(sum((select count(*) from public.nurture_enrollments e where e.sequence_id = a.sequence_id and e.status = 'active')), 0)::int
-    from public.batch_announcements a
+         coalesce(sum((select count(*) from public.nurture_enrollments e where e.sequence_id = a.sequence_id and e.status = 'active')), 0)::int,
+         coalesce(sum((select count(*) from public.batch_announce_held(a.sequence_id, t.name, a.created_at - interval '1 minute'))), 0)::int
+    from public.batch_announcements a join public.wa_templates t on t.id = a.template_id
    where public.is_mgr()
    group by a.batch_uid
 $$;
+
+-- Try again for those WhatsApp held back: their announcement is queued again (with its latest wording and picture),
+-- from p_at (now when empty), at the announcement's messages per day. Nobody who received it gets it twice.
+create or replace function public.batch_announce_retry(p_uid text, p_at timestamptz default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare a record; at0 timestamptz := greatest(coalesce(p_at, now()), now()); per int; n int; tot int := 0;
+begin
+  if not public.is_mgr() then raise exception 'only managers can do this'; end if;
+  for a in select ba.*, t.name tpl from public.batch_announcements ba join public.wa_templates t on t.id = ba.template_id where ba.batch_uid = p_uid loop
+    per := greatest(10, least(coalesce(nullif(a.filters->>'per_day', '')::int, 250), 5000));
+    update public.nurture_sequences set active = true where id = a.sequence_id;
+    with h as (select lead_id, row_number() over (order by lead_id) - 1 rn from public.batch_announce_held(a.sequence_id, a.tpl, a.created_at - interval '1 minute')),
+    u as (update public.nurture_enrollments e
+             set status = 'active', step = 0, attempts = 0, last_error = null, stop_reason = null,
+                 enrolled_at = at0 + (h.rn / per) * interval '1 day', next_at = at0 + (h.rn / per) * interval '1 day'
+            from h where e.sequence_id = a.sequence_id and e.lead_id = h.lead_id returning 1)
+    select count(*) into n from u;
+    update public.batch_announcements set filters = filters || jsonb_build_object('retried_at', now(), 'retried', n, 'retry_from', at0)
+     where batch_uid = a.batch_uid and template_id = a.template_id;
+    tot := tot + n;
+  end loop;
+  return jsonb_build_object('retried', tot, 'from', at0);
+end $$;
+revoke execute on function public.batch_announce_retry(text, timestamptz) from anon, public;
+grant execute on function public.batch_announce_retry(text, timestamptz) to authenticated;
 
 revoke execute on function public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean, boolean) from anon, public;
 revoke execute on function public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int, boolean, boolean, boolean) from anon, public;
