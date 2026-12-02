@@ -112,34 +112,42 @@ grant insert, update, delete on public.wa_templates to authenticated;
 grant update (read_at) on public.wa_messages to authenticated;
 
 -- ---------------------------------------------------------------------
--- Conversations list: newest message per lead, with unread counts
+-- Conversations list: newest message per lead, with unread counts.
+-- The messages are read once and counted per lead in one pass (counting them again for every chat took 6 to 14
+-- seconds for managers once there were 20,000 messages; now under half a second). A name search no longer matches
+-- every chat, and a number typed with +91 or 0 in front is found. force_custom_plan: after a few calls the database
+-- otherwise switched to a general plan that took 3 to 17 seconds.
 -- ---------------------------------------------------------------------
 create or replace function public.wa_conversations(
   p_agent uuid default null, p_account uuid default null, p_unread boolean default false,
   p_search text default '', p_limit int default 100)
 returns table (lead_id uuid, lead_name text, phone text, assigned_to uuid, last_body text, last_dir text,
                last_at timestamptz, last_sender uuid, last_account uuid, unread int, last_in_at timestamptz)
-language plpgsql stable security definer set search_path = public as $$
-declare mgr boolean := public.is_mgr();
+language plpgsql stable security definer set search_path = public set plan_cache_mode = force_custom_plan as $$
+declare mgr boolean := public.is_mgr(); me uuid := auth.uid();
+  q text := btrim(coalesce(p_search, '')); d text := right(regexp_replace(coalesce(p_search, ''), '\D', '', 'g'), 10);
 begin
   if not public.is_active() then raise exception 'not approved'; end if;
   return query
-  with m as (
-    select w.* from public.wa_messages w
-      join public.leads l on l.id = w.lead_id
-     where (mgr or l.assigned_to = auth.uid() or w.sender_id = auth.uid())
+  with m as materialized (
+    select w.lead_id, w.body, w.direction, w.created_at, w.sender_id, w.account_id, w.read_at
+      from public.wa_messages w join public.leads l on l.id = w.lead_id
+     where (mgr or l.assigned_to = me or w.sender_id = me)
        and (p_account is null or w.account_id = p_account)
        and (p_agent is null or l.assigned_to = p_agent or w.sender_id = p_agent)
-  ), last as (
-    select distinct on (m.lead_id) m.* from m order by m.lead_id, m.created_at desc
+       and (q = '' or l.name ilike '%' || q || '%' or (d <> '' and l.phone_key like '%' || d || '%'))
+  ), agg as (
+    select m.lead_id, count(*) filter (where m.direction = 'in' and m.read_at is null)::int as n_unread,
+           max(m.created_at) filter (where m.direction = 'in') as in_at
+      from m group by m.lead_id
+  ), lst as (
+    select distinct on (m.lead_id) m.lead_id, m.body, m.direction, m.created_at, m.sender_id, m.account_id
+      from m order by m.lead_id, m.created_at desc
   )
-  select l.id, l.name, l.phone, l.assigned_to, last.body, last.direction, last.created_at, last.sender_id, last.account_id,
-         (select count(*)::int from m where m.lead_id = l.id and m.direction = 'in' and m.read_at is null),
-         (select max(m.created_at) from m where m.lead_id = l.id and m.direction = 'in')
-    from last join public.leads l on l.id = last.lead_id
-   where (not p_unread or exists (select 1 from m where m.lead_id = l.id and m.direction = 'in' and m.read_at is null))
-     and (coalesce(p_search,'') = '' or l.name ilike '%' || p_search || '%' or l.phone_key like '%' || regexp_replace(p_search,'\D','','g') || '%')
-   order by last.created_at desc
+  select l.id, l.name, l.phone, l.assigned_to, lst.body, lst.direction, lst.created_at, lst.sender_id, lst.account_id, agg.n_unread, agg.in_at
+    from lst join agg on agg.lead_id = lst.lead_id join public.leads l on l.id = lst.lead_id
+   where (not p_unread or agg.n_unread > 0)
+   order by lst.created_at desc
    limit greatest(1, least(p_limit, 500));
 end $$;
 
@@ -154,7 +162,7 @@ create or replace function public.wa_unread_count()
 returns int language sql stable security definer set search_path = public as $$
   select count(*)::int from public.wa_messages w join public.leads l on l.id = w.lead_id
    where w.direction = 'in' and w.read_at is null
-     and (public.is_mgr() or l.assigned_to = auth.uid())
+     and ((select public.is_mgr()) or l.assigned_to = (select auth.uid()))   -- checked once, not once per message
 $$;
 
 grant execute on function public.wa_conversations(uuid, uuid, boolean, text, int) to authenticated;
