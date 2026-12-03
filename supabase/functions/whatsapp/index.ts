@@ -9,7 +9,7 @@
 //   delete_account{ id }                    admin, or the owner of a QR account
 //   sync_templates{ account_id }            admin: fetch approved templates (Meta, Twilio, Interakt)
 //   create_template { account_id, template: { name, language, category, header{type,text,url}, body, examples[],
-//                     footer, buttons[{type,text,url,phone}] } }   admin, Meta numbers: sends a new template to Meta for approval
+//                     footer, buttons[{type,text,url,phone}] } }   admin, Meta numbers (or Interakt with a Meta token): sends a new template to Meta for approval
 //   template_info { template_id }           admin, Meta numbers: live status (and why Meta rejected it)
 //   delete_template { template_id }         admin: deletes it (at Meta too, for Meta numbers)
 //   send          { lead_id, account_id, text? | template_id + params[] + header_url? }
@@ -292,6 +292,12 @@ async function syncTemplates(acc: Obj, sec: Obj): Promise<number> {
 /* ------------------------------------------------------------------ */
 /* Template builder: new templates sent to Meta for approval          */
 /* ------------------------------------------------------------------ */
+/** Meta access to the number's WhatsApp Business Account: a Meta number's own token, or, for a number sent through
+ *  Interakt or another provider, an optional Meta token saved as the secret "meta_token" with config.waba_id. */
+function metaCreds(acc: Obj, sec: Obj): { waba: string; tok: string } | null {
+  const waba = String(acc.config?.waba_id || "").trim(), tok = String((acc.provider === "meta" ? sec.token : sec.meta_token) || "").trim();
+  return waba && tok && ["meta", "custom"].includes(acc.provider) ? { waba, tok } : null;
+}
 const graph = (acc: Obj) => `https://graph.facebook.com/${acc.config.api_version || "v23.0"}`;
 const metaErr = (j: Obj, fallback: string) => j?.error?.error_user_msg || j?.error?.error_data?.details || j?.error?.message || fallback;
 const MEDIA_TYPES: Obj = {
@@ -301,9 +307,9 @@ const MEDIA_TYPES: Obj = {
 };
 
 /** The Meta app the access token belongs to (needed to upload a sample header file). */
-async function metaAppId(acc: Obj, sec: Obj): Promise<string> {
+async function metaAppId(acc: Obj, tok: string): Promise<string> {
   if (acc.config.app_id) return String(acc.config.app_id);
-  const r = await fetch(`${graph(acc)}/debug_token?input_token=${encodeURIComponent(sec.token)}&access_token=${encodeURIComponent(sec.token)}`);
+  const r = await fetch(`${graph(acc)}/debug_token?input_token=${encodeURIComponent(tok)}&access_token=${encodeURIComponent(tok)}`);
   const j = await r.json().catch(() => ({}));
   const id = j?.data?.app_id;
   if (!id) throw new UserError("Could not find the Meta app of this number's access token. Add the App ID to the number's settings (config.app_id).");
@@ -311,7 +317,7 @@ async function metaAppId(acc: Obj, sec: Obj): Promise<string> {
 }
 
 /** Meta needs a sample of a picture / video / PDF header, uploaded once, before it reviews the template. */
-async function metaHeaderHandle(acc: Obj, sec: Obj, kind: string, url: string): Promise<string> {
+async function metaHeaderHandle(acc: Obj, tok: string, kind: string, url: string): Promise<string> {
   const spec = MEDIA_TYPES[kind];
   const f = await fetch(url).catch(() => null);
   if (!f || !f.ok) throw new UserError(`Could not download the header file (${f ? f.status : "no answer"}). Use a public https link.`);
@@ -321,13 +327,13 @@ async function metaHeaderHandle(acc: Obj, sec: Obj, kind: string, url: string): 
   let mime = String(f.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   if (!spec.mimes.includes(mime)) mime = spec.ext[(new URL(url).pathname.split(".").pop() || "").toLowerCase()] || "";
   if (!mime) throw new UserError(`The header ${kind} must be ${kind === "image" ? "a JPG or PNG" : kind === "video" ? "an MP4" : "a PDF"} file.`);
-  const appId = await metaAppId(acc, sec);
+  const appId = await metaAppId(acc, tok);
   const name = decodeURIComponent(new URL(url).pathname.split("/").pop() || `header.${mime.split("/")[1]}`);
   const s = await fetch(`${graph(acc)}/${appId}/uploads?file_name=${encodeURIComponent(name)}&file_length=${bytes.length}&file_type=${encodeURIComponent(mime)}`,
-    { method: "POST", headers: { Authorization: `Bearer ${sec.token}` } });
+    { method: "POST", headers: { Authorization: `Bearer ${tok}` } });
   const sj = await s.json().catch(() => ({}));
   if (!s.ok || !sj.id) throw new UserError("Meta did not accept the header file: " + metaErr(sj, `answered ${s.status}`));
-  const u = await fetch(`${graph(acc)}/${sj.id}`, { method: "POST", headers: { Authorization: `OAuth ${sec.token}`, file_offset: "0" }, body: bytes });
+  const u = await fetch(`${graph(acc)}/${sj.id}`, { method: "POST", headers: { Authorization: `OAuth ${tok}`, file_offset: "0" }, body: bytes });
   const uj = await u.json().catch(() => ({}));
   if (!u.ok || !uj.h) throw new UserError("Meta did not accept the header file: " + metaErr(uj, `answered ${u.status}`));
   return uj.h;
@@ -404,47 +410,64 @@ export function buildMetaTemplate(t: Obj): { name: string; language: string; cat
 }
 
 async function createMetaTemplate(acc: Obj, sec: Obj, t: Obj): Promise<Obj> {
-  if (acc.provider !== "meta") throw new UserError("Templates can be created here only for numbers connected straight to Meta (WhatsApp Business API).");
-  if (!acc.config.waba_id || !sec.token) throw new UserError("Add this number's WhatsApp Business Account ID and access token first.");
+  const mc = metaCreds(acc, sec);
+  if (!mc) throw new UserError(acc.provider === "meta" ? "Add this number's WhatsApp Business Account ID and access token first."
+    : "To make templates for this number, add its WhatsApp Business Account ID and a Meta access token (Edit → Make templates in Dialbook).");
   const tpl = buildMetaTemplate(t);
   const { data: same } = await admin.from("wa_templates").select("id").eq("account_id", acc.id).eq("name", tpl.name).eq("language", tpl.language).maybeSingle();
   if (same) throw new UserError(`There is already a template "${tpl.name}" in this language. Choose another name.`);
-  if (tpl.header.type) tpl.components[0].example.header_handle = [await metaHeaderHandle(acc, sec, tpl.header.type, tpl.header.url)];
-  const r = await fetch(`${graph(acc)}/${acc.config.waba_id}/message_templates`, {
+  if (tpl.header.type) tpl.components[0].example.header_handle = [await metaHeaderHandle(acc, mc.tok, tpl.header.type, tpl.header.url)];
+  const r = await fetch(`${graph(acc)}/${mc.waba}/message_templates`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${sec.token}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${mc.tok}`, "Content-Type": "application/json" },
     body: JSON.stringify({ name: tpl.name, language: tpl.language, category: tpl.category, components: tpl.components }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new UserError("Meta did not accept the template: " + metaErr(j, `answered ${r.status}`));
-  const row = { account_id: acc.id, name: tpl.name, language: tpl.language, category: j.category || tpl.category, status: j.status || "PENDING",
+  const row = { account_id: acc.id, name: tpl.name, language: tpl.language, category: j.category || tpl.category,
+    // Through Interakt it can be sent only after Interakt's own sync, which then marks it approved here
+    status: acc.provider === "meta" ? j.status || "PENDING" : (j.status && j.status !== "APPROVED" ? j.status : "PENDING"),
     body: tpl.body, params: countParams(tpl.body), external_id: String(j.id || ""), header_type: tpl.header.type, header_url: tpl.header.url, updated_at: new Date().toISOString() };
   const { data, error } = await admin.from("wa_templates").upsert(row, { onConflict: "account_id,name,language" }).select("*").single();
   if (error) throw new Error(error.message);
   return data;
 }
 
-/** Live status of one template from Meta: approved / pending / rejected (and why). */
-async function metaTemplateInfo(acc: Obj, sec: Obj, tpl: Obj): Promise<Obj> {
-  if (acc.provider !== "meta" || !tpl.external_id) throw new UserError("Meta has no record of this template. Press Sync to refresh the list.");
-  const r = await fetch(`${graph(acc)}/${tpl.external_id}?fields=name,status,category,rejected_reason,quality_score`, { headers: { Authorization: `Bearer ${sec.token}` } });
+/** The template as Meta has it, found by name and language. */
+async function metaFind(acc: Obj, mc: { waba: string; tok: string }, tpl: Obj): Promise<Obj | null> {
+  const r = await fetch(`${graph(acc)}/${mc.waba}/message_templates?name=${encodeURIComponent(tpl.name)}&fields=id,name,language,status,category,rejected_reason,quality_score&limit=50`,
+    { headers: { Authorization: `Bearer ${mc.tok}` } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new UserError(metaErr(j, `Meta answered ${r.status}`));
+  return (j.data || []).find((x: Obj) => x.name === tpl.name && x.language === tpl.language) || null;
+}
+
+/** Live status of one template from Meta: approved / pending / rejected (and why). */
+async function metaTemplateInfo(acc: Obj, sec: Obj, tpl: Obj): Promise<Obj> {
+  const mc = metaCreds(acc, sec);
+  if (!mc) throw new UserError("This number has no Meta access to check templates. Press Sync to refresh the list.");
+  const j = await metaFind(acc, mc, tpl);
+  if (!j) throw new UserError("Meta has no template with this name and language.");
   const upd: Obj = { updated_at: new Date().toISOString() };
-  if (j.status) upd.status = j.status;
+  // Through Interakt, a template can be sent only once Interakt has it too: its own sync marks it approved here.
+  const viaMeta = acc.provider === "meta";
+  if (j.status && (viaMeta || j.status !== "APPROVED")) upd.status = j.status;
   if (j.category) upd.category = j.category;
   await admin.from("wa_templates").update(upd).eq("id", tpl.id);
-  return { status: j.status || tpl.status, category: j.category || tpl.category, reason: j.rejected_reason && j.rejected_reason !== "NONE" ? j.rejected_reason : "", quality: j.quality_score?.score || "" };
+  return { status: j.status || tpl.status, category: j.category || tpl.category, reason: j.rejected_reason && j.rejected_reason !== "NONE" ? j.rejected_reason : "",
+    quality: j.quality_score?.score || "", next: !viaMeta && j.status === "APPROVED" ? "Approved by Meta. Press Sync in Interakt's Templates page, then Sync here, and it is ready to send." : "" };
 }
 
 async function deleteMetaTemplate(acc: Obj, sec: Obj, tpl: Obj) {
-  if (acc.provider === "meta") {
-    const q = new URLSearchParams({ name: tpl.name });
-    if (tpl.external_id) q.set("hsm_id", tpl.external_id);
-    const r = await fetch(`${graph(acc)}/${acc.config.waba_id}/message_templates?${q}`, { method: "DELETE", headers: { Authorization: `Bearer ${sec.token}` } });
-    const j = await r.json().catch(() => ({}));
-    // Already gone at Meta: just remove it here too
-    if (!r.ok && !/not found|does not exist/i.test(metaErr(j, ""))) throw new UserError("Meta did not delete the template: " + metaErr(j, `answered ${r.status}`));
+  const mc = metaCreds(acc, sec);
+  if (mc) {
+    const found = await metaFind(acc, mc, tpl);
+    if (found) {
+      const q = new URLSearchParams({ name: tpl.name, hsm_id: String(found.id) });
+      const r = await fetch(`${graph(acc)}/${mc.waba}/message_templates?${q}`, { method: "DELETE", headers: { Authorization: `Bearer ${mc.tok}` } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new UserError("Meta did not delete the template: " + metaErr(j, `answered ${r.status}`));
+    }
   }
   const { error } = await admin.from("wa_templates").delete().eq("id", tpl.id);
   if (error) throw new Error(error.message);
