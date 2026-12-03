@@ -1023,8 +1023,8 @@ V.settings.load=async()=>{setDecor();Promise.allSettled([waSettings(),isAdmin()&
 const SET_SEC={'My WhatsApp':['phone','#1fa855'],'Company WhatsApp numbers':['msg','#1fa855'],'Business':['home','var(--accent)'],'Languages':['globe','var(--s6)'],'Phone app':['phone','var(--s2)'],'WhatsApp':['msg','#1fa855'],
   'Nurture sequences':['send','var(--s5)'],'Saved replies and quick messages':['copy','var(--s2)'],'Away message':['clock','var(--s4)'],'AI calling':['spark','var(--s5)'],
   'Call outcomes':['phone','var(--s2)'],'Lead stages':['cols','var(--s3)'],'Lost reasons':['x','var(--s7)'],'Daily targets':['target','var(--s4)'],
-  'Call scripts':['edit','var(--s6)'],'Source names':['leads','var(--s8)'],'Training calendar link':['cal','var(--s6)'],"Team members' linked WhatsApp":['team','#1fa855'],'WhatsApp gateway (for QR linking)':['msg','var(--s8)']};
-const SET_SHORT={'Saved replies and quick messages':'Saved replies','WhatsApp gateway (for QR linking)':'WhatsApp gateway',"Team members' linked WhatsApp":'Linked WhatsApp'};
+  'Call scripts':['edit','var(--s6)'],'Source names':['leads','var(--s8)'],'Training calendar link':['cal','var(--s6)'],"Team members' linked WhatsApp":['team','#1fa855'],'WhatsApp gateway (for QR linking)':['msg','var(--s8)'],'Kumud Gemstones WhatsApp templates':['spark','var(--s7)']};
+const SET_SHORT={'Saved replies and quick messages':'Saved replies','Kumud Gemstones WhatsApp templates':'Kumud templates','WhatsApp gateway (for QR linking)':'WhatsApp gateway',"Team members' linked WhatsApp":'Linked WhatsApp'};
 function setDecor(){
   const body=$('.set-body');if(!body)return;
   const tabs={};
@@ -1793,6 +1793,8 @@ async function waSettings(){
       <p class="small muted">Everyone on the team can send from these numbers. Replies go to the lead's owner, and admins see every chat.</p>
       ${company.length?`<div class="list">${company.map(a=>`<div class="li"><div class="grow"><b>${esc(a.name)}</b> ${pill(a.status)}<div class="small muted">${esc(PROV[a.provider])}${a.phone?' · '+esc(a.phone):''} · ${S.wa.templates.filter(t=>t.account_id===a.id).length} templates</div></div>
         <button class="btn sm" data-act="waTest" data-id="${a.id}">Test</button><button class="btn sm" data-act="waTpls" data-id="${a.id}">Templates</button><button class="btn sm" data-act="waHook" data-id="${a.id}">Webhook</button><button class="btn sm ghost" data-act="waConnect" data-id="${a.id}">${ic('edit')}Edit</button><button class="btn sm danger" data-act="waAccDel" data-id="${a.id}">Remove</button></div>`).join('')}</div>`:'<p class="muted small">No company number yet.</p>'}</div>`;
+    h+=`<div class="card"><div class="row"><h2 style="margin:0">Kumud Gemstones WhatsApp templates</h2><span class="spacer"></span><button class="btn primary sm" data-act="waKuOpen">Open</button></div>
+      <p class="small muted">Make and check Kumud's own WhatsApp templates with Meta, using Kumud's own WhatsApp account. Kept apart from GGF: Kumud's templates never show up in GGF's numbers, send lists or sequences.</p></div>`;
     if(personal.length)h+=`<div class="card"><h2>Team members' linked WhatsApp</h2><div class="list">${personal.map(a=>`<div class="li"><div class="grow"><b>${esc(nameOf(a.owner_id))}</b> ${pill(a.status)}<div class="small muted">${esc(a.phone||'')}</div></div><button class="btn sm" data-act="waTpls" data-id="${a.id}">Templates</button><button class="btn sm danger" data-act="waAccDel" data-id="${a.id}">Remove</button></div>`).join('')}</div></div>`;
     h+=`<div class="card"><h2>WhatsApp gateway (for QR linking)</h2><p class="small muted" style="margin-top:-6px">QR linking runs through Evolution API, a free program you host on a small server. The setup guide shows how. Paste its address and API key here.</p>
       <div class="grid2"><label class="field"><span>Gateway address</span><input class="input mono" id="gwUrl" autocomplete="off" value="${esc(S.wa.gatewayUrl)}" placeholder="https://wa.yourcompany.com"></label><label class="field"><span>Gateway API key</span><input class="input mono" id="gwKey" type="password" autocomplete="new-password" placeholder="${S.wa.gateway?'Saved. Type to replace':'API key'}"></label></div>
@@ -1889,11 +1891,11 @@ const tplStatus=s=>{const u=String(s||'').toUpperCase(),c=/APPROVED|SYNCED/.test
 const TB_LANGS=[['en','English'],['en_US','English (US)'],['hi','Hindi'],['te','Telugu'],['ta','Tamil'],['kn','Kannada'],['ml','Malayalam'],['mr','Marathi'],['gu','Gujarati'],['bn','Bengali'],['pa','Punjabi'],['ur','Urdu']];
 const tbVars=b=>{let n=0;for(const m of String(b||'').matchAll(/\{\{\s*(\d+)\s*\}\}/g))n=Math.max(n,+m[1]);return n};
 function waTplBuilder(accId,pre={}){
-  const a=S.wa.accounts.find(x=>x.id===accId);if(!a)return;
+  const ku=accId==='kumud',a=ku?{name:'Kumud Gemstones'}:S.wa.accounts.find(x=>x.id===accId);if(!a)return;
   S.wa.tb={acc:accId,buttons:(pre.buttons||[]).map(b=>({...b})),examples:pre.examples||[]};
   const hT=pre.header?.type||'none';
   modal(`<h2>New template · ${esc(a.name)}</h2>
-    <p class="small muted">Meta checks every template before it can be sent. <b>Utility</b> is for updates a person expects (batch dates, payment received, class reminder) and costs less; anything that promotes a course is <b>Marketing</b>. Meta moves a template to Marketing if it promotes.</p>
+    <p class="small muted">Meta checks every template before it can be sent. <b>Utility</b> is for updates a person expects (${ku?'order confirmed, dispatched, payment received':'batch dates, payment received, class reminder'}) and costs less; anything that promotes ${ku?'a product or offer':'a course'} is <b>Marketing</b>. Meta moves a template to Marketing if it promotes.</p>
     <div class="grid2" style="margin-top:10px">
       <label class="field"><span>Template name</span><input class="input mono" id="tbName" value="${esc(pre.name||'')}" placeholder="e.g. batch_reminder_te" maxlength="512"></label>
       <label class="field"><span>Language</span><select class="input" id="tbLang">${TB_LANGS.map(([k,l])=>opt(k,l,pre.language||'en')).join('')}</select></label>
@@ -1902,7 +1904,7 @@ function waTplBuilder(accId,pre={}){
     </div>
     <label class="field" id="tbHTextF" style="margin-top:8px"><span>Header text (up to 60 characters)</span><input class="input" id="tbHText" maxlength="60" value="${esc(pre.header?.text||'')}"></label>
     <label class="field" id="tbHUrlF" style="margin-top:8px"><span>Header file link</span><input class="input mono" id="tbHUrl" value="${esc(pre.header?.url||'')}" placeholder="https://… public link; Meta reviews this sample and it is sent by default"></label>
-    <label class="field" style="margin-top:8px"><span>Message <span class="muted" id="tbCount"></span></span><textarea class="input" id="tbBody" rows="5" maxlength="1024" placeholder="Hi {{1}}, your Gold Appraisal batch in {{2}} starts on {{3}}. Reply YES to reserve your seat.">${esc(pre.body||'')}</textarea></label>
+    <label class="field" style="margin-top:8px"><span>Message <span class="muted" id="tbCount"></span></span><textarea class="input" id="tbBody" rows="5" maxlength="1024" placeholder="${ku?'Hi {{1}}, your order {{2}} has been dispatched. It will reach you by {{3}}.':'Hi {{1}}, your Gold Appraisal batch in {{2}} starts on {{3}}. Reply YES to reserve your seat.'}">${esc(pre.body||'')}</textarea></label>
     <div class="row" style="margin-top:4px;gap:6px"><button class="btn sm" data-act="waTbVar">+ Add value {{n}}</button><span class="small muted">Values are filled in when sending (name, city, date …). *bold* and _italic_ work.</span></div>
     <div id="tbEx" style="margin-top:8px"></div>
     <label class="field" style="margin-top:8px"><span>Footer (optional, up to 60 characters)</span><input class="input" id="tbFoot" maxlength="60" value="${esc(pre.footer||'')}" placeholder="e.g. Reply STOP to unsubscribe"></label>
@@ -1912,7 +1914,7 @@ function waTplBuilder(accId,pre={}){
     <h3 style="margin-top:14px">Preview</h3>
     <div style="background:var(--surface2);border-radius:12px;padding:12px"><div class="bub"><div class="bub-in" id="tbPrev" style="max-width:100%"></div></div></div>
     <p id="tbMsg" class="small prio-hot" style="margin-top:8px"></p>
-    <div class="row" style="margin-top:8px;gap:8px"><button class="btn primary" data-act="waTbSend">Send to Meta for approval</button><button class="btn ghost" data-act="waTpls" data-id="${accId}">Back</button></div>`);
+    <div class="row" style="margin-top:8px;gap:8px"><button class="btn primary" data-act="waTbSend">Send to Meta for approval</button><button class="btn ghost" data-act="${ku?'waKuOpen':'waTpls'}" data-id="${accId}">Back</button></div>`);
   const name=$('#tbName');name.oninput=()=>{const p=name.selectionStart;name.value=name.value.toLowerCase().replace(/[\s-]+/g,'_').replace(/[^a-z0-9_]/g,'');name.setSelectionRange(p,p)};
   $('#tbHType').onchange=tbDraw;['#tbHText','#tbHUrl','#tbFoot'].forEach(q=>$(q).oninput=tbPrev);$('#tbBody').oninput=tbDraw;
   tbDraw();
@@ -1942,9 +1944,30 @@ async function tbSend(btn){tbRead();const tb=S.wa.tb,ht=$('#tbHType').value,body
   const template={name:$('#tbName').value.trim(),language:$('#tbLang').value,category:$('#tbCat').value,body,examples:tb.examples.slice(0,n),footer:$('#tbFoot').value.trim(),
     header:{type:ht,text:$('#tbHText').value.trim(),url:$('#tbHUrl').value.trim()},buttons:tb.buttons.filter(b=>String(b.text||'').trim())};
   btn.disabled=true;btn.textContent='Sending to Meta…';$('#tbMsg').textContent='';
+  if(tb.acc==='kumud'){try{await waFn({action:'kumud_create',template});toast("Sent to Meta. Once approved, press Sync in Kumud's Interakt to use it there.");kumudModal()}
+    catch(e){$('#tbMsg').textContent=e.message;btn.disabled=false;btn.textContent='Send to Meta for approval'}return}
   try{const r=await waFn({action:'create_template',account_id:tb.acc,template});await loadWa();
     const acc=S.wa.accounts.find(x=>x.id===tb.acc);toast(acc?.provider!=='meta'?'Sent to Meta. Once approved, press Sync in Interakt, then Sync here.':/APPROVED/i.test(r.template.status)?'Approved by Meta: ready to send':'Sent to Meta. It can be used once approved.');waTemplatesModal(tb.acc)}
   catch(e){$('#tbMsg').textContent=e.message;btn.disabled=false;btn.textContent='Send to Meta for approval'}}
+/* Kumud Gemstones: its own templates, straight at Meta with Kumud's token (never mixed with GGF's numbers) */
+async function kumudModal(edit){
+  modal(`<h2>Kumud Gemstones · WhatsApp templates</h2><p class="small muted">Kumud's own templates, made with Meta using Kumud's WhatsApp account. They stay separate from GGF. Once Meta approves one, press <b>Sync</b> in Kumud's Interakt Templates page to use it there.</p><div id="kuBox">${loadingHTML}</div>`);
+  let c;try{c=await waFn({action:'kumud_get'})}catch(e){const b=$('#kuBox');if(b)b.innerHTML=`<p class="prio-hot small">${/Unknown action|kumud/i.test(e.message)&&!/Connect/.test(e.message)?'Redeploy the <b>whatsapp</b> function in Supabase first (Edge Functions → whatsapp).':esc(e.message)}</p>`;return}
+  const b=$('#kuBox');if(!b)return;const on=!!(c.has_token&&c.waba_id);
+  b.innerHTML=(on&&!edit?`<div class="row" style="gap:8px;margin:8px 0"><span class="pill" style="color:var(--call)"><span class="dot"></span><span style="color:var(--fg)">Connected</span></span><span class="small">${esc(c.phone)} · WhatsApp account ${esc(c.waba_id)}</span><span class="spacer"></span><button class="btn sm ghost" data-act="waKuEdit">${ic('edit')}Change</button></div>`
+    :`<h3 style="margin-top:10px">Connect Kumud's WhatsApp</h3>
+    <div class="grid2" style="margin-top:6px"><label class="field"><span>Kumud's WhatsApp number</span><input class="input" id="kuPhone" value="${esc(c.phone||'')}" placeholder="+91 …" autocomplete="off"></label>
+    <label class="field"><span>Meta access token (Kumud)</span><input class="input mono" id="kuTok" type="password" autocomplete="new-password" placeholder="${c.has_token?'Saved. Type to replace':'System user token with whatsapp_business_management'}"></label></div>
+    <label class="field" style="margin-top:8px"><span>WhatsApp Business Account ID (optional, found automatically when possible)</span><input class="input mono" id="kuWaba" value="${esc(c.waba_id||'')}" autocomplete="off" placeholder="digits only"></label>
+    <p class="small muted" style="margin-top:4px">Token: Kumud's Meta Business settings → System users → a system user with Kumud's WhatsApp account assigned (full control) → Generate new token → tick <b>whatsapp_business_management</b>.</p>
+    <p id="kuMsg" class="small prio-hot"></p>
+    <div class="row" style="gap:8px"><button class="btn primary sm" data-act="waKuSave">Save and check</button>${on?'<button class="btn ghost sm" data-act="waKuOpen">Cancel</button>':''}</div>`)
+    +(on?`<div class="row" style="margin:12px 0 8px;gap:8px"><button class="btn primary sm" data-act="waKuNew">${ic('plus')}New template</button><button class="btn sm" data-act="waKuOpen">Refresh</button></div><div id="kuList">${loadingHTML}</div>`:'');
+  if(!on||edit)return;
+  try{const r=await waFn({action:'kumud_templates'});S.ku={list:r.templates||[]}}catch(e){const l=$('#kuList');if(l)l.innerHTML=`<p class="prio-hot small">${esc(e.message)}</p>`;return}
+  const l=$('#kuList');if(!l)return;
+  l.innerHTML=`<div class="list">${S.ku.list.map((t,i)=>`<div class="li" style="align-items:flex-start"><div class="grow"><b>${esc(t.name)}</b> <span class="small muted">${esc(t.language)} · </span>${tplStatus(t.status)}<span class="small muted">${t.category?' · '+esc(t.category):''}${t.header_type?' · '+esc(t.header_type)+' header':''}</span>${t.reason?`<div class="small" style="color:#b42318;margin:2px 0">Meta's reason: ${esc(t.reason.replace(/_/g,' ').toLowerCase())}</div>`:''}<div class="small" style="white-space:pre-wrap">${esc(t.body)}</div></div>
+    <button class="btn sm ghost" data-act="waKuCopy" data-v="${i}" title="New template starting from this one">Copy</button><button class="btn sm ghost" data-act="waKuDel" data-v="${i}" aria-label="Delete" title="Deletes it at Meta">${ic('x')}</button></div>`).join('')||'<p class="muted small">No templates yet.</p>'}</div>`}
 function loadScript(src,globalName){return new Promise((res,rej)=>{if(window[globalName])return res(window[globalName]);const s=document.createElement('script');s.src=src;s.onload=()=>res(window[globalName]);s.onerror=()=>rej(new Error('Could not load '+src));document.head.appendChild(s)})}
 async function waQrModal(){
   modal(`<h2>Link your WhatsApp</h2><ol class="small" style="padding-left:18px;line-height:1.7"><li>Open WhatsApp on your phone.</li><li>Tap <b>⋮ Menu</b> (Android) or <b>Settings</b> (iPhone) → <b>Linked devices</b> → <b>Link a device</b>.</li><li>Point your phone at this code.</li></ol>
@@ -2133,6 +2156,16 @@ document.addEventListener('click',async e=>{
       bs.push({type:v,text:''});bs.sort((x,y)=>(x.type==='QUICK_REPLY'?0:1)-(y.type==='QUICK_REPLY'?0:1));tbDraw();break}
     case'waTbBtnDel':tbRead();S.wa.tb.buttons.splice(+v,1);tbDraw();break;
     case'waTbSend':await tbSend(t);break;
+    case'waKuOpen':kumudModal();break;
+    case'waKuEdit':kumudModal(true);break;
+    case'waKuSave':{const m=$('#kuMsg');m.textContent='';t.disabled=true;t.textContent='Checking with Meta…';
+      try{const r=await waFn({action:'kumud_save',phone:$('#kuPhone').value.trim(),token:$('#kuTok').value.trim()||undefined,waba_id:$('#kuWaba').value.trim()});toast(r.note||'Saved');kumudModal()}
+      catch(e){m.textContent=e.message;t.disabled=false;t.textContent='Save and check'}break}
+    case'waKuNew':waTplBuilder('kumud');break;
+    case'waKuCopy':{const x=S.ku?.list?.[+v];if(!x)break;const ht=['image','video','document','text'].includes(x.header_type)?x.header_type:'none';
+      waTplBuilder('kumud',{name:x.name.replace(/_v\d+$/,'')+'_v2',language:x.language,category:x.category,body:x.body,footer:x.footer,header:ht==='none'?undefined:{type:ht,text:x.header_text,url:''},
+        buttons:(x.buttons||[]).filter(b=>['QUICK_REPLY','URL','PHONE_NUMBER'].includes(b.type)).map(b=>({type:b.type,text:b.text,...(b.type==='URL'?{url:b.url}:b.type==='PHONE_NUMBER'?{phone:b.phone}:{})}))});break}
+    case'waKuDel':{const x=S.ku?.list?.[+v];if(!x)break;arm(t,async()=>{await waFn({action:'kumud_delete',name:x.name,id:x.id});toast('Deleted at Meta. The same name can be used again after 30 days.');kumudModal()},'Delete at Meta?');break}
     case'waTplDel':arm(t,async()=>{await R(sb.from('wa_templates').delete().eq('id',id));await loadWa();waTemplatesModal(v)},'Delete?');break;
     case'waAccDel':arm(t,async()=>{await waFn({action:'delete_account',id});await loadWa();toast('Removed');waSettings()},'Click again to remove');break;
     case'waQr':await waQrModal();break;

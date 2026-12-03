@@ -12,6 +12,8 @@
 //                     footer, buttons[{type,text,url,phone}] } }   admin, Meta numbers (or Interakt with a Meta token): sends a new template to Meta for approval
 //   template_info { template_id }           admin, Meta numbers: live status (and why Meta rejected it)
 //   delete_template { template_id }         admin: deletes it (at Meta too, for Meta numbers)
+//   kumud_get / kumud_save { phone, token?, waba_id? } / kumud_templates / kumud_create { template } / kumud_delete { name, id }
+//                 admin: Kumud Gemstones' own templates, straight at Meta with Kumud's token (kept apart from GGF)
 //   send          { lead_id, account_id, text? | template_id + params[] + header_url? }
 //   qr_start      { }                       any user: link their own WhatsApp, returns QR
 //   qr_status     { account_id }
@@ -435,7 +437,7 @@ async function createMetaTemplate(acc: Obj, sec: Obj, t: Obj): Promise<Obj> {
 
 /** Which WhatsApp Business Account a Meta token should use for this number: the accounts the token may manage
  *  (from Meta's token check), the one whose phone numbers include this number. Checks an ID typed by hand too. */
-async function findWaba(acc: Obj, tok: string, typed: string): Promise<{ waba: string; note: string }> {
+async function findWaba(acc: Obj, tok: string, typed: string, useKnown = true): Promise<{ waba: string; note: string }> {
   const r = await fetch(`${graph(acc)}/debug_token?input_token=${encodeURIComponent(tok)}&access_token=${encodeURIComponent(tok)}`);
   const j = await r.json().catch(() => ({}));
   const d = j?.data || {};
@@ -444,7 +446,7 @@ async function findWaba(acc: Obj, tok: string, typed: string): Promise<{ waba: s
   if (!scope) throw new UserError("The token is missing the permission whatsapp_business_management. Generate it again and tick that permission.");
   // Some system-user tokens don't list their accounts: then also try the account saved for WhatsApp ad tracking
   let known = "";
-  if (!(scope.target_ids || []).length) {
+  if (useKnown && !(scope.target_ids || []).length) {
     const { data: c } = await admin.from("meta_capi_config").select("waba_id").limit(1).maybeSingle();
     known = /^\d+$/.test(String(c?.waba_id || "")) ? String(c!.waba_id) : "";
   }
@@ -501,6 +503,75 @@ async function deleteMetaTemplate(acc: Obj, sec: Obj, tpl: Obj) {
   }
   const { error } = await admin.from("wa_templates").delete().eq("id", tpl.id);
   if (error) throw new Error(error.message);
+}
+
+/* ------------------------------------------------------------------ */
+/* Kumud Gemstones templates: Kumud's own WhatsApp account and Meta   */
+/* token, kept apart from GGF. Its templates live only at Meta: they  */
+/* never enter wa_templates, so they can't be sent to GGF leads.      */
+/* ------------------------------------------------------------------ */
+const KUMUD_KEY = "kumud_whatsapp";
+async function kumudLoad(): Promise<{ acc: Obj; sec: Obj; tok: string }> {
+  const { data } = await admin.from("integration_secrets").select("value").eq("key", KUMUD_KEY).maybeSingle();
+  const v = (data?.value || {}) as Obj;
+  const acc = { id: "kumud", provider: "meta", phone: String(v.phone || ""), config: { waba_id: String(v.waba_id || "") } };
+  return { acc, sec: { token: String(v.token || "") }, tok: String(v.token || "") };
+}
+function kumudCreds(k: { acc: Obj; tok: string }) {
+  if (!k.tok || !k.acc.config.waba_id) throw new UserError("Connect Kumud's WhatsApp first: its number and a Meta access token.");
+  return { waba: k.acc.config.waba_id, tok: k.tok };
+}
+async function kumudSave(b: Obj): Promise<Obj> {
+  const { data } = await admin.from("integration_secrets").select("value").eq("key", KUMUD_KEY).maybeSingle();
+  const old = (data?.value || {}) as Obj;
+  const phone = String(b.phone ?? old.phone ?? "").trim(), tok = String(b.token || old.token || "").trim(), typed = String(b.waba_id ?? "").trim();
+  if (!pkey(phone)) throw new UserError("Type Kumud's WhatsApp number (the one customers message).");
+  if (!tok) throw new UserError("Paste a Meta access token for Kumud's WhatsApp account.");
+  if (typed && !/^\d+$/.test(typed)) throw new UserError("The WhatsApp Business Account ID is only digits.");
+  const w = await findWaba({ id: "kumud", phone, config: {} }, tok, typed || (pkey(phone) === pkey(old.phone || "") ? String(old.waba_id || "") : ""), false);
+  const { error } = await admin.from("integration_secrets").upsert({ key: KUMUD_KEY, value: { phone, token: tok, waba_id: w.waba } });
+  if (error) throw new Error(error.message);
+  return { ok: true, note: w.note, phone, waba_id: w.waba };
+}
+/** Kumud's templates as Meta has them, with the message text and header type pulled out. */
+async function kumudTemplates(): Promise<Obj[]> {
+  const k = await kumudLoad(), mc = kumudCreds(k), out: Obj[] = [];
+  let url: string | null = `${graph(k.acc)}/${mc.waba}/message_templates?fields=id,name,language,status,category,components,rejected_reason,quality_score&limit=200`;
+  for (let i = 0; url && i < 10; i++) {
+    const r: Response = await fetch(url, { headers: { Authorization: `Bearer ${mc.tok}` } });
+    const j: Obj = await r.json().catch(() => ({}));
+    if (!r.ok) throw new UserError("Meta: " + metaErr(j, `answered ${r.status}`));
+    for (const t of j.data || []) {
+      const c = (t.components || []) as Obj[], h = c.find((x) => x.type === "HEADER"), bt = c.find((x) => x.type === "BUTTONS");
+      out.push({ id: String(t.id), name: t.name, language: t.language, status: t.status || "", category: t.category || "",
+        body: c.find((x) => x.type === "BODY")?.text || "", footer: c.find((x) => x.type === "FOOTER")?.text || "",
+        header_type: h ? String(h.format || "").toLowerCase() : "", header_text: h?.format === "TEXT" ? h.text || "" : "",
+        buttons: (bt?.buttons || []).map((x: Obj) => ({ type: x.type, text: x.text || "", url: x.url || "", phone: x.phone_number || "" })),
+        reason: t.rejected_reason && t.rejected_reason !== "NONE" ? t.rejected_reason : "", quality: t.quality_score?.score || "" });
+    }
+    url = j.paging?.next || null;
+  }
+  return out.sort((x, y) => String(x.name).localeCompare(String(y.name)));
+}
+async function kumudCreate(t: Obj): Promise<Obj> {
+  const k = await kumudLoad(), mc = kumudCreds(k), tpl = buildMetaTemplate(t);
+  if (await metaFind(k.acc, mc, tpl)) throw new UserError(`Kumud already has a template "${tpl.name}" in this language. Choose another name.`);
+  if (tpl.header.type) tpl.components[0].example.header_handle = [await metaHeaderHandle(k.acc, mc.tok, tpl.header.type, tpl.header.url)];
+  const r = await fetch(`${graph(k.acc)}/${mc.waba}/message_templates`, {
+    method: "POST", headers: { Authorization: `Bearer ${mc.tok}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: tpl.name, language: tpl.language, category: tpl.category, components: tpl.components }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new UserError("Meta did not accept the template: " + metaErr(j, `answered ${r.status}`));
+  return { id: String(j.id || ""), name: tpl.name, status: j.status || "PENDING", category: j.category || tpl.category };
+}
+async function kumudDelete(b: Obj) {
+  const k = await kumudLoad(), mc = kumudCreds(k);
+  const name = String(b.name || ""), id = String(b.id || "");
+  if (!/^[a-z0-9_]+$/.test(name) || !/^\d+$/.test(id)) throw new UserError("That template was not found.");
+  const r = await fetch(`${graph(k.acc)}/${mc.waba}/message_templates?${new URLSearchParams({ name, hsm_id: id })}`, { method: "DELETE", headers: { Authorization: `Bearer ${mc.tok}` } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new UserError("Meta did not delete the template: " + metaErr(j, `answered ${r.status}`));
 }
 
 /* ------------------------------------------------------------------ */
@@ -777,6 +848,22 @@ Deno.serve(async (req) => {
         const { acc, sec } = await loadAccount(tpl.account_id);
         if (b.action === "template_info") return json(await metaTemplateInfo(acc, sec, tpl));
         await deleteMetaTemplate(acc, sec, tpl);
+        return json({ ok: true });
+      }
+      case "kumud_get": {
+        if (!isAdmin) throw new UserError("Only admins can do this.");
+        const k = await kumudLoad();
+        return json({ phone: k.acc.phone, waba_id: k.acc.config.waba_id, has_token: !!k.tok });
+      }
+      case "kumud_save":
+      case "kumud_templates":
+      case "kumud_create":
+      case "kumud_delete": {
+        if (!isAdmin) throw new UserError("Only admins can manage Kumud's templates.");
+        if (b.action === "kumud_save") return json(await kumudSave(b));
+        if (b.action === "kumud_templates") return json({ templates: await kumudTemplates() });
+        if (b.action === "kumud_create") return json({ ok: true, template: await kumudCreate(b.template || {}) });
+        await kumudDelete(b);
         return json({ ok: true });
       }
       case "test_account": {
