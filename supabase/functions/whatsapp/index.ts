@@ -8,6 +8,10 @@
 //   save_account  { id?, name, provider, shared, phone, config, secrets }   admin
 //   delete_account{ id }                    admin, or the owner of a QR account
 //   sync_templates{ account_id }            admin: fetch approved templates (Meta, Twilio, Interakt)
+//   create_template { account_id, template: { name, language, category, header{type,text,url}, body, examples[],
+//                     footer, buttons[{type,text,url,phone}] } }   admin, Meta numbers: sends a new template to Meta for approval
+//   template_info { template_id }           admin, Meta numbers: live status (and why Meta rejected it)
+//   delete_template { template_id }         admin: deletes it (at Meta too, for Meta numbers)
 //   send          { lead_id, account_id, text? | template_id + params[] + header_url? }
 //   qr_start      { }                       any user: link their own WhatsApp, returns QR
 //   qr_status     { account_id }
@@ -231,7 +235,10 @@ async function syncTemplates(acc: Obj, sec: Obj): Promise<number> {
       if (!r.ok) throw new UserError(j?.error?.message || "Meta did not return templates");
       for (const t of j.data || []) {
         const body = (t.components || []).find((c: Obj) => c.type === "BODY")?.text || "";
-        rows.push({ account_id: acc.id, name: t.name, language: t.language, category: t.category || "", status: t.status || "", body, params: countParams(body), external_id: t.id || "" });
+        // A picture, video or PDF header must be sent with every message: remember its kind, and keep the link already saved
+        const fmt = String((t.components || []).find((c: Obj) => c.type === "HEADER")?.format || "").toUpperCase();
+        const hType = ({ IMAGE: "image", VIDEO: "video", DOCUMENT: "document" } as Obj)[fmt] || "";
+        rows.push({ account_id: acc.id, name: t.name, language: t.language, category: t.category || "", status: t.status || "", body, params: countParams(body), external_id: t.id || "", header_type: hType });
       }
       url = j?.paging?.next || null;
     }
@@ -279,6 +286,167 @@ async function syncTemplates(acc: Obj, sec: Obj): Promise<number> {
     if (error) throw new Error(error.message);
   }
   return rows.length;
+}
+
+/* ------------------------------------------------------------------ */
+/* Template builder: new templates sent to Meta for approval          */
+/* ------------------------------------------------------------------ */
+const graph = (acc: Obj) => `https://graph.facebook.com/${acc.config.api_version || "v23.0"}`;
+const metaErr = (j: Obj, fallback: string) => j?.error?.error_user_msg || j?.error?.error_data?.details || j?.error?.message || fallback;
+const MEDIA_TYPES: Obj = {
+  image: { mimes: ["image/jpeg", "image/png"], max: 5, ext: { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" } },
+  video: { mimes: ["video/mp4"], max: 16, ext: { mp4: "video/mp4" } },
+  document: { mimes: ["application/pdf"], max: 100, ext: { pdf: "application/pdf" } },
+};
+
+/** The Meta app the access token belongs to (needed to upload a sample header file). */
+async function metaAppId(acc: Obj, sec: Obj): Promise<string> {
+  if (acc.config.app_id) return String(acc.config.app_id);
+  const r = await fetch(`${graph(acc)}/debug_token?input_token=${encodeURIComponent(sec.token)}&access_token=${encodeURIComponent(sec.token)}`);
+  const j = await r.json().catch(() => ({}));
+  const id = j?.data?.app_id;
+  if (!id) throw new UserError("Could not find the Meta app of this number's access token. Add the App ID to the number's settings (config.app_id).");
+  return String(id);
+}
+
+/** Meta needs a sample of a picture / video / PDF header, uploaded once, before it reviews the template. */
+async function metaHeaderHandle(acc: Obj, sec: Obj, kind: string, url: string): Promise<string> {
+  const spec = MEDIA_TYPES[kind];
+  const f = await fetch(url).catch(() => null);
+  if (!f || !f.ok) throw new UserError(`Could not download the header file (${f ? f.status : "no answer"}). Use a public https link.`);
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  if (!bytes.length) throw new UserError("The header file is empty.");
+  if (bytes.length > spec.max * 1024 * 1024) throw new UserError(`The header file is too big: WhatsApp allows up to ${spec.max} MB for a ${kind}.`);
+  let mime = String(f.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!spec.mimes.includes(mime)) mime = spec.ext[(new URL(url).pathname.split(".").pop() || "").toLowerCase()] || "";
+  if (!mime) throw new UserError(`The header ${kind} must be ${kind === "image" ? "a JPG or PNG" : kind === "video" ? "an MP4" : "a PDF"} file.`);
+  const appId = await metaAppId(acc, sec);
+  const name = decodeURIComponent(new URL(url).pathname.split("/").pop() || `header.${mime.split("/")[1]}`);
+  const s = await fetch(`${graph(acc)}/${appId}/uploads?file_name=${encodeURIComponent(name)}&file_length=${bytes.length}&file_type=${encodeURIComponent(mime)}`,
+    { method: "POST", headers: { Authorization: `Bearer ${sec.token}` } });
+  const sj = await s.json().catch(() => ({}));
+  if (!s.ok || !sj.id) throw new UserError("Meta did not accept the header file: " + metaErr(sj, `answered ${s.status}`));
+  const u = await fetch(`${graph(acc)}/${sj.id}`, { method: "POST", headers: { Authorization: `OAuth ${sec.token}`, file_offset: "0" }, body: bytes });
+  const uj = await u.json().catch(() => ({}));
+  if (!u.ok || !uj.h) throw new UserError("Meta did not accept the header file: " + metaErr(uj, `answered ${u.status}`));
+  return uj.h;
+}
+
+/** Checks a template made in the builder and turns it into Meta's components. Throws a UserError naming what to fix. */
+export function buildMetaTemplate(t: Obj): { name: string; language: string; category: string; body: string; components: Obj[]; header: { type: string; url: string } } {
+  const name = String(t.name || "").trim();
+  if (!/^[a-z0-9_]{1,512}$/.test(name)) throw new UserError("Template name: use only small letters, numbers and _ (for example batch_reminder_2).");
+  const language = String(t.language || "").trim();
+  if (!/^[a-z]{2,3}(_[A-Z]{2})?$/.test(language)) throw new UserError("Choose the template's language.");
+  const category = String(t.category || "").toUpperCase();
+  if (!["MARKETING", "UTILITY"].includes(category)) throw new UserError("Choose Marketing or Utility.");
+  const body = String(t.body || "").trim();
+  if (!body) throw new UserError("Write the message.");
+  if (body.length > 1024) throw new UserError(`The message is ${body.length} characters; WhatsApp allows 1024.`);
+  const nums = [...body.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]);
+  if (nums.some((n) => !/^\d+$/.test(n))) throw new UserError("Write values in the message as {{1}}, {{2}}, … (numbers only).");
+  const n = countParams(body);
+  for (let i = 1; i <= n; i++) if (!nums.includes(String(i))) throw new UserError(`The message uses {{${n}}} but not {{${i}}}: number the values 1, 2, 3 … without gaps.`);
+  if (/^\{\{\s*\d+\s*\}\}/.test(body) || /\{\{\s*\d+\s*\}\}\s*$/.test(body)) throw new UserError("WhatsApp does not accept a message that starts or ends with a value like {{1}}. Add a word before or after it.");
+  const examples: string[] = (Array.isArray(t.examples) ? t.examples : []).map((x: unknown) => String(x ?? "").trim());
+  for (let i = 0; i < n; i++) if (!examples[i]) throw new UserError(`Give a sample for {{${i + 1}}} (for example a real name or date). Meta reviews the template with these.`);
+
+  const components: Obj[] = [];
+  const h = t.header || {};
+  const hType = String(h.type || "none");
+  let header = { type: "", url: "" };
+  if (hType === "text") {
+    const text = String(h.text || "").trim();
+    if (!text) throw new UserError("Write the header text, or choose no header.");
+    if (text.length > 60) throw new UserError("The header text can be at most 60 characters.");
+    if (/\{\{/.test(text)) throw new UserError("The header text can't have values like {{1}} here. Put them in the message.");
+    components.push({ type: "HEADER", format: "TEXT", text });
+  } else if (MEDIA_TYPES[hType]) {
+    const url = String(h.url || "").trim();
+    if (!/^https:\/\//i.test(url)) throw new UserError(`Paste a public https link to the header ${hType}. It is sent with every message (you can change it per message).`);
+    header = { type: hType, url };
+    components.push({ type: "HEADER", format: hType.toUpperCase(), example: { header_handle: [] } }); // handle filled in after the upload
+  } else if (hType !== "none") throw new UserError("Unknown header type.");
+
+  components.push({ type: "BODY", text: body, ...(n ? { example: { body_text: [examples.slice(0, n)] } } : {}) });
+
+  const footer = String(t.footer || "").trim();
+  if (footer.length > 60) throw new UserError("The footer can be at most 60 characters.");
+  if (/\{\{/.test(footer)) throw new UserError("The footer can't have values like {{1}}.");
+  if (footer) components.push({ type: "FOOTER", text: footer });
+
+  const quick: Obj[] = [], cta: Obj[] = [];
+  for (const b of Array.isArray(t.buttons) ? t.buttons : []) {
+    const text = String(b?.text || "").trim();
+    if (!text) continue;
+    if (text.length > 25) throw new UserError(`Button "${text}" is too long: at most 25 characters.`);
+    if (b.type === "QUICK_REPLY") quick.push({ type: "QUICK_REPLY", text });
+    else if (b.type === "URL") {
+      const url = String(b.url || "").trim();
+      if (!/^https?:\/\/\S+$/i.test(url)) throw new UserError(`Button "${text}": paste the full web address, starting with https://`);
+      if (/\{\{/.test(url)) throw new UserError(`Button "${text}": the link can't have values like {{1}}.`);
+      cta.push({ type: "URL", text, url });
+    } else if (b.type === "PHONE_NUMBER") {
+      const phone = "+" + String(b.phone || "").replace(/\D/g, "");
+      if (phone.length < 9) throw new UserError(`Button "${text}": write the phone number with the country code, e.g. +91 98765 43210.`);
+      cta.push({ type: "PHONE_NUMBER", text, phone_number: phone });
+    } else throw new UserError("Unknown button type.");
+  }
+  if (quick.length > 10) throw new UserError("At most 10 quick-reply buttons.");
+  if (cta.filter((b) => b.type === "URL").length > 2) throw new UserError("At most 2 website buttons.");
+  if (cta.filter((b) => b.type === "PHONE_NUMBER").length > 1) throw new UserError("At most 1 call button.");
+  if (quick.length + cta.length > 10) throw new UserError("At most 10 buttons in all.");
+  // WhatsApp wants the quick replies together, before the website / call buttons
+  if (quick.length + cta.length) components.push({ type: "BUTTONS", buttons: [...quick, ...cta] });
+
+  return { name, language, category, body, components, header };
+}
+
+async function createMetaTemplate(acc: Obj, sec: Obj, t: Obj): Promise<Obj> {
+  if (acc.provider !== "meta") throw new UserError("Templates can be created here only for numbers connected straight to Meta (WhatsApp Business API).");
+  if (!acc.config.waba_id || !sec.token) throw new UserError("Add this number's WhatsApp Business Account ID and access token first.");
+  const tpl = buildMetaTemplate(t);
+  const { data: same } = await admin.from("wa_templates").select("id").eq("account_id", acc.id).eq("name", tpl.name).eq("language", tpl.language).maybeSingle();
+  if (same) throw new UserError(`There is already a template "${tpl.name}" in this language. Choose another name.`);
+  if (tpl.header.type) tpl.components[0].example.header_handle = [await metaHeaderHandle(acc, sec, tpl.header.type, tpl.header.url)];
+  const r = await fetch(`${graph(acc)}/${acc.config.waba_id}/message_templates`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${sec.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: tpl.name, language: tpl.language, category: tpl.category, components: tpl.components }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new UserError("Meta did not accept the template: " + metaErr(j, `answered ${r.status}`));
+  const row = { account_id: acc.id, name: tpl.name, language: tpl.language, category: j.category || tpl.category, status: j.status || "PENDING",
+    body: tpl.body, params: countParams(tpl.body), external_id: String(j.id || ""), header_type: tpl.header.type, header_url: tpl.header.url, updated_at: new Date().toISOString() };
+  const { data, error } = await admin.from("wa_templates").upsert(row, { onConflict: "account_id,name,language" }).select("*").single();
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+/** Live status of one template from Meta: approved / pending / rejected (and why). */
+async function metaTemplateInfo(acc: Obj, sec: Obj, tpl: Obj): Promise<Obj> {
+  if (acc.provider !== "meta" || !tpl.external_id) throw new UserError("Meta has no record of this template. Press Sync to refresh the list.");
+  const r = await fetch(`${graph(acc)}/${tpl.external_id}?fields=name,status,category,rejected_reason,quality_score`, { headers: { Authorization: `Bearer ${sec.token}` } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new UserError(metaErr(j, `Meta answered ${r.status}`));
+  const upd: Obj = { updated_at: new Date().toISOString() };
+  if (j.status) upd.status = j.status;
+  if (j.category) upd.category = j.category;
+  await admin.from("wa_templates").update(upd).eq("id", tpl.id);
+  return { status: j.status || tpl.status, category: j.category || tpl.category, reason: j.rejected_reason && j.rejected_reason !== "NONE" ? j.rejected_reason : "", quality: j.quality_score?.score || "" };
+}
+
+async function deleteMetaTemplate(acc: Obj, sec: Obj, tpl: Obj) {
+  if (acc.provider === "meta") {
+    const q = new URLSearchParams({ name: tpl.name });
+    if (tpl.external_id) q.set("hsm_id", tpl.external_id);
+    const r = await fetch(`${graph(acc)}/${acc.config.waba_id}/message_templates?${q}`, { method: "DELETE", headers: { Authorization: `Bearer ${sec.token}` } });
+    const j = await r.json().catch(() => ({}));
+    // Already gone at Meta: just remove it here too
+    if (!r.ok && !/not found|does not exist/i.test(metaErr(j, ""))) throw new UserError("Meta did not delete the template: " + metaErr(j, `answered ${r.status}`));
+  }
+  const { error } = await admin.from("wa_templates").delete().eq("id", tpl.id);
+  if (error) throw new Error(error.message);
 }
 
 /* ------------------------------------------------------------------ */
@@ -484,6 +652,21 @@ Deno.serve(async (req) => {
         if (!isAdmin) throw new UserError("Only admins can sync templates.");
         const { acc, sec } = await loadAccount(b.account_id);
         return json({ count: await syncTemplates(acc, sec) });
+      }
+      case "create_template": {
+        if (!isAdmin) throw new UserError("Only admins can create templates.");
+        const { acc, sec } = await loadAccount(b.account_id);
+        return json({ ok: true, template: await createMetaTemplate(acc, sec, b.template || {}) });
+      }
+      case "template_info":
+      case "delete_template": {
+        if (!isAdmin) throw new UserError("Only admins can do this.");
+        const { data: tpl } = await admin.from("wa_templates").select("*").eq("id", b.template_id).maybeSingle();
+        if (!tpl) throw new UserError("That template was not found.");
+        const { acc, sec } = await loadAccount(tpl.account_id);
+        if (b.action === "template_info") return json(await metaTemplateInfo(acc, sec, tpl));
+        await deleteMetaTemplate(acc, sec, tpl);
+        return json({ ok: true });
       }
       case "test_account": {
         if (!isAdmin) throw new UserError("Only admins can do this.");

@@ -1628,6 +1628,8 @@ async function loadWa(){
 }
 async function waBadge(){try{S.wa.unread=await rpc('wa_unread_count',{})||0;renderNav()}catch(e){}}
 const waUsable=()=>S.wa.accounts.filter(a=>(a.shared||a.owner_id===S.me.id)&&a.status==='connected');
+// Templates that can't be sent yet or any more (waiting for Meta, rejected, paused …)
+const tplOff=t=>/REJECTED|DISABLED|PAUSED|PENDING|IN_APPEAL|DELETED|LIMIT_EXCEEDED/i.test(t.status||'');
 const waNeedsTemplate=(acc,lastIn)=>acc&&(acc.provider==='meta'||acc.provider==='twilio')&&(!lastIn||now()-ts(lastIn)>24*36e5);
 function openChat(leadId){S.wa.lead=leadId;closeDrawer();closeModal();go('wa')}
 /* A failed WhatsApp message: a plain-language reason, with the provider's own words under "Details" */
@@ -1736,8 +1738,8 @@ async function waLibLoad(sel){const box=$('#waLib');if(!box)return;
     :'<p class="small muted">No files yet. Upload the brochure below; it stays here for everyone.</p>'}
 function waTemplateModal(){
   const accId=$('#waAcc')?.value||S.wa.sendAcc;const acc=S.wa.accounts.find(a=>a.id===accId);const l=S.wa.threadLead;
-  const list=S.wa.templates.filter(t=>t.account_id===accId&&!/REJECTED|DISABLED|PAUSED/i.test(t.status)&&!t.unsupported);   // not carousels Dialpro can't send
-  if(!list.length)return modal(`<h2>No templates yet</h2><p class="muted">${acc&&(acc.provider==='meta'||acc.provider==='twilio')?'Create and get templates approved in your provider, then press “Sync templates” in Settings → WhatsApp.':'Add message templates for this number in Settings → WhatsApp.'}</p>`);
+  const list=S.wa.templates.filter(t=>t.account_id===accId&&!tplOff(t)&&!t.unsupported);   // not carousels Dialpro can't send
+  if(!list.length)return modal(`<h2>No templates yet</h2><p class="muted">${acc&&acc.provider==='meta'?'Make one in Settings → WhatsApp → Templates → New template. It can be sent once Meta approves it.':acc&&acc.provider==='twilio'?'Create and get templates approved in your provider, then press “Sync templates” in Settings → WhatsApp.':'Add message templates for this number in Settings → WhatsApp.'}</p>`);
   modal(`<h2>Send a template</h2><label class="field" style="margin-top:12px"><span>Template</span><select class="input" id="tplSel">${list.map(t=>opt(t.id,`${t.name} (${t.language})${t.status&&t.status!=='APPROVED'?' · '+t.status:''}`)).join('')}</select></label><div id="tplBody" style="margin-top:12px"></div><div class="row" style="margin-top:12px"><button class="btn primary" data-act="waTplSend">Send template</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
   const draw=()=>{const t=list.find(x=>x.id===$('#tplSel').value);const n=t.params||0;const first=(l?.name||'').split(' ')[0];
     $('#tplBody').innerHTML=(t.header_type?`<label class="field"><span>${esc(t.header_type[0].toUpperCase()+t.header_type.slice(1))} link</span><input class="input mono" id="tplHUrl" value="${esc(t.header_url||'')}"></label>`:'')+(n?`<div class="grid2">${Array.from({length:n},(_,i)=>`<label class="field"><span>Value {{${i+1}}}</span><input class="input tplP" data-i="${i}" value="${esc(i===0?first:i===1?(S.cfg.company||''):'')}"></label>`).join('')}</div>`:'')+`<p class="small muted" style="margin-top:10px">Preview</p><div class="ai-out" id="tplPrev"></div>`;
@@ -1814,7 +1816,7 @@ async function waSaveAccount(btn){
 }
 function waHookModal(id,fresh){
   const a=S.wa.accounts.find(x=>x.id===id);if(!a)return;const url=`${CFG.url}/functions/v1/whatsapp-webhook?a=${a.id}&t=${a.webhook_token}`;
-  const how=a.provider==='meta'?`In Meta for Developers → your app → WhatsApp → Configuration → Webhook, press Edit. Paste the Callback URL and the Verify token, press Verify and save. Then subscribe to the <b>messages</b> field.`
+  const how=a.provider==='meta'?`In Meta for Developers → your app → WhatsApp → Configuration → Webhook, press Edit. Paste the Callback URL and the Verify token, press Verify and save. Then subscribe to the <b>messages</b> field, and to <b>message_template_status_update</b> so templates show as approved here as soon as Meta approves them.`
     :a.provider==='twilio'?`In Twilio Console → Messaging → your WhatsApp sender, set “When a message comes in” to this URL (POST). Delivery updates are set up automatically.`
     :`In your provider's dashboard, set this URL as the webhook for incoming messages and delivery updates.`;
   modal(`<h2>${fresh?'Saved. One last step':'Webhook for '+esc(a.name)}</h2><p>${how}</p>
@@ -1825,15 +1827,78 @@ function waHookModal(id,fresh){
 }
 function waTemplatesModal(id){
   const a=S.wa.accounts.find(x=>x.id===id);if(!a)return;const list=S.wa.templates.filter(t=>t.account_id===id);
-  const manual=a.provider==='custom'||a.provider==='qr',canSync=!manual||(a.provider==='custom'&&/api\.interakt\.ai/i.test(a.config?.url||''));
-  modal(`<h2>Templates · ${esc(a.name)}</h2>${manual?'<p class="small muted">Add the templates approved with your provider (or, for your own WhatsApp, ready-made messages). Use {{1}}, {{2}} for values filled in when sending.</p>':'<p class="small muted">Templates are created and approved in your provider. Press Sync to fetch the latest.</p>'}
-    <div class="row" style="margin:10px 0">${canSync?`<button class="btn primary sm" data-act="waSync" data-id="${id}">Sync approved templates from ${a.provider==='custom'?'Interakt':'the provider'}</button>`:''}</div>
-    <div class="list">${list.map(t=>`<div class="li" style="align-items:flex-start"><div class="grow"><b>${esc(t.name)}</b> <span class="small muted">${esc(t.language)} · ${esc(t.status)}${t.category?' · '+esc(t.category):''}${t.header_type?' · '+esc(t.header_type)+' header':''}</span>${t.unsupported?`<div class="small" style="color:#b42318;margin:2px 0"><b>Can't be sent from Dialpro.</b> ${esc(t.unsupported)}</div>`:''}<div class="small" style="white-space:pre-wrap">${esc(t.body)}</div></div><button class="btn sm ghost" data-act="waTplDel" data-id="${t.id}" data-v="${id}" aria-label="Delete">${ic('x')}</button></div>`).join('')||'<p class="muted small">No templates yet.</p>'}</div>
+  const meta=a.provider==='meta',manual=a.provider==='custom'||a.provider==='qr',canSync=!manual||(a.provider==='custom'&&/api\.interakt\.ai/i.test(a.config?.url||''));
+  modal(`<h2>Templates · ${esc(a.name)}</h2>${manual?'<p class="small muted">Add the templates approved with your provider (or, for your own WhatsApp, ready-made messages). Use {{1}}, {{2}} for values filled in when sending.</p>':meta?'<p class="small muted">Make a template here and it goes to Meta for approval, usually within minutes (at most a day). Templates made in WhatsApp Manager come in with Sync.</p>':'<p class="small muted">Templates are created and approved in your provider. Press Sync to fetch the latest.</p>'}
+    <div class="row" style="margin:10px 0;gap:8px">${meta?`<button class="btn primary sm" data-act="waTplNew" data-id="${id}">${ic('plus')}New template</button>`:''}${canSync?`<button class="btn ${meta?'':'primary '}sm" data-act="waSync" data-id="${id}">Sync ${meta?'status from Meta':`approved templates from ${a.provider==='custom'?'Interakt':'the provider'}`}</button>`:''}</div>
+    <div class="list">${list.map(t=>`<div class="li" style="align-items:flex-start"><div class="grow"><b>${esc(t.name)}</b> <span class="small muted">${esc(t.language)} · </span>${tplStatus(t.status)}<span class="small muted">${t.category?' · '+esc(t.category):''}${t.header_type?' · '+esc(t.header_type)+' header':''}</span>${t.unsupported?`<div class="small" style="color:#b42318;margin:2px 0"><b>Can't be sent from Dialpro.</b> ${esc(t.unsupported)}</div>`:''}<div class="small" style="white-space:pre-wrap">${esc(t.body)}</div></div>${meta?`${/PENDING|REJECTED|PAUSED|DISABLED|APPEAL/i.test(t.status||'')?`<button class="btn sm ghost" data-act="waTplInfo" data-id="${t.id}" data-v="${id}">${/REJECTED/i.test(t.status)?'Why?':'Check'}</button>`:''}<button class="btn sm ghost" data-act="waTplCopy" data-id="${t.id}" data-v="${id}" title="New template starting from this one">Copy</button>`:''}<button class="btn sm ghost" data-act="${meta?'waTplDelMeta':'waTplDel'}" data-id="${t.id}" data-v="${id}" aria-label="Delete"${meta?' title="Deletes it at Meta too"':''}>${ic('x')}</button></div>`).join('')||'<p class="muted small">No templates yet.</p>'}</div>
     ${manual?`<h3 style="margin-top:16px">Add a template</h3><div class="grid2" style="margin-top:8px"><label class="field"><span>Template name</span><input class="input mono" id="ntName" placeholder="e.g. followup_1"></label><label class="field"><span>Language code</span><input class="input mono" id="ntLang" value="en"></label></div>
       <label class="field" style="margin-top:8px"><span>Message</span><textarea class="input" id="ntBody" rows="3" placeholder="Hi {{1}}, thanks for your interest in {{2}}."></textarea></label>
       <div class="grid2" style="margin-top:8px"><label class="field"><span>Header</span><select class="input" id="ntHType">${opt('','None (or text)','')}${opt('image','Image','')}${opt('video','Video','')}${opt('document','Document (PDF)','')}</select></label><label class="field"><span>Header file link</span><input class="input mono" id="ntHUrl" placeholder="https://… (public link to the image, video or PDF)"></label></div>
       <p class="small muted" style="margin-top:4px">Buttons (links, quick replies) approved with the template are sent automatically.</p><button class="btn sm primary" data-act="waTplAdd" data-id="${id}" style="margin-top:8px">Add template</button>`:''}`);
 }
+/* ---------------- Template builder (numbers connected straight to Meta) ---------------- */
+const tplStatus=s=>{const u=String(s||'').toUpperCase(),c=/APPROVED|SYNCED/.test(u)?'var(--call)':/PENDING|APPEAL/.test(u)?'var(--warn)':'var(--danger)';
+  const l={APPROVED:'Approved',PENDING:'Waiting for Meta',REJECTED:'Rejected',PAUSED:'Paused by Meta',DISABLED:'Disabled by Meta',IN_APPEAL:'In appeal',SYNCED:'Synced'}[u]||u||'—';
+  return `<span class="pill" style="color:${c};font-size:.7rem;padding:1px 8px"><span class="dot"></span><span style="color:var(--fg)">${esc(l)}</span></span>`};
+const TB_LANGS=[['en','English'],['en_US','English (US)'],['hi','Hindi'],['te','Telugu'],['ta','Tamil'],['kn','Kannada'],['ml','Malayalam'],['mr','Marathi'],['gu','Gujarati'],['bn','Bengali'],['pa','Punjabi'],['ur','Urdu']];
+const tbVars=b=>{let n=0;for(const m of String(b||'').matchAll(/\{\{\s*(\d+)\s*\}\}/g))n=Math.max(n,+m[1]);return n};
+function waTplBuilder(accId,pre={}){
+  const a=S.wa.accounts.find(x=>x.id===accId);if(!a)return;
+  S.wa.tb={acc:accId,buttons:(pre.buttons||[]).map(b=>({...b})),examples:pre.examples||[]};
+  const hT=pre.header?.type||'none';
+  modal(`<h2>New template · ${esc(a.name)}</h2>
+    <p class="small muted">Meta checks every template before it can be sent. <b>Utility</b> is for updates a person expects (batch dates, payment received, class reminder) and costs less; anything that promotes a course is <b>Marketing</b>. Meta moves a template to Marketing if it promotes.</p>
+    <div class="grid2" style="margin-top:10px">
+      <label class="field"><span>Template name</span><input class="input mono" id="tbName" value="${esc(pre.name||'')}" placeholder="e.g. batch_reminder_te" maxlength="512"></label>
+      <label class="field"><span>Language</span><select class="input" id="tbLang">${TB_LANGS.map(([k,l])=>opt(k,l,pre.language||'en')).join('')}</select></label>
+      <label class="field"><span>Category</span><select class="input" id="tbCat">${opt('MARKETING','Marketing',pre.category||'MARKETING')}${opt('UTILITY','Utility',pre.category)}</select></label>
+      <label class="field"><span>Header (optional)</span><select class="input" id="tbHType">${opt('none','None',hT)}${opt('text','Text',hT)}${opt('image','Image (JPG / PNG, up to 5 MB)',hT)}${opt('video','Video (MP4, up to 16 MB)',hT)}${opt('document','Document (PDF)',hT)}</select></label>
+    </div>
+    <label class="field" id="tbHTextF" style="margin-top:8px"><span>Header text (up to 60 characters)</span><input class="input" id="tbHText" maxlength="60" value="${esc(pre.header?.text||'')}"></label>
+    <label class="field" id="tbHUrlF" style="margin-top:8px"><span>Header file link</span><input class="input mono" id="tbHUrl" value="${esc(pre.header?.url||'')}" placeholder="https://… public link; Meta reviews this sample and it is sent by default"></label>
+    <label class="field" style="margin-top:8px"><span>Message <span class="muted" id="tbCount"></span></span><textarea class="input" id="tbBody" rows="5" maxlength="1024" placeholder="Hi {{1}}, your Gold Appraisal batch in {{2}} starts on {{3}}. Reply YES to reserve your seat.">${esc(pre.body||'')}</textarea></label>
+    <div class="row" style="margin-top:4px;gap:6px"><button class="btn sm" data-act="waTbVar">+ Add value {{n}}</button><span class="small muted">Values are filled in when sending (name, city, date …). *bold* and _italic_ work.</span></div>
+    <div id="tbEx" style="margin-top:8px"></div>
+    <label class="field" style="margin-top:8px"><span>Footer (optional, up to 60 characters)</span><input class="input" id="tbFoot" maxlength="60" value="${esc(pre.footer||'')}" placeholder="e.g. Reply STOP to unsubscribe"></label>
+    <h3 style="margin-top:14px">Buttons <span class="small muted">(optional)</span></h3>
+    <div id="tbBtns"></div>
+    <div class="row" style="margin-top:6px;gap:6px"><button class="btn sm" data-act="waTbBtn" data-v="QUICK_REPLY">+ Quick reply</button><button class="btn sm" data-act="waTbBtn" data-v="URL">+ Website link</button><button class="btn sm" data-act="waTbBtn" data-v="PHONE_NUMBER">+ Call button</button></div>
+    <h3 style="margin-top:14px">Preview</h3>
+    <div style="background:var(--surface2);border-radius:12px;padding:12px"><div class="bub"><div class="bub-in" id="tbPrev" style="max-width:100%"></div></div></div>
+    <p id="tbMsg" class="small prio-hot" style="margin-top:8px"></p>
+    <div class="row" style="margin-top:8px;gap:8px"><button class="btn primary" data-act="waTbSend">Send to Meta for approval</button><button class="btn ghost" data-act="waTpls" data-id="${accId}">Back</button></div>`);
+  const name=$('#tbName');name.oninput=()=>{const p=name.selectionStart;name.value=name.value.toLowerCase().replace(/[\s-]+/g,'_').replace(/[^a-z0-9_]/g,'');name.setSelectionRange(p,p)};
+  $('#tbHType').onchange=tbDraw;['#tbHText','#tbHUrl','#tbFoot'].forEach(q=>$(q).oninput=tbPrev);$('#tbBody').oninput=tbDraw;
+  tbDraw();
+}
+function tbRead(){const tb=S.wa.tb;
+  $$('.tbEx').forEach(x=>tb.examples[+x.dataset.i]=x.value);
+  $$('.tbBtn').forEach(r=>{const b=tb.buttons[+r.dataset.i];if(!b)return;b.text=r.querySelector('.tbBT').value;const u=r.querySelector('.tbBU');if(u)b[b.type==='URL'?'url':'phone']=u.value})}
+function tbDraw(){if(!$('#tbBody'))return;tbRead();const tb=S.wa.tb,ht=$('#tbHType').value,n=tbVars($('#tbBody').value);
+  $('#tbHTextF').style.display=ht==='text'?'':'none';$('#tbHUrlF').style.display=['image','video','document'].includes(ht)?'':'none';
+  $('#tbEx').innerHTML=n?`<div class="small muted" style="margin-bottom:4px">Samples for Meta's review (real-looking values, not “test”):</div><div class="grid2">${Array.from({length:n},(_,i)=>`<label class="field"><span>{{${i+1}}}</span><input class="input tbEx" data-i="${i}" value="${esc(tb.examples[i]||'')}" placeholder="${esc(['Ravi','Vijayawada','15 December','₹9,999'][i]||'sample')}"></label>`).join('')}</div>`:'';
+  $('#tbBtns').innerHTML=tb.buttons.map((b,i)=>`<div class="row tbBtn" data-i="${i}" style="gap:6px;margin-top:6px;align-items:flex-end">
+    <label class="field" style="flex:1"><span>${b.type==='QUICK_REPLY'?'Quick reply':b.type==='URL'?'Website button':'Call button'} text</span><input class="input tbBT" maxlength="25" value="${esc(b.text||'')}" placeholder="${b.type==='QUICK_REPLY'?'e.g. Reserve my seat':b.type==='URL'?'e.g. See details':'e.g. Call us'}"></label>
+    ${b.type==='QUICK_REPLY'?'':`<label class="field" style="flex:1.4"><span>${b.type==='URL'?'Link':'Phone number'}</span><input class="input mono tbBU" value="${esc(b.type==='URL'?b.url||'':b.phone||'')}" placeholder="${b.type==='URL'?'https://…':'+91 …'}"></label>`}
+    <button class="btn sm ghost" data-act="waTbBtnDel" data-v="${i}" aria-label="Remove button">${ic('x')}</button></div>`).join('');
+  $$('#tbBtns input,#tbEx input').forEach(x=>x.oninput=tbPrev);
+  tbPrev()}
+function tbPrev(){const p=$('#tbPrev');if(!p)return;tbRead();const tb=S.wa.tb,ht=$('#tbHType').value,body=$('#tbBody').value;
+  $('#tbCount').textContent=`${body.length}/1024`;
+  const fmt=x=>esc(x).replace(/\*([^*\n]+)\*/g,'<b>$1</b>').replace(/_([^_\n]+)_/g,'<i>$1</i>');
+  const filled=body.replace(/\{\{\s*(\d+)\s*\}\}/g,(m,k)=>tb.examples[k-1]?`\u0001${tb.examples[k-1]}\u0002`:m);
+  const head=ht==='text'?`<div style="font-weight:700;margin-bottom:4px">${esc($('#tbHText').value)}</div>`
+    :ht==='image'&&/^https:/.test($('#tbHUrl').value)?`<img src="${esc($('#tbHUrl').value)}" alt="" style="max-width:100%;border-radius:8px;margin-bottom:6px">`
+    :ht!=='none'&&ht!=='text'?`<div class="small muted" style="padding:18px;text-align:center;background:var(--surface2);border-radius:8px;margin-bottom:6px">${ht==='video'?'🎬 Video':ht==='document'?'📄 PDF':'🖼️ Image'}</div>`:'';
+  const btns=tb.buttons.filter(b=>b.text).map(b=>`<div style="border-top:1px solid var(--line);padding:6px 0 2px;text-align:center;color:var(--call);font-weight:600">${b.type==='URL'?'↗ ':b.type==='PHONE_NUMBER'?'📞 ':'↩ '}${esc(b.text)}</div>`).join('');
+  p.innerHTML=head+`<span class="bub-t">${fmt(filled).replace(/\u0001/g,'<b style="background:color-mix(in srgb,var(--warn) 25%,transparent)">').replace(/\u0002/g,'</b>')||'<span class="muted">Your message</span>'}</span>`+($('#tbFoot').value?`<div class="small muted" style="margin-top:4px">${esc($('#tbFoot').value)}</div>`:'')+(btns?`<div style="margin-top:6px">${btns}</div>`:'')}
+async function tbSend(btn){tbRead();const tb=S.wa.tb,ht=$('#tbHType').value,body=$('#tbBody').value.trim(),n=tbVars(body);
+  const template={name:$('#tbName').value.trim(),language:$('#tbLang').value,category:$('#tbCat').value,body,examples:tb.examples.slice(0,n),footer:$('#tbFoot').value.trim(),
+    header:{type:ht,text:$('#tbHText').value.trim(),url:$('#tbHUrl').value.trim()},buttons:tb.buttons.filter(b=>String(b.text||'').trim())};
+  btn.disabled=true;btn.textContent='Sending to Meta…';$('#tbMsg').textContent='';
+  try{const r=await waFn({action:'create_template',account_id:tb.acc,template});await loadWa();
+    toast(/APPROVED/i.test(r.template.status)?'Approved by Meta: ready to send':'Sent to Meta. It can be used once approved.');waTemplatesModal(tb.acc)}
+  catch(e){$('#tbMsg').textContent=e.message;btn.disabled=false;btn.textContent='Send to Meta for approval'}}
 function loadScript(src,globalName){return new Promise((res,rej)=>{if(window[globalName])return res(window[globalName]);const s=document.createElement('script');s.src=src;s.onload=()=>res(window[globalName]);s.onerror=()=>rej(new Error('Could not load '+src));document.head.appendChild(s)})}
 async function waQrModal(){
   modal(`<h2>Link your WhatsApp</h2><ol class="small" style="padding-left:18px;line-height:1.7"><li>Open WhatsApp on your phone.</li><li>Tap <b>⋮ Menu</b> (Android) or <b>Settings</b> (iPhone) → <b>Linked devices</b> → <b>Link a device</b>.</li><li>Point your phone at this code.</li></ol>
@@ -1891,7 +1956,7 @@ async function nuSettings(){
         <div class="list" style="max-width:760px">${cs.map(c=>`<div class="li" style="flex-direction:column;align-items:stretch"><b>${esc(c.name)}</b><div class="grid2" style="margin-top:6px">${sts.map(x=>`<label class="field"><span>“${esc(x.name)}”</span><select class="input" data-sp="autoMsg.campStages.${c.id}.${esc(x.id)}">${opt('','— same as above —',d.autoMsg.campStages[c.id][x.id]||'')}${S.nu.seqs.map(q=>opt(q.id,q.name+(q.active?'':' (off)'),d.autoMsg.campStages[c.id][x.id]||'')).join('')}</select></label>`).join('')}</div></div>`).join('')}</div>`})()}
       <p class="small muted">Moving a lead to a stage with a message also puts a call in the owner's follow-ups for tomorrow 11 am. Press <b>Save changes</b> at the top after choosing.</p>`})()}</div>`;
 }
-function nuStepRow(st,i,accId){const tpls=S.wa.templates.filter(t=>t.account_id===accId&&!/REJECTED|DISABLED|PAUSED/i.test(t.status)&&(!t.unsupported||t.id===st.template_id));const t=tpls.find(x=>x.id===st.template_id);
+function nuStepRow(st,i,accId){const tpls=S.wa.templates.filter(t=>t.account_id===accId&&!tplOff(t)&&(!t.unsupported||t.id===st.template_id));const t=tpls.find(x=>x.id===st.template_id);
   return `<div class="nu-step" data-i="${i}" style="border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:end">
     <label class="field"><span>Day</span><input class="input nuDay" type="number" min="0" max="365" value="${esc(st.day??0)}"></label>
     <label class="field"><span>Template</span><select class="input nuTpl">${opt('','— pick —',st.template_id||'')}${tpls.map(x=>opt(x.id,`${x.name} (${x.language})`,st.template_id||'')).join('')}</select></label>
@@ -2002,6 +2067,18 @@ document.addEventListener('click',async e=>{
     case'waTplAdd':{const name=$('#ntName').value.trim(),body=$('#ntBody').value.trim();if(!name||!body)return toast('Add a name and the message');let n=0;for(const m of body.matchAll(/\{\{(\d+)\}\}/g))n=Math.max(n,+m[1]);
       const htype=$('#ntHType').value,hurl=$('#ntHUrl').value.trim();if(htype&&!/^https:\/\//i.test(hurl))return toast('Add a public https link to the header file');
       await R(sb.from('wa_templates').insert({account_id:id,name,language:$('#ntLang').value.trim()||'en',body,params:n,status:'APPROVED',...(htype?{header_type:htype,header_url:hurl}:{})}));await loadWa();waTemplatesModal(id);break}
+    case'waTplNew':waTplBuilder(id);break;
+    case'waTplCopy':{const x=S.wa.templates.find(q=>q.id===id);if(!x)break;
+      waTplBuilder(v,{name:x.name.replace(/_v\d+$/,'')+'_v2',language:x.language,category:x.category,body:x.body,header:x.header_type?{type:x.header_type,url:x.header_url}:undefined});break}
+    case'waTplInfo':{t.disabled=true;const r=await waFn({action:'template_info',template_id:id});await loadWa();waTemplatesModal(v);
+      toast(r.reason?`Meta: ${String(r.status).toLowerCase()}. Reason: ${r.reason.replace(/_/g,' ').toLowerCase()}`:`Meta: ${String(r.status).toLowerCase()}`);break}
+    case'waTplDelMeta':arm(t,async()=>{await waFn({action:'delete_template',template_id:id});await loadWa();waTemplatesModal(v);toast('Deleted at Meta. The same name can be used again after 30 days.')},'Delete at Meta?');break;
+    case'waTbVar':{const ta=$('#tbBody'),n=tbVars(ta.value)+1,p=ta.selectionStart??ta.value.length;ta.value=ta.value.slice(0,p)+`{{${n}}}`+ta.value.slice(ta.selectionEnd??p);ta.focus();tbDraw();break}
+    case'waTbBtn':{tbRead();const bs=S.wa.tb.buttons;
+      if(bs.length>=10)return toast('At most 10 buttons.');if(v==='URL'&&bs.filter(b=>b.type==='URL').length>=2)return toast('At most 2 website buttons.');if(v==='PHONE_NUMBER'&&bs.some(b=>b.type==='PHONE_NUMBER'))return toast('Only one call button.');
+      bs.push({type:v,text:''});bs.sort((x,y)=>(x.type==='QUICK_REPLY'?0:1)-(y.type==='QUICK_REPLY'?0:1));tbDraw();break}
+    case'waTbBtnDel':tbRead();S.wa.tb.buttons.splice(+v,1);tbDraw();break;
+    case'waTbSend':await tbSend(t);break;
     case'waTplDel':arm(t,async()=>{await R(sb.from('wa_templates').delete().eq('id',id));await loadWa();waTemplatesModal(v)},'Delete?');break;
     case'waAccDel':arm(t,async()=>{await waFn({action:'delete_account',id});await loadWa();toast('Removed');waSettings()},'Click again to remove');break;
     case'waQr':await waQrModal();break;
