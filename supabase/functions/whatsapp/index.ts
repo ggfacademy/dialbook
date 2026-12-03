@@ -454,15 +454,35 @@ async function findWaba(acc: Obj, tok: string, typed: string, useKnown = true): 
   if (!ids.length) throw new UserError("The token works, but Meta doesn't say which WhatsApp account it is for. Type this number's WhatsApp Business Account ID in the field below (WhatsApp Manager → the address bar shows waba_id=…) and save again.");
   const want = pkey(acc.phone || "");
   const seen: string[] = [], why: string[] = [];
-  for (const id of ids) {
-    const p = await fetch(`${graph(acc)}/${id}/phone_numbers?fields=display_phone_number&limit=50`, { headers: { Authorization: `Bearer ${tok}` } });
+  const H = { headers: { Authorization: `Bearer ${tok}` } };
+  const numbersOf = async (id: string): Promise<{ ok: boolean; nums: string[]; err: string }> => {
+    const p = await fetch(`${graph(acc)}/${id}/phone_numbers?fields=display_phone_number&limit=50`, H);
     const pj = await p.json().catch(() => ({}));
-    if (!p.ok) { why.push(`${id}: ${metaErr(pj, `answered ${p.status}`)}`); continue; }
-    const nums = (pj.data || []).map((x: Obj) => String(x.display_phone_number || ""));
-    seen.push(...nums);
-    if (!want || nums.some((n: string) => pkey(n) === want)) return { waba: id, note: `Meta access works: WhatsApp account ${id}${nums.length ? ` (${nums.join(", ")})` : ""}.` };
+    return { ok: p.ok, nums: (pj.data || []).map((x: Obj) => String(x.display_phone_number || "")), err: p.ok ? "" : metaErr(pj, `answered ${p.status}`) };
+  };
+  const hit = (id: string, nums: string[]) => !want || nums.some((n) => pkey(n) === want)
+    ? { waba: id, note: `Meta access works: WhatsApp account ${id}${nums.length ? ` (${nums.join(", ")})` : ""}.` } : null;
+  for (const id of ids) {
+    const r = await numbersOf(id);
+    if (r.ok) { seen.push(...r.nums); const h = hit(id, r.nums); if (h) return h; continue; }
+    // Not a WhatsApp account the token can open: it may be the business portfolio ID, so look at the portfolio's WhatsApp accounts
+    let viaBiz = false, bizErr = "";
+    for (const edge of ["owned_whatsapp_business_accounts", "client_whatsapp_business_accounts"]) {
+      const q = await fetch(`${graph(acc)}/${id}/${edge}?fields=id,name&limit=50`, H);
+      const qj = await q.json().catch(() => ({}));
+      if (!q.ok) { bizErr = bizErr || metaErr(qj, `answered ${q.status}`); continue; }
+      viaBiz = true;
+      for (const w of (qj.data || []) as Obj[]) {
+        const r2 = await numbersOf(String(w.id));
+        if (!r2.ok) { why.push(`${w.id}: ${r2.err}`); continue; }
+        seen.push(...r2.nums);
+        const h = hit(String(w.id), r2.nums); if (h) return h;
+      }
+    }
+    if (!viaBiz) why.push(`${id}: ${r.err}${bizErr && !/nonexist|does not exist/i.test(bizErr) ? ` (as a business portfolio: ${bizErr})` : ""}`);
   }
-  throw new UserError(`The token can't reach the WhatsApp account of ${acc.phone || "this number"}${seen.length ? ` (it reaches ${seen.join(", ")})` : ""}. In Meta Business settings → System users → Assign assets → WhatsApp accounts, give it this number with full control, then save again.${why.length ? ` Meta said: ${why.join(" · ")}` : ""}`);
+  const app = d.application ? ` The token is for the app "${d.application}".` : "";
+  throw new UserError(`The token can't reach the WhatsApp account of ${acc.phone || "this number"}${seen.length ? ` (it reaches ${seen.join(", ")})` : ""}. In Meta Business settings → System users → Assign assets → WhatsApp accounts, give it this number with full control, then save again.${app}${why.length ? ` Meta said: ${why.join(" · ")}` : ""}`);
 }
 
 /** The template as Meta has it, found by name and language. */
