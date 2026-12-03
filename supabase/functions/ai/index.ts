@@ -4,6 +4,10 @@
 //      Places AI voice calls through Bolna for the chosen leads.
 //   { action: "assist", lead_id: string }
 //      Reads a lead's history and suggests the next step (needs ANTHROPIC_API_KEY).
+//   { action: "auto" }  (pg_cron every 5 minutes, with the x-cron-token header)
+//      Backup calls: a lead who tapped Interested / Reserve my seat / payment link / call me on WhatsApp and whom
+//      nobody has called within Settings → AI calling → backup minutes gets one AI call (ai_backup_pick in
+//      ai-backup.sql chooses them: on/off, hours, daily limit, stop after 3 refused calls in a row).
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   BOLNA_API_KEY        required for AI calls
@@ -56,9 +60,77 @@ export async function askClaude(prompt: string, maxTokens = 600): Promise<string
   return (j.content || []).filter((c: { type: string }) => c.type === "text").map((c: { text: string }) => c.text).join("");
 }
 
+type Obj = Record<string, any>;   // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** One AI call per lead through Bolna; each is logged in ai_calls and on the lead. */
+async function placeCalls(admin: Obj, cfg: Obj, key: string, leads: Obj[], requestedBy: string | null, auto: boolean) {
+  const ai = cfg.ai || {};
+  const langAgents: Record<string, string> = ai.agents || {};
+  const { data: camps } = await admin.from("campaigns").select("*");
+  const campOf = (id: string) => (camps || []).find((c: { id: string }) => c.id === id);
+  let queued = 0; const errors: string[] = [];
+  for (const l of leads) {
+    const c = campOf(l.campaign_id);
+    // Agent choice: the campaign's own agent (a course with its own script, e.g. Gold Audit) → the lead's
+    // language agent (e.g. Tamil) → the default agent.
+    const agentId = c?.ai_agent_id || langAgents[l.language || ""] || ai.agentId;
+    const det = (c?.details && typeof c.details === "object") ? c.details : {};
+    if (!agentId) { errors.push(`${l.name || l.phone}: no AI agent for ${l.language || "this lead"}'s language`); continue; }
+    const payload: Obj = {
+      agent_id: agentId,
+      recipient_phone_number: e164(l.phone),
+      user_data: {
+        lead_id: l.id, lead_name: l.name || "", first_name: (l.name || "").split(" ")[0] || "",
+        city: l.city || "", company_name: cfg.company || "", campaign: c?.name || "", notes: l.note || "", language: l.language || "",
+        course: det.course || c?.name || "", fee: det.fee || "", duration: det.duration || "", timing: det.timing || "",
+        dates: det.dates || "", venue: det.venue || "", certificate: det.cert || "", payment: det.payment || "",
+      },
+    };
+    if (ai.fromNumber) payload.from_phone_number = ai.fromNumber;
+    try {
+      const r = await fetch("https://api.bolna.ai/call", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.execution_id) throw new Error(j?.message || j?.detail || `Bolna answered ${r.status}`);
+      await admin.from("ai_calls").insert({ lead_id: l.id, execution_id: j.execution_id, status: j.status || "queued", requested_by: requestedBy, auto });
+      await admin.from("activities").insert({ lead_id: l.id, actor_id: requestedBy, kind: "ai",
+        text: auto ? `AI call started automatically: they tapped Interested on WhatsApp and nobody had called them within ${Number(ai.backup?.minutes) || 30} minutes` : "AI call started" });
+      queued++;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      errors.push(`${l.name || l.phone}: ${msg}`);
+      await admin.from("ai_calls").insert({ lead_id: l.id, status: "failed", requested_by: requestedBy, error: msg, auto });
+    }
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  return { queued, errors };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
+    const body = await req.json().catch(() => ({}));
+
+    /* ---------------- auto (backup calls, from pg_cron) ---------------- */
+    if (body.action === "auto") {
+      const admin = createClient(SB_URL, SERVICE);
+      const t = req.headers.get("x-cron-token") || "";
+      const { data: sec } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+      if (!t || !sec?.value?.token || sec.value.token !== t) return json({ error: "Not allowed" }, 401);
+      const key = Deno.env.get("BOLNA_API_KEY");
+      if (!key) return json({ ok: false, reason: "no BOLNA_API_KEY" });
+      const { data: ids, error: pe } = await admin.rpc("ai_backup_pick", { p_limit: 5 });   // checks on/off, hours, daily limit
+      if (pe) return json({ ok: false, reason: pe.message }, 500);
+      const list = (ids || []).map((x: unknown) => (typeof x === "string" ? x : (x as Obj).ai_backup_pick)).filter(Boolean);
+      if (!list.length) return json({ ok: true, queued: 0 });
+      const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+      const { data: leads } = await admin.from("leads").select("*").in("id", list);
+      return json({ ok: true, ...(await placeCalls(admin, st?.data || {}, key, leads || [], null, true)) });
+    }
+
     const userClient = createClient(SB_URL, ANON, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
     const { data: { user } } = await userClient.auth.getUser();
     if (!user) return json({ error: "Please sign in again." }, 401);
@@ -68,7 +140,6 @@ Deno.serve(async (req) => {
     if (!me?.active) return json({ error: "Your account is not approved yet." }, 403);
     const isMgr = me.role === "admin" || me.role === "manager";
 
-    const body = await req.json();
     const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
     const cfg = st?.data || {};
 
@@ -131,45 +202,7 @@ WhatsApp message: a short friendly message the caller (${me.name}) can send. Use
       if (error) return json({ error: error.message }, 400);
       const mine = (leads || []).filter((l: Record<string, unknown>) => isMgr || l.assigned_to === me.id);
 
-      const { data: camps } = await admin.from("campaigns").select("*");
-      const campOf = (id: string) => (camps || []).find((c: { id: string }) => c.id === id);
-      let queued = 0; const errors: string[] = [];
-      for (const l of mine) {
-        const c = campOf(l.campaign_id);
-        // Agent choice: the campaign's own agent (a course with its own script, e.g. Gold Audit) → the lead's
-        // language agent (e.g. Tamil) → the default agent.
-        const agentId = c?.ai_agent_id || langAgents[l.language || ""] || ai.agentId;
-        const det = (c?.details && typeof c.details === "object") ? c.details : {};
-        if (!agentId) { errors.push(`${l.name || l.phone}: no AI agent for ${l.language || "this lead"}'s language`); continue; }
-        const payload: Record<string, unknown> = {
-          agent_id: agentId,
-          recipient_phone_number: e164(l.phone),
-          user_data: {
-            lead_id: l.id, lead_name: l.name || "", first_name: (l.name || "").split(" ")[0] || "",
-            city: l.city || "", company_name: cfg.company || "", campaign: c?.name || "", notes: l.note || "", language: l.language || "",
-            course: det.course || c?.name || "", fee: det.fee || "", duration: det.duration || "", timing: det.timing || "",
-            dates: det.dates || "", venue: det.venue || "", certificate: det.cert || "", payment: det.payment || "",
-          },
-        };
-        if (ai.fromNumber) payload.from_phone_number = ai.fromNumber;
-        try {
-          const r = await fetch("https://api.bolna.ai/call", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok || !j.execution_id) throw new Error(j?.message || j?.detail || `Bolna answered ${r.status}`);
-          await admin.from("ai_calls").insert({ lead_id: l.id, execution_id: j.execution_id, status: j.status || "queued", requested_by: me.id });
-          await admin.from("activities").insert({ lead_id: l.id, actor_id: me.id, kind: "ai", text: "AI call started" });
-          queued++;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          errors.push(`${l.name || l.phone}: ${msg}`);
-          await admin.from("ai_calls").insert({ lead_id: l.id, status: "failed", requested_by: me.id, error: msg });
-        }
-        await new Promise((res) => setTimeout(res, 250));
-      }
+      const { queued, errors } = await placeCalls(admin, cfg, key, mine, me.id, false);
       return json({ queued, skipped: (leads || []).length - mine.length, errors });
     }
 
