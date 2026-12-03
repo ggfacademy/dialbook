@@ -453,16 +453,16 @@ async function findWaba(acc: Obj, tok: string, typed: string, useKnown = true): 
   const ids: string[] = [...new Set([...(scope.target_ids || []), ...(typed ? [typed] : []), ...(known ? [known] : [])].map(String))];
   if (!ids.length) throw new UserError("The token works, but Meta doesn't say which WhatsApp account it is for. Type this number's WhatsApp Business Account ID in the field below (WhatsApp Manager → the address bar shows waba_id=…) and save again.");
   const want = pkey(acc.phone || "");
-  const seen: string[] = [];
+  const seen: string[] = [], why: string[] = [];
   for (const id of ids) {
     const p = await fetch(`${graph(acc)}/${id}/phone_numbers?fields=display_phone_number&limit=50`, { headers: { Authorization: `Bearer ${tok}` } });
     const pj = await p.json().catch(() => ({}));
-    if (!p.ok) continue;
+    if (!p.ok) { why.push(`${id}: ${metaErr(pj, `answered ${p.status}`)}`); continue; }
     const nums = (pj.data || []).map((x: Obj) => String(x.display_phone_number || ""));
     seen.push(...nums);
     if (!want || nums.some((n: string) => pkey(n) === want)) return { waba: id, note: `Meta access works: WhatsApp account ${id}${nums.length ? ` (${nums.join(", ")})` : ""}.` };
   }
-  throw new UserError(`The token can't reach the WhatsApp account of ${acc.phone || "this number"}${seen.length ? ` (it reaches ${seen.join(", ")})` : ""}. In Meta Business settings → System users → Assign assets → WhatsApp accounts, give it this number with full control, then save again.`);
+  throw new UserError(`The token can't reach the WhatsApp account of ${acc.phone || "this number"}${seen.length ? ` (it reaches ${seen.join(", ")})` : ""}. In Meta Business settings → System users → Assign assets → WhatsApp accounts, give it this number with full control, then save again.${why.length ? ` Meta said: ${why.join(" · ")}` : ""}`);
 }
 
 /** The template as Meta has it, found by name and language. */
