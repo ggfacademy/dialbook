@@ -733,7 +733,7 @@ Deno.serve(async (req) => {
         let { data: acc } = await admin.from("wa_accounts").select("*").eq("id", id).single();
         // Interakt (or another provider) with a Meta token for making templates: find and check its WhatsApp account
         let note = "";
-        if (acc.provider === "custom" && (secrets.meta_token || b.config?.waba_id)) {
+        if (acc.provider === "custom" && (secrets.meta_token || b.config?.waba_id || !acc.config?.waba_id)) {   // also when a saved token has no account yet
           const { data: sx } = await admin.from("wa_secrets").select("data").eq("account_id", id).maybeSingle();
           const tok = String(sx?.data?.meta_token || "");
           if (tok) {
