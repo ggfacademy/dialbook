@@ -467,18 +467,24 @@ async function findWaba(acc: Obj, tok: string, typed: string, useKnown = true): 
     if (r.ok) { seen.push(...r.nums); const h = hit(id, r.nums); if (h) return h; continue; }
     // Not a WhatsApp account the token can open: it may be the business portfolio ID, so look at the portfolio's WhatsApp accounts
     let viaBiz = false, bizErr = "";
+    const owned: { id: string; nums: string[] }[] = [];
     for (const edge of ["owned_whatsapp_business_accounts", "client_whatsapp_business_accounts"]) {
       const q = await fetch(`${graph(acc)}/${id}/${edge}?fields=id,name&limit=50`, H);
       const qj = await q.json().catch(() => ({}));
       if (!q.ok) { bizErr = bizErr || metaErr(qj, `answered ${q.status}`); continue; }
       viaBiz = true;
-      for (const w of (qj.data || []) as Obj[]) {
+      const list = (qj.data || []) as Obj[];
+      why.push(`portfolio ${id} ${edge.startsWith("owned") ? "owns" : "has client"} ${list.length ? list.map((w) => `${w.id}${w.name ? ` "${w.name}"` : ""}`).join(", ") : "no WhatsApp accounts"}`);
+      for (const w of list) {
         const r2 = await numbersOf(String(w.id));
         if (!r2.ok) { why.push(`${w.id}: ${r2.err}`); continue; }
         seen.push(...r2.nums);
+        if (edge.startsWith("owned")) owned.push({ id: String(w.id), nums: r2.nums });
         const h = hit(String(w.id), r2.nums); if (h) return h;
       }
     }
+    // The portfolio owns just one WhatsApp account and Meta lists no numbers for it: that is the one
+    if (owned.length === 1 && !owned[0].nums.length) return { waba: owned[0].id, note: `Meta access works: WhatsApp account ${owned[0].id} (the only one in this portfolio).` };
     if (!viaBiz) why.push(`${id}: ${r.err}${bizErr && !/nonexist|does not exist/i.test(bizErr) ? ` (as a business portfolio: ${bizErr})` : ""}`);
   }
   const app = d.application ? ` The token is for the app "${d.application}".` : "";
