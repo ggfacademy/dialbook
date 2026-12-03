@@ -2,9 +2,10 @@
 -- When a customer taps Interested / Reserve my seat (or Send payment link, Call me) on a WhatsApp message:
 --   1. the lead becomes Hot (and Interested / Payment pending, as before) with a "call now" follow-up, and its
 --      telecaller gets a team-chat message right away;
---   2. if nobody has called them within 30 minutes (counted from the AI start hour for taps at night), the AI agent
---      calls them once (Bolna, through the "ai" edge function, which pg_cron calls every 5 minutes).
--- Settings → AI calling (settings.data.ai.backup): enabled, minutes (30), dailyCap (30). AI calls only go out between
+--   2. if nobody has called them within the waiting time (working time only: between the AI start and stop hours, so
+--      nights don't count), the AI agent calls them once (Bolna, through the "ai" edge function, which pg_cron calls
+--      every 5 minutes). Never in the first 30 minutes of the day, so the team gets the morning start for these leads.
+-- Settings → AI calling (settings.data.ai.backup): enabled, minutes (300 = 5 hours), dailyCap (30). AI calls only go out between
 -- the AI start and stop hours, never to "do not contact" or converted leads, and stop for the day after 3 calls in a
 -- row that Bolna refused (for example while the Bolna account cannot call), so a problem can't use up the balance.
 -- This replaces wa_reply_auto from conversion-boost.sql.
@@ -15,7 +16,7 @@ alter table public.ai_calls add column if not exists auto boolean not null defau
 -- 1. A tap makes the lead Hot and alerts its telecaller
 create or replace function public.wa_reply_auto() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare a text; l public.leads; note text; ai jsonb; snd uuid; mins int; ai_on boolean;
+declare a text; l public.leads; note text; ai jsonb; snd uuid; mins int; ai_on boolean; wait text;
 begin
   if new.direction <> 'in' or new.lead_id is null then return new; end if;
   a := public.wa_reply_action(new.body);
@@ -61,6 +62,7 @@ begin
     select coalesce(data->'ai', '{}'::jsonb) into ai from public.settings where id = 1;
     ai_on := coalesce((ai->>'enabled')::boolean, true) and coalesce((ai->'backup'->>'enabled')::boolean, false);
     mins := coalesce((ai->'backup'->>'minutes')::int, 30);
+    wait := case when mins >= 60 and mins % 60 = 0 then (mins / 60) || case when mins = 60 then ' hour' else ' hours' end else mins || ' minutes' end;
     select coalesce(nullif(s.data->'speedToLead'->>'sender', '')::uuid,
                     (select id from public.profiles where role = 'admin' and active order by created_at limit 1))
       into snd from public.settings s where s.id = 1;
@@ -68,7 +70,7 @@ begin
       insert into public.team_messages(channel, sender_id, body, lead_id)
       values (public.team_dm(snd, l.assigned_to), snd,
               '🔥 ' || coalesce(nullif(l.name, ''), l.phone) || ' tapped “' || left(btrim(new.body), 30) || '” on WhatsApp. Please call now' ||
-              case when ai_on then ' (within ' || mins || ' minutes, otherwise the AI agent calls them).' else '.' end,
+              case when ai_on then ' (within ' || wait || ' of working time, otherwise the AI agent calls them).' else '.' end,
               l.id);
     end if;
   end if;
@@ -78,7 +80,16 @@ end $$;
 drop trigger if exists wa_reply_auto on public.wa_messages;
 create trigger wa_reply_auto after insert on public.wa_messages for each row execute function public.wa_reply_auto();
 
--- 2. Which hot leads the AI calls now (used by the "ai" edge function, action "auto")
+-- 2. Which hot leads the AI calls now (used by the "ai" edge function, action "auto").
+--    Working minutes between two times: only the part of each day between the start and stop hours (IST) counts.
+create or replace function public.ai_work_minutes(p_from timestamptz, p_to timestamptz, p_sh int, p_eh int) returns numeric
+language sql immutable as $$
+  select coalesce(sum(greatest(0, extract(epoch from
+           least(p_to, ((d + make_interval(hours => p_eh)) at time zone 'Asia/Kolkata'))
+         - greatest(p_from, ((d + make_interval(hours => p_sh)) at time zone 'Asia/Kolkata'))) / 60)), 0)
+    from generate_series(date_trunc('day', p_from at time zone 'Asia/Kolkata'), date_trunc('day', p_to at time zone 'Asia/Kolkata'), interval '1 day') d
+$$;
+
 create or replace function public.ai_backup_pick(p_limit int default 5) returns setof uuid
 language plpgsql security definer set search_path = public as $$
 declare ai jsonb; b jsonb; mins int; cap int; sh int; eh int; now_ist timestamp; day0 timestamptz; day_start timestamptz;
@@ -94,6 +105,7 @@ begin
   if extract(hour from now_ist) < sh or extract(hour from now_ist) >= eh then return; end if;
   day0 := date_trunc('day', now_ist) at time zone 'Asia/Kolkata';
   day_start := (date_trunc('day', now_ist) + make_interval(hours => sh)) at time zone 'Asia/Kolkata';
+  if now() < day_start + interval '30 minutes' then return; end if;   -- the team gets the first half hour of the day
   select count(*) into used from public.ai_calls where auto and created_at >= day0;
   n := least(greatest(coalesce(p_limit, 5), 1), cap - used);
   if n <= 0 then return; end if;
@@ -106,13 +118,13 @@ begin
   select h.lead_id from (
     select distinct on (m.lead_id) m.lead_id, m.created_at as tapped
       from public.wa_messages m
-     where m.direction = 'in' and m.lead_id is not null and m.created_at > now() - interval '2 days'
+     where m.direction = 'in' and m.lead_id is not null and m.created_at > now() - interval '4 days'
        and public.wa_reply_action(m.body) in ('yes', 'pay', 'call')
      order by m.lead_id, m.created_at desc) h
   join public.leads l on l.id = h.lead_id
   where l.stage not in ('won', 'lost') and not coalesce(l.dnd, false) and length(coalesce(l.phone_key, '')) = 10
     and not ('Test lead' = any(coalesce(l.tags, '{}')))
-    and greatest(h.tapped, day_start) + make_interval(mins => mins) <= now()
+    and public.ai_work_minutes(h.tapped, now(), sh, eh) >= mins
     and not exists (select 1 from public.calls c where c.lead_id = l.id and c.started_at >= h.tapped)
     and not exists (select 1 from public.ai_calls a where a.lead_id = l.id and a.created_at >= h.tapped)
   order by h.tapped
@@ -121,7 +133,7 @@ end $$;
 revoke execute on function public.ai_backup_pick(int) from anon, authenticated, public;
 grant execute on function public.ai_backup_pick(int) to service_role;
 
--- 3. On, with 30 minutes and at most 30 calls a day (only if not set yet)
+-- 3. On, with 30 minutes and at most 30 calls a day (only if not set yet; changed to 5 hours on 3 Dec 2026)
 update public.settings
    set data = jsonb_set(data, '{ai,backup}', '{"enabled": true, "minutes": 30, "dailyCap": 30}'::jsonb, true)
  where id = 1 and data->'ai'->'backup' is null;
@@ -137,3 +149,6 @@ select cron.schedule('ai-backup', '*/5 4-13 * * *', $cron$
 $cron$);
 
 notify pgrst, 'reload schema';
+
+-- 3 Dec 2026: wait 5 working hours (300 minutes) before the AI calls
+update public.settings set data = jsonb_set(data, '{ai,backup,minutes}', '300'::jsonb, true) where id = 1;
