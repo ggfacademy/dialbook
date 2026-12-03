@@ -433,6 +433,30 @@ async function createMetaTemplate(acc: Obj, sec: Obj, t: Obj): Promise<Obj> {
   return data;
 }
 
+/** Which WhatsApp Business Account a Meta token should use for this number: the accounts the token may manage
+ *  (from Meta's token check), the one whose phone numbers include this number. Checks an ID typed by hand too. */
+async function findWaba(acc: Obj, tok: string, typed: string): Promise<{ waba: string; note: string }> {
+  const r = await fetch(`${graph(acc)}/debug_token?input_token=${encodeURIComponent(tok)}&access_token=${encodeURIComponent(tok)}`);
+  const j = await r.json().catch(() => ({}));
+  const d = j?.data || {};
+  if (!r.ok || d.is_valid === false) throw new UserError("Meta did not accept the access token: " + metaErr(j, d?.error?.message || "check that it was copied in full"));
+  const scope = (d.granular_scopes || []).find((x: Obj) => x.scope === "whatsapp_business_management");
+  if (!scope) throw new UserError("The token is missing the permission whatsapp_business_management. Generate it again and tick that permission.");
+  const ids: string[] = [...new Set([...(scope.target_ids || []), ...(typed ? [typed] : [])].map(String))];
+  if (!ids.length) throw new UserError("The token works but has no WhatsApp account assigned. In Meta Business settings → System users → Assign assets, give it the WhatsApp account of this number.");
+  const want = pkey(acc.phone || "");
+  const seen: string[] = [];
+  for (const id of ids) {
+    const p = await fetch(`${graph(acc)}/${id}/phone_numbers?fields=display_phone_number&limit=50`, { headers: { Authorization: `Bearer ${tok}` } });
+    const pj = await p.json().catch(() => ({}));
+    if (!p.ok) continue;
+    const nums = (pj.data || []).map((x: Obj) => String(x.display_phone_number || ""));
+    seen.push(...nums);
+    if (!want || nums.some((n: string) => pkey(n) === want)) return { waba: id, note: `Meta access works: WhatsApp account ${id}${nums.length ? ` (${nums.join(", ")})` : ""}.` };
+  }
+  throw new UserError(`The token can't reach the WhatsApp account of ${acc.phone || "this number"}${seen.length ? ` (it reaches ${seen.join(", ")})` : ""}. In Meta Business settings → System users → Assign assets → WhatsApp accounts, give it this number with full control, then save again.`);
+}
+
 /** The template as Meta has it, found by name and language. */
 async function metaFind(acc: Obj, mc: { waba: string; tok: string }, tpl: Obj): Promise<Obj | null> {
   const r = await fetch(`${graph(acc)}/${mc.waba}/message_templates?name=${encodeURIComponent(tpl.name)}&fields=id,name,language,status,category,rejected_reason,quality_score&limit=50`,
@@ -706,8 +730,21 @@ Deno.serve(async (req) => {
           const { data: old } = await admin.from("wa_secrets").select("data").eq("account_id", id).maybeSingle();
           await admin.from("wa_secrets").upsert({ account_id: id, data: { ...(old?.data || {}), ...secrets } });
         }
-        const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", id).single();
-        return json({ ok: true, account: acc, webhook_url: `${HOOK}?a=${acc.id}&t=${acc.webhook_token}`, verify_token: acc.webhook_token });
+        let { data: acc } = await admin.from("wa_accounts").select("*").eq("id", id).single();
+        // Interakt (or another provider) with a Meta token for making templates: find and check its WhatsApp account
+        let note = "";
+        if (acc.provider === "custom" && (secrets.meta_token || b.config?.waba_id)) {
+          const { data: sx } = await admin.from("wa_secrets").select("data").eq("account_id", id).maybeSingle();
+          const tok = String(sx?.data?.meta_token || "");
+          if (tok) {
+            const w = await findWaba(acc, tok, String(acc.config?.waba_id || "").trim());
+            note = w.note;
+            if (w.waba !== acc.config?.waba_id) {
+              ({ data: acc } = await admin.from("wa_accounts").update({ config: { ...acc.config, waba_id: w.waba } }).eq("id", id).select("*").single());
+            }
+          }
+        }
+        return json({ ok: true, note, account: acc, webhook_url: `${HOOK}?a=${acc.id}&t=${acc.webhook_token}`, verify_token: acc.webhook_token });
       }
       case "delete_account": {
         const { acc } = await loadAccount(b.id);

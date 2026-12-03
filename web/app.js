@@ -1814,8 +1814,8 @@ function waConnectModal(id){
     ta('config.text_body','Text message body (JSON)',c.text_body,'{"to":"{{to_digits}}","type":"text","text":"{{text}}"}')+ta('config.template_body','Template message body (JSON)',c.template_body,'{"to":"{{to_digits}}","template":"{{template}}","params":{{params_json}}}')+
     ta('config.media_body','File message body (JSON, optional – for 📎 Attach file)',c.media_body,'Interakt: {"countryCode":"+91","phoneNumber":"{{to_local}}","type":"{{media_type}}","data":{"message":"{{text}}","mediaUrl":"{{media_url}}","fileName":"{{file_name}}"}}')+
     f('config.id_path','Where the message ID is in the answer',c.id_path,'e.g. data.id or messages.0.id')+
-    `<p class="small muted" style="grid-column:1/-1;margin-bottom:0"><b>Make templates in Dialbook (optional).</b> Templates are made with Meta directly and come into ${/interakt/i.test(c.url||'')?'Interakt':'the provider'} with its Sync. Find this number's account in Meta Business settings → Accounts → WhatsApp accounts, give a System User access to it, and generate a token for your Meta app with <span class="mono">whatsapp_business_management</span>.</p>`+
-    f('config.waba_id','WhatsApp Business Account ID',c.waba_id,'e.g. 1098765432','text','Business settings → WhatsApp accounts')+f('secrets.meta_token','Meta access token','',keep||'EAAG… (only for making templates)','password')+
+    `<p class="small muted" style="grid-column:1/-1;margin-bottom:0"><b>Make templates in Dialbook (optional).</b> Templates are made with Meta directly and come into ${/interakt/i.test(c.url||'')?'Interakt':'the provider'} with its Sync. In Meta Business settings → System users, give a system user full control of this number's WhatsApp account and generate a token for your Meta app with <span class="mono">whatsapp_business_management</span>. Paste the token: Dialbook finds the account by itself.</p>`+
+    f('secrets.meta_token','Meta access token','',keep||'EAAG… (only for making templates)','password')+f('config.waba_id','WhatsApp Business Account ID (optional)',c.waba_id,'Leave empty: found from the token','text',c.waba_id?'Found and checked':'')+
     `<p class="small muted" style="grid-column:1/-1;margin-bottom:0">Incoming messages (optional): where the provider puts each field in its webhook.</p>`+
     f('config.inbound.list_path','List of messages',c.inbound?.list_path,'e.g. messages (empty if one per call)')+f('config.inbound.from_path','Sender number',c.inbound?.from_path,'e.g. from')+f('config.inbound.text_path','Message text',c.inbound?.text_path,'e.g. text.body')+f('config.inbound.id_path','Message ID',c.inbound?.id_path,'e.g. id')+f('config.inbound.name_path','Sender name',c.inbound?.name_path,'e.g. contact.name')+f('config.inbound.status_id_path','Status: message ID',c.inbound?.status_id_path,'e.g. message_id')+f('config.inbound.status_path','Status: value',c.inbound?.status_path,'e.g. status');
   modal(`<h2>${a?'Edit':'Connect'} a WhatsApp number</h2>
@@ -1833,7 +1833,7 @@ async function waSaveAccount(btn){
   if(cfg.headers){try{JSON.parse(cfg.headers)}catch(e){$('#waMsg').textContent='Headers must be valid JSON, like {"Authorization":"Bearer {{secret.token}}"}';return}}
   btn.disabled=true;$('#waMsg').textContent='';
   try{const r=await waFn({action:'save_account',id:id||undefined,name:out.name||old?.name||'WhatsApp',phone:out.phone||old?.phone||'',provider:old?.provider||S.wa.newProv,shared:$('#waShared').checked,config:cfg,secrets:out.secrets});
-    await loadWa();waHookModal(r.account.id,true);waSettings();
+    await loadWa();waHookModal(r.account.id,true);waSettings();if(r.note)toast(r.note);
     if(r.account.provider!=='custom')waFn({action:'test_account',account_id:r.account.id}).then(t=>toast(t.message)).catch(e=>toast('Saved, but the test failed: '+e.message));
   }catch(e){$('#waMsg').textContent=e.message;btn.disabled=false}
 }
