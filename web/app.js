@@ -995,19 +995,36 @@ V.settings={live:false,mount(){
   <button class="btn sm" data-act="setAdd" data-v="scripts">${ic('plus')}Add script</button></div>
   <div class="card" data-tab="biz"><h2>Languages</h2><label class="field" style="max-width:420px"><span>Languages your team works in, one per line</span><textarea class="input" rows="6" data-sp="languagesText">${esc(d.languages.join('\n'))}</textarea></label><p class="small muted">Save to update the language lists everywhere.</p></div>
   <div class="card" data-tab="src"><h2>Source names</h2><label class="field" style="max-width:420px"><span>One per line (used in lists and filters)</span><textarea class="input" rows="6" data-sp="sourcesText">${esc(d.sources.join('\n'))}</textarea></label></div>
-  <div class="card" data-tab="msg"><h2>Quick messages (WhatsApp app and SMS)</h2><p class="small muted" style="margin-top:-6px">Ready-made texts that open in the phone's WhatsApp or SMS app. Use ${TPLHELP} and {phone}; course details come from the lead's campaign (Campaigns → Edit). Approved WhatsApp API templates are managed under WhatsApp above.</p>
+  ${awayCard(d)}
+  <div class="card" data-tab="msg"><h2>Saved replies and quick messages</h2><p class="small muted" style="margin-top:-6px">Ready-made texts. WhatsApp ones are the <b>Saved replies</b> in the WhatsApp inbox (sent from the company number), and on a lead they open in the phone's WhatsApp or SMS app. Use ${TPLHELP} and {phone}; course details come from the lead's campaign (Campaigns → Edit). Approved WhatsApp API templates are managed under WhatsApp above.</p>
   ${d.templates.map((x,i)=>`<div class="set-item"><div class="row"><input class="input" style="max-width:260px" data-sp="templates.${i}.name" value="${esc(x.name)}" aria-label="Template name"><select class="input" style="width:auto" data-sp="templates.${i}.channel" aria-label="Channel">${opt('whatsapp','WhatsApp',x.channel)}${opt('sms','SMS',x.channel)}</select><button class="btn sm ghost" data-act="setDel" data-v="templates.${i}" aria-label="Remove">${ic('x')}</button></div><textarea class="input" rows="3" data-sp="templates.${i}.body" aria-label="Message">${esc(x.body)}</textarea></div>`).join('')}
-  <button class="btn sm" data-act="setAdd" data-v="templates">${ic('plus')}Add template</button></div></div>`;
+  <button class="btn sm" data-act="setAdd" data-v="templates">${ic('plus')}Add saved reply</button></div></div>`;
 }};
 
+/* Away message (Settings → Messaging): automatic WhatsApp reply outside office hours and on holidays, sent by the
+   whatsapp-webhook / whatsapp functions. Stored in settings.away; days 0 = Sunday … 6 = Saturday. */
+const AWAY_TEXT='Hi {first_name}, thank you for your message. Our office is closed right now. We are open Monday to Saturday, 9:30 am to 7 pm, and will reply as soon as we are back.';
+function awayCard(d){
+  const w=d.away=d.away||{on:false,text:AWAY_TEXT,start:'09:30',end:'19:00',days:[1,2,3,4,5,6],holidays:''};
+  [0,1,2,3,4,5,6].forEach(i=>{if(w['day'+i]===undefined)w['day'+i]=(w.days||[]).includes(i)});
+  const D=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  return `<div class="card" data-tab="msg"><h2>Away message</h2><p class="small muted" style="margin-top:-6px">An automatic WhatsApp reply when someone writes to a company number outside office hours or on a holiday. Sent at most once in 12 hours to the same person, and not while someone on the team is replying in that chat. Personal (QR) numbers never send it.</p>
+    <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" data-sp="away.on" ${w.on?'checked':''}> <b>Send the away message</b></label>
+    <label class="field"><span>Message</span><textarea class="input" rows="3" data-sp="away.text">${esc(w.text||'')}</textarea></label>
+    <p class="small muted">You can use {first_name}, {program} and {company}.</p>
+    <div class="grid2" style="max-width:520px;margin-top:8px"><label class="field"><span>Office opens (IST)</span><input class="input" type="time" data-sp="away.start" value="${esc(w.start||'09:30')}"></label><label class="field"><span>Office closes (IST)</span><input class="input" type="time" data-sp="away.end" value="${esc(w.end||'19:00')}"></label></div>
+    <div class="field" style="margin-top:8px"><span>Working days</span><div class="row" style="gap:12px;flex-wrap:wrap">${D.map((n,i)=>`<label class="row" style="gap:4px"><input type="checkbox" data-sp="away.day${i}" ${w['day'+i]?'checked':''}> ${n}</label>`).join('')}</div></div>
+    <label class="field" style="margin-top:8px;max-width:520px"><span>Holidays (one date per line, e.g. 25-12-2026; the office counts as closed all day)</span><textarea class="input mono" rows="3" data-sp="away.holidays" placeholder="25-12-2026&#10;01-01-2027">${esc(w.holidays||'')}</textarea></label>
+    <p class="small muted">If Interakt also has a working-hours reply switched on, turn one of them off so people don't get two. Press <b>Save changes</b> at the top.</p></div>`;
+}
 V.settings.load=async()=>{setDecor();Promise.allSettled([waSettings(),isAdmin()&&lsSettings(),isAdmin()&&nuSettings()]).then(setDecor)};
 /* Settings: every card becomes a colour-coded section with an icon, and each tab gets a jump bar to its sections
    (Lead sources builds its own). Runs again after the parts that load later (WhatsApp, Nurture, Lead sources). */
 const SET_SEC={'My WhatsApp':['phone','#1fa855'],'Company WhatsApp numbers':['msg','#1fa855'],'Business':['home','var(--accent)'],'Languages':['globe','var(--s6)'],'Phone app':['phone','var(--s2)'],'WhatsApp':['msg','#1fa855'],
-  'Nurture sequences':['send','var(--s5)'],'Quick messages (WhatsApp app and SMS)':['copy','var(--s2)'],'AI calling':['spark','var(--s5)'],
+  'Nurture sequences':['send','var(--s5)'],'Saved replies and quick messages':['copy','var(--s2)'],'Away message':['clock','var(--s4)'],'AI calling':['spark','var(--s5)'],
   'Call outcomes':['phone','var(--s2)'],'Lead stages':['cols','var(--s3)'],'Lost reasons':['x','var(--s7)'],'Daily targets':['target','var(--s4)'],
   'Call scripts':['edit','var(--s6)'],'Source names':['leads','var(--s8)'],'Training calendar link':['cal','var(--s6)'],"Team members' linked WhatsApp":['team','#1fa855'],'WhatsApp gateway (for QR linking)':['msg','var(--s8)']};
-const SET_SHORT={'Quick messages (WhatsApp app and SMS)':'Quick messages','WhatsApp gateway (for QR linking)':'WhatsApp gateway',"Team members' linked WhatsApp":'Linked WhatsApp'};
+const SET_SHORT={'Saved replies and quick messages':'Saved replies','WhatsApp gateway (for QR linking)':'WhatsApp gateway',"Team members' linked WhatsApp":'Linked WhatsApp'};
 function setDecor(){
   const body=$('.set-body');if(!body)return;
   const tabs={};
@@ -1561,6 +1578,8 @@ document.addEventListener('click',async e=>{
     case'dSkip':tStop('dc');S.dialer.skipped++;S.dialer.i++;S.pick.dc=null;render();break;
     case'dEnd':tStop('dc');S.dialer=null;render();break;
     case'saveSet':{const d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
+      if(d.away){const w=d.away;w.days=[0,1,2,3,4,5,6].filter(i=>w['day'+i]);[0,1,2,3,4,5,6].forEach(i=>delete w['day'+i]);w.on=!!w.on;
+        if(w.on&&!String(w.text||'').trim())return toast('Write the away message, or turn it off.');if(w.on&&!w.days.length)return toast('Tick at least one working day for the away message.')}
       if(d.targets){const num=x=>{const n=Math.round(+x);return n>0?n:''};const T=d.targets;['calls','connected','converted'].forEach(k=>T[k]=num(T[k]));for(const [uid,o] of Object.entries(T.agents||{})){['calls','connected','converted'].forEach(k=>{o[k]=num(o[k]);if(o[k]==='')delete o[k]});if(!Object.keys(o).length)delete T.agents[uid]}}
       d.scripts=(d.scripts||[]).filter(x=>(x.body||'').trim());d.sources=d.sources.filter(Boolean);d.languages=(d.languages||[]).filter(Boolean);(d.assignment?.rules||[]).forEach(r=>{if(r.mode!=='people')r.agents=[]});['startHour','endHour','maxBatch'].forEach(k=>d.ai[k]=+d.ai[k]||DEF.ai[k]);if(d.ai.backup)d.ai.backup={enabled:!!d.ai.backup.enabled,minutes:Math.min(600,Math.max(5,+d.ai.backup.minutes||30)),dailyCap:Math.max(1,+d.ai.backup.dailyCap||30)};await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.sdirty=false;S.sd=null;await loadBase();toast('Settings saved');render();break}
     case'setAdd':{const d=S.sd;if(v==='dispositions')d.dispositions.push({id:gid('d'),name:'New outcome',connected:true,stage:'',fu:false});if(v==='stages')d.stages.splice(d.stages.length-2,0,{id:gid('s'),name:'New stage'});if(v==='templates')d.templates.push({id:gid('t'),name:'New template',channel:'whatsapp',body:'Hi {name}, '});if(v==='scripts')d.scripts.push({id:gid('sc'),name:'',campaign_id:'',language:'',body:''});S.sdirty=true;render();break}
@@ -1620,7 +1639,7 @@ document.addEventListener('dragend',()=>{dragId=null;$$('.col.over').forEach(x=>
 /* =================================================================== */
 /* WhatsApp: team inbox, templates, connected numbers, QR login         */
 /* =================================================================== */
-S.wa={accounts:[],templates:[],lead:null,f:{unread:false,agent:'',q:''},gateway:false,gatewayUrl:'',sendAcc:'',unread:0,qrPoll:null,loaded:false};
+S.wa={accounts:[],templates:[],lead:null,f:{unread:false,agent:'',q:'',acc:''},gateway:false,gatewayUrl:'',sendAcc:'',unread:0,qrPoll:null,loaded:false};
 const PROV={meta:'WhatsApp Business API (Meta)',twilio:'Twilio WhatsApp',custom:'Other WhatsApp API',qr:'Own WhatsApp (QR)'};
 async function waFn(body){const{data,error}=await sb.functions.invoke('whatsapp',{body});if(error){let m=error.message;try{const j=await error.context.json();if(j&&j.error)m=j.error}catch(_){}throw new Error(m)}if(data&&data.error)throw new Error(data.error);return data}
 async function loadWa(){
@@ -1657,13 +1676,14 @@ V.wa={mount(){
   const f=S.wa.f;
   return head('WhatsApp',isMgr()?'Every chat your team has with leads, in one place.':'Your chats with your leads.',`<button class="btn" data-act="nav" data-v="settings">${ic('gear')}WhatsApp settings</button>`)+setupHint+
   `<div class="wa-wrap ${S.wa.lead?'wa-open':''}" id="waWrap"><div class="wa-list"><div class="wa-tools"><input class="input" id="waQ" type="search" placeholder="Search name or number" value="${esc(f.q)}" aria-label="Search chats">
-    <div class="row"><button class="chip-toggle" data-act="waUnread" aria-pressed="${f.unread}">Unread only</button>${isMgr()?`<select class="input" id="waAgent" style="width:auto;flex:1" aria-label="Employee">${agentOpts(f.agent,'All employees')}</select>`:''}</div></div>
+    <div class="row"><button class="chip-toggle" data-act="waUnread" aria-pressed="${f.unread}">Unread only</button>${isMgr()?`<select class="input" id="waAgent" style="width:auto;flex:1" aria-label="Employee">${agentOpts(f.agent,'All employees')}</select>`:''}</div>
+    ${S.wa.accounts.length>1?`<select class="input" id="waAccF" aria-label="WhatsApp number">${opt('','All numbers',f.acc)}${S.wa.accounts.map(a=>opt(a.id,a.provider==='qr'?`${a.owner_id===S.me.id?'My':nameOf(a.owner_id).split(' ')[0]+"'s"} WhatsApp`:`${a.name}${a.phone?' · '+a.phone:''}`,f.acc)).join('')}</select>`:''}</div>
     <div id="waConvs">${loadingHTML}</div></div>
     <div class="wa-thread" id="waThread">${S.wa.lead?loadingHTML:'<div class="empty" style="margin:16px">Pick a chat on the left, or press WhatsApp on any lead to start one.</div>'}</div></div>`;
 },async load(){
   const rv=S.rv;if(!S.wa.loaded)await loadWa();
   const f=S.wa.f;
-  const convs=await rpc('wa_conversations',{p_agent:isMgr()?(f.agent||null):null,p_account:null,p_unread:f.unread,p_search:f.q.trim(),p_limit:200});
+  const convs=await rpc('wa_conversations',{p_agent:isMgr()?(f.agent||null):null,p_account:f.acc||null,p_unread:f.unread,p_search:f.q.trim(),p_limit:200});
   if(rv!==S.rv)return;const box=$('#waConvs');if(!box)return;
   box.innerHTML=convs.length?convs.map(c=>{const who=c.last_dir==='out'?(c.last_sender===S.me.id?'You':c.last_sender?nameOf(c.last_sender).split(' ')[0]:'Auto'):'';
     return `<button class="wa-conv ${S.wa.lead===c.lead_id?'on':''}${c.unread?' unread':''}" data-act="waOpen" data-id="${c.lead_id}">${avatar(c.lead_name||c.phone)}
@@ -1699,7 +1719,7 @@ async function waThread(rv,keepComposer){
   $$('#waMsgs .bub-img').forEach(im=>im.addEventListener(im.tagName==='IMG'?'load':'loadedmetadata',()=>{const b=$('#waMsgs');if(b)b.scrollTop=b.scrollHeight},{once:true}));
   const win=$('#waWin');if(win){const left=lastIn?ts(lastIn)+DAY-now():0;win.innerHTML=!acc||acc.provider==='qr'?'':left>0?`<span class="wa-win ok" title="Free messages are allowed until ${esc(fmtDT(ts(lastIn)+DAY))}">Reply window · ${left>36e5?Math.floor(left/36e5)+'h':Math.max(1,Math.round(left/6e4))+'m'} left</span>`:'<span class="wa-win tpl" title="The customer has not messaged in the last 24 hours">Template only</span>'}
   const comp=$('#waComp');const typed=$('#waText')?.value||'';
-  comp.innerHTML=usable.length?`<div class="wa-tbar"><label class="wa-from"><span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,`${a.name} · ${a.provider==='qr'?'own WhatsApp':PROV[a.provider]}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Open in the WhatsApp app">↗<span> Open in WhatsApp app</span></a></div>
+  comp.innerHTML=usable.length?`<div class="wa-tbar"><label class="wa-from"><span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,`${a.name} · ${a.provider==='qr'?'own WhatsApp':PROV[a.provider]}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waSaved" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>💬 Saved replies</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Open in the WhatsApp app">↗<span> Open in WhatsApp app</span></a></div>
     ${needT?`<p class="wa-note">This customer has not messaged this number in the last 24 hours, so WhatsApp only allows an approved <b>template</b> right now.</p>`:''}
     <div class="wa-input"><textarea class="input" id="waText" rows="1" placeholder="${needT?'Pick a template to start the chat':'Type a message'}" ${needT?'disabled':''}>${esc(typed)}</textarea><button class="btn primary wa-send" data-act="waSend" ${needT?'disabled':''} aria-label="Send">${ic('send')}</button></div>`
     :`<p class="small muted" style="margin:0">No WhatsApp number is ready to send from. <button class="btn sm" data-act="nav" data-v="settings">Connect one</button> <a class="btn sm ghost" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener">Open in WhatsApp app</a></p>`;
@@ -1837,6 +1857,29 @@ function waTemplatesModal(id){
       <div class="grid2" style="margin-top:8px"><label class="field"><span>Header</span><select class="input" id="ntHType">${opt('','None (or text)','')}${opt('image','Image','')}${opt('video','Video','')}${opt('document','Document (PDF)','')}</select></label><label class="field"><span>Header file link</span><input class="input mono" id="ntHUrl" placeholder="https://… (public link to the image, video or PDF)"></label></div>
       <p class="small muted" style="margin-top:4px">Buttons (links, quick replies) approved with the template are sent automatically.</p><button class="btn sm primary" data-act="waTplAdd" data-id="${id}" style="margin-top:8px">Add template</button>`:''}`);
 }
+/* Report for a sequence or announcement: per step, sent / delivered / read / replied / failed (supabase/wa-report.sql) */
+async function waReportModal(seqId){
+  const q=(S.nu?.seqs||[]).find(x=>x.id===seqId);
+  modal(`<h2>Report · ${esc(q?.name||'Sequence')}</h2><div id="rpBox">${loadingHTML}</div>`);
+  let rows;try{const {data,error}=await sb.rpc('wa_sequence_report',{p_seq:seqId});if(error)throw error;rows=data||[]}
+  catch(e){const b=$('#rpBox');if(b)b.innerHTML=`<p class="prio-hot small">${/wa_sequence_report/.test(e.message||'')?'Run <b>supabase/wa-report.sql</b> in the Supabase SQL editor first.':esc(e.message)}</p>`;return}
+  const b=$('#rpBox');if(!b)return;
+  const pc=(n,of)=>of?`<span class="muted small"> ${Math.round(n*100/of)}%</span>`:'';const L=x=>(+x||0).toLocaleString('en-IN');
+  b.innerHTML=rows.length?`<p class="small muted">${L(rows[0].enrolled)} people joined. Delivered, read, replied and failed are out of the messages sent. Replied means they wrote back within 3 days.</p>
+    <div class="tbl-wrap" style="margin-top:8px"><table><thead><tr><th>Step</th><th>Template</th><th class="r">Sent</th><th class="r">Delivered</th><th class="r">Read</th><th class="r">Replied</th><th class="r">Failed</th></tr></thead>
+    <tbody>${rows.map(r=>`<tr><td>${r.step}</td><td class="mono small">${esc(r.template)}</td><td class="r">${L(r.sent)}</td><td class="r">${L(r.delivered)}${pc(r.delivered,r.sent)}</td><td class="r">${L(r.read)}${pc(r.read,r.sent)}</td><td class="r">${L(r.replied)}${pc(r.replied,r.sent)}</td><td class="r">${L(r.failed)}${pc(r.failed,r.sent)}</td></tr>`).join('')}</tbody></table></div>
+    ${rows.some(r=>(r.fail_reasons||[]).length)?`<h3 style="margin-top:14px">Why messages failed</h3>${rows.filter(r=>(r.fail_reasons||[]).length).map(r=>`<div class="small" style="margin-top:6px">${rows.length>1?`<b>Step ${r.step}</b><br>`:''}${r.fail_reasons.slice(0,5).map(f=>`${L(f.n)} × ${esc(failWhy(f.reason))}`).join('<br>')}</div>`).join('')}`:''}`
+    :'<p class="muted small">No steps yet.</p>';
+}
+/* Plain-words explanation for the common WhatsApp refusals */
+function failWhy(r){const s=String(r||'');
+  if(/healthy ecosystem/i.test(s))return 'Held back by WhatsApp: the person has had many marketing messages lately (from any business). Not charged. Try again in a few days, or send a utility template.';
+  if(/wallet/i.test(s))return 'Interakt wallet was empty. Recharge it, then resend.';
+  if(/experiment/i.test(s))return 'Held back by WhatsApp: the person is in a WhatsApp test group that gets no marketing messages.';
+  if(/undeliverable/i.test(s))return 'Not delivered: the number is not on WhatsApp or could not receive it.';
+  if(/No approved template/i.test(s))return 'The template was not approved for this number when it was sent.';
+  if(/variable valu/i.test(s))return 'A template value was empty or wrong.';
+  return s}
 /* ---------------- Template builder (numbers connected straight to Meta) ---------------- */
 const tplStatus=s=>{const u=String(s||'').toUpperCase(),c=/APPROVED|SYNCED/.test(u)?'var(--call)':/PENDING|APPEAL/.test(u)?'var(--warn)':'var(--danger)';
   const l={APPROVED:'Approved',PENDING:'Waiting for Meta',REJECTED:'Rejected',PAUSED:'Paused by Meta',DISABLED:'Disabled by Meta',IN_APPEAL:'In appeal',SYNCED:'Synced'}[u]||u||'—';
@@ -1942,7 +1985,7 @@ async function nuSettings(){
       <div class="small muted">${esc(q.campaign_id?(camp(q.campaign_id)?.name||'Program'):'Any program')} · ${esc(q.language||'Any language')} · ${esc(q.cities||'Any city')} · ${q.auto_enroll?'new leads join automatically':'manual only'} · ${c.active||0} in progress, ${c.ended||0} finished or stopped</div>
       <div class="small" style="margin-top:4px">${steps.map((x,i)=>`Day ${esc(x.day)}: ${esc(nuTplName(x.template_id)||'— pick a template —')}`).join(' → ')||'<span class="muted">No steps</span>'}</div>
       ${wait[q.id]?`<div class="small" style="margin-top:4px;color:var(--accent)">Contact list: ${wait[q.id].waiting} numbers waiting, next batch ${esc(fmtDT(wait[q.id].next_at))} <button class="btn sm ghost" data-act="nuCBCancel" data-id="${q.id}">Cancel waiting</button></div>`:''}</div>
-      <div class="row" style="gap:6px;justify-content:flex-end"><button class="btn sm" data-act="nuEdit" data-id="${q.id}">${ic('edit')}Edit</button><button class="btn sm" data-act="nuExisting" data-id="${q.id}">Add existing leads</button>${S.hasContacts?`<button class="btn sm" data-act="nuContacts" data-id="${q.id}">Send to contact list</button>`:''}</div></div>`}).join('')||'<p class="muted small">No sequences yet.</p>'}</div>
+      <div class="row" style="gap:6px;justify-content:flex-end"><button class="btn sm" data-act="waReport" data-id="${q.id}">📊 Report</button><button class="btn sm" data-act="nuEdit" data-id="${q.id}">${ic('edit')}Edit</button><button class="btn sm" data-act="nuExisting" data-id="${q.id}">Add existing leads</button>${S.hasContacts?`<button class="btn sm" data-act="nuContacts" data-id="${q.id}">Send to contact list</button>`:''}</div></div>`}).join('')||'<p class="muted small">No sequences yet.</p>'}</div>
     <div class="row" style="margin-top:12px"><button class="btn sm" data-act="nuEdit">${ic('plus')}New sequence</button><button class="btn sm" data-act="nuRun">Send due messages now</button><span id="nuMsg" class="small muted"></span></div>
     <div class="grid2" style="margin-top:12px;max-width:520px"><label class="field"><span>Send between (hour, IST)</span><input class="input" type="number" min="0" max="23" data-sp="nurture.startHour" value="${esc(d?.nurture?.startHour??9)}"></label><label class="field"><span>and (hour, IST)</span><input class="input" type="number" min="1" max="24" data-sp="nurture.endHour" value="${esc(d?.nurture?.endHour??20)}"></label></div>
     <p class="small muted">Messages due outside these hours wait for the next window. Save changes at the top after editing the hours.</p>
@@ -2053,6 +2096,14 @@ document.addEventListener('click',async e=>{
     case'waUnread':S.wa.f.unread=!S.wa.f.unread;t.setAttribute('aria-pressed',S.wa.f.unread);V.wa.load();break;
     case'waSend':await waSendText(t);break;
     case'waAttach':await waAttachModal();break;
+    case'waReport':await waReportModal(id);break;
+    case'waSaved':{const l=S.wa.threadLead,list=(S.cfg.templates||[]).filter(x=>x.channel!=='sms'&&(x.body||'').trim());
+      modal(`<h2>Saved replies</h2><p class="small muted">Tap one to put it in the message box. You can change it before sending.</p>
+        ${list.length>5?`<input class="input" id="svQ" type="search" placeholder="Search" style="margin-top:8px" aria-label="Search saved replies">`:''}
+        <div class="list" style="margin-top:10px">${list.map((x,i)=>`<button class="li sv-item" data-act="waSavedPick" data-v="${(S.cfg.templates||[]).indexOf(x)}" style="flex-direction:column;align-items:stretch;text-align:left;cursor:pointer;width:100%"><b>${esc(x.name)}</b><span class="small muted" style="white-space:pre-wrap">${esc(fillTpl(x.body,l).slice(0,220))}</span></button>`).join('')||'<p class="muted small">No saved replies yet.</p>'}</div>
+        ${isAdmin()?'<p class="small muted" style="margin-top:10px">Add or change them in Settings → WhatsApp & messages → Saved replies.</p>':''}`);
+      const q=$('#svQ');if(q)q.oninput=()=>{const w=q.value.toLowerCase();$$('.sv-item').forEach(b=>b.style.display=b.textContent.toLowerCase().includes(w)?'':'none')};break}
+    case'waSavedPick':{const x=(S.cfg.templates||[])[+v];if(!x)break;closeModal();const ta=$('#waText');if(!ta)break;ta.value=fillTpl(x.body,S.wa.threadLead);ta.focus();ta.dispatchEvent(new Event('input',{bubbles:true}));break}
     case'waLibDel':arm(t,async()=>{const {error}=await sb.storage.from('wa-media').remove([v]);if(error)throw error;toast('File deleted');waLibLoad()});break;
     case'waAttSend':{const r=document.querySelector('input[name=waAtt]:checked');if(!r){toast('Pick a file or upload one.');break}
       t.disabled=true;try{await waFn({action:'send',lead_id:S.wa.lead,account_id:$('#waAcc')?.value||S.wa.sendAcc,text:$('#waCap').value.trim(),media:{url:r.value,name:r.dataset.n,type:fileKind(r.dataset.n||r.value)}});closeModal();toast('File sent');await waThread(S.rv,true);V.wa.load()}catch(e){fail(e)}finally{t.disabled=false}break}
@@ -2088,7 +2139,7 @@ document.addEventListener('click',async e=>{
   }}catch(err){fail(err);t.disabled=false}
 });
 document.addEventListener('input',e=>{if(e.target.id==='waQ'){S.wa.f.q=e.target.value;clearTimeout(S.wa.qT);S.wa.qT=setTimeout(()=>V.wa.load().catch(fail),350)}});
-document.addEventListener('change',e=>{if(e.target.id==='waAgent'){S.wa.f.agent=e.target.value;V.wa.load().catch(fail)}if(e.target.id==='waAcc'){S.wa.sendAcc=e.target.value;waThread(S.rv,true).catch(fail)}});
+document.addEventListener('change',e=>{if(e.target.id==='waAgent'){S.wa.f.agent=e.target.value;V.wa.load().catch(fail)}if(e.target.id==='waAcc'){S.wa.sendAcc=e.target.value;waThread(S.rv,true).catch(fail)}if(e.target.id==='waAccF'){S.wa.f.acc=e.target.value;V.wa.load().catch(fail)}});
 document.addEventListener('keydown',e=>{if(e.target.id==='waText'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();const b=$('[data-act="waSend"]');if(b&&!b.disabled)waSendText(b)}});
 
 
