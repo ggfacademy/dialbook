@@ -528,7 +528,11 @@ async function kumudSave(b: Obj): Promise<Obj> {
   if (!pkey(phone)) throw new UserError("Type Kumud's WhatsApp number (the one customers message).");
   if (!tok) throw new UserError("Paste a Meta access token for Kumud's WhatsApp account.");
   if (typed && !/^\d+$/.test(typed)) throw new UserError("The WhatsApp Business Account ID is only digits.");
-  const w = await findWaba({ id: "kumud", phone, config: {} }, tok, typed || (pkey(phone) === pkey(old.phone || "") ? String(old.waba_id || "") : ""), false);
+  // Keep the number and token even if the check below fails, so a new token never has to be made again
+  const prevWaba = pkey(phone) === pkey(old.phone || "") ? String(old.waba_id || "") : "";
+  const { error: e1 } = await admin.from("integration_secrets").upsert({ key: KUMUD_KEY, value: { phone, token: tok, waba_id: tok === old.token ? prevWaba : "" } });
+  if (e1) throw new Error(e1.message);
+  const w = await findWaba({ id: "kumud", phone, config: {} }, tok, typed || prevWaba, false);
   const { error } = await admin.from("integration_secrets").upsert({ key: KUMUD_KEY, value: { phone, token: tok, waba_id: w.waba } });
   if (error) throw new Error(error.message);
   return { ok: true, note: w.note, phone, waba_id: w.waba };
