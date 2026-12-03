@@ -442,8 +442,14 @@ async function findWaba(acc: Obj, tok: string, typed: string): Promise<{ waba: s
   if (!r.ok || d.is_valid === false) throw new UserError("Meta did not accept the access token: " + metaErr(j, d?.error?.message || "check that it was copied in full"));
   const scope = (d.granular_scopes || []).find((x: Obj) => x.scope === "whatsapp_business_management");
   if (!scope) throw new UserError("The token is missing the permission whatsapp_business_management. Generate it again and tick that permission.");
-  const ids: string[] = [...new Set([...(scope.target_ids || []), ...(typed ? [typed] : [])].map(String))];
-  if (!ids.length) throw new UserError("The token works but has no WhatsApp account assigned. In Meta Business settings → System users → Assign assets, give it the WhatsApp account of this number.");
+  // Some system-user tokens don't list their accounts: then also try the account saved for WhatsApp ad tracking
+  let known = "";
+  if (!(scope.target_ids || []).length) {
+    const { data: c } = await admin.from("meta_capi_config").select("waba_id").limit(1).maybeSingle();
+    known = /^\d+$/.test(String(c?.waba_id || "")) ? String(c!.waba_id) : "";
+  }
+  const ids: string[] = [...new Set([...(scope.target_ids || []), ...(typed ? [typed] : []), ...(known ? [known] : [])].map(String))];
+  if (!ids.length) throw new UserError("The token works, but Meta doesn't say which WhatsApp account it is for. Type this number's WhatsApp Business Account ID in the field below (WhatsApp Manager → the address bar shows waba_id=…) and save again.");
   const want = pkey(acc.phone || "");
   const seen: string[] = [];
   for (const id of ids) {
