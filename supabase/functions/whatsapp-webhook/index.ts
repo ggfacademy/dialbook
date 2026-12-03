@@ -139,6 +139,18 @@ function metaText(msg: Obj): { body: string; media?: string } {
 async function handleMeta(acc: Obj, p: Obj) {
   for (const e of p.entry || []) for (const ch of e.changes || []) {
     const v = ch.value || {};
+    // Meta approved, rejected, paused or disabled a template (webhook field "message_template_status_update")
+    if (ch.field === "message_template_status_update") {
+      const status = String(v.event || "").toUpperCase();
+      if (status && v.message_template_id) {
+        const { data: hit } = await admin.from("wa_templates").update({ status, updated_at: new Date().toISOString() })
+          .eq("account_id", acc.id).eq("external_id", String(v.message_template_id)).select("id");
+        if (!hit?.length && v.message_template_name) await admin.from("wa_templates").update({ status, updated_at: new Date().toISOString() })
+          .eq("account_id", acc.id).eq("name", v.message_template_name).eq("language", v.message_template_language || "en");
+        console.log("template status", v.message_template_name, status, v.reason || "");
+      }
+      continue;
+    }
     const names: Record<string, string> = {};
     for (const c of v.contacts || []) names[c.wa_id] = c.profile?.name;
     for (const msg of v.messages || []) {
