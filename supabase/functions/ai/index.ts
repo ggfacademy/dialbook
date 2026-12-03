@@ -6,7 +6,7 @@
 //      Reads a lead's history and suggests the next step (needs ANTHROPIC_API_KEY).
 //   { action: "auto" }  (pg_cron every 5 minutes, with the x-cron-token header)
 //      Backup calls: a lead who tapped Interested / Reserve my seat / payment link / call me on WhatsApp and whom
-//      nobody has called within Settings → AI calling → backup minutes gets one AI call (ai_backup_pick in
+//      nobody has called within Settings → AI calling → backup wait (working time) gets one AI call (ai_backup_pick in
 //      ai-backup.sql chooses them: on/off, hours, daily limit, stop after 3 refused calls in a row).
 //
 // Secrets (Supabase → Edge Functions → Secrets):
@@ -60,6 +60,8 @@ export async function askClaude(prompt: string, maxTokens = 600): Promise<string
   return (j.content || []).filter((c: { type: string }) => c.type === "text").map((c: { text: string }) => c.text).join("");
 }
 
+const waitLabel = (m: number) => (m >= 60 && m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} minutes`);
+
 type Obj = Record<string, any>;   // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** One AI call per lead through Bolna; each is logged in ai_calls and on the lead. */
@@ -97,7 +99,7 @@ async function placeCalls(admin: Obj, cfg: Obj, key: string, leads: Obj[], reque
       if (!r.ok || !j.execution_id) throw new Error(j?.message || j?.detail || `Bolna answered ${r.status}`);
       await admin.from("ai_calls").insert({ lead_id: l.id, execution_id: j.execution_id, status: j.status || "queued", requested_by: requestedBy, auto });
       await admin.from("activities").insert({ lead_id: l.id, actor_id: requestedBy, kind: "ai",
-        text: auto ? `AI call started automatically: they tapped Interested on WhatsApp and nobody had called them within ${Number(ai.backup?.minutes) || 30} minutes` : "AI call started" });
+        text: auto ? `AI call started automatically: they tapped Interested on WhatsApp and nobody had called them within ${waitLabel(Number(ai.backup?.minutes) || 30)} of working time` : "AI call started" });
       queued++;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
