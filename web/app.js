@@ -1910,7 +1910,8 @@ function waTplBuilder(accId,pre={}){
     <label class="field" style="margin-top:8px"><span>Footer (optional, up to 60 characters)</span><input class="input" id="tbFoot" maxlength="60" value="${esc(pre.footer||'')}" placeholder="e.g. Reply STOP to unsubscribe"></label>
     <h3 style="margin-top:14px">Buttons <span class="small muted">(optional)</span></h3>
     <div id="tbBtns"></div>
-    <div class="row" style="margin-top:6px;gap:6px"><button class="btn sm" data-act="waTbBtn" data-v="QUICK_REPLY">+ Quick reply</button><button class="btn sm" data-act="waTbBtn" data-v="URL">+ Website link</button><button class="btn sm" data-act="waTbBtn" data-v="PHONE_NUMBER">+ Call button</button></div>
+    <div class="row" style="margin-top:6px;gap:6px"><button class="btn sm" data-act="waTbBtn" data-v="QUICK_REPLY">+ Quick reply</button><button class="btn sm" data-act="waTbBtn" data-v="URL">+ Website link</button><button class="btn sm" data-act="waTbBtn" data-v="PHONE_NUMBER">+ Call button</button>${ku?'<button class="btn sm" data-act="waTbBtn" data-v="CATALOG">+ View catalogue</button><button class="btn sm" data-act="waTbBtn" data-v="MPM">+ Product list</button>':''}</div>
+    ${ku?'<p class="small muted" style="margin-top:4px"><b>View catalogue</b> opens Kumud\'s Meta catalogue in WhatsApp (no header: WhatsApp shows a product picture). <b>Product list</b> shows up to 30 chosen products, picked when sending (needs a text header). Either must be the only button, and the catalogue must be connected in WhatsApp Manager → Catalogue.</p>':''}
     <h3 style="margin-top:14px">Preview</h3>
     <div style="background:var(--surface2);border-radius:12px;padding:12px"><div class="bub"><div class="bub-in" id="tbPrev" style="max-width:100%"></div></div></div>
     <p id="tbMsg" class="small prio-hot" style="margin-top:8px"></p>
@@ -1926,8 +1927,8 @@ function tbDraw(){if(!$('#tbBody'))return;tbRead();const tb=S.wa.tb,ht=$('#tbHTy
   $('#tbHTextF').style.display=ht==='text'?'':'none';$('#tbHUrlF').style.display=['image','video','document'].includes(ht)?'':'none';
   $('#tbEx').innerHTML=n?`<div class="small muted" style="margin-bottom:4px">Samples for Meta's review (real-looking values, not “test”):</div><div class="grid2">${Array.from({length:n},(_,i)=>`<label class="field"><span>{{${i+1}}}</span><input class="input tbEx" data-i="${i}" value="${esc(tb.examples[i]||'')}" placeholder="${esc(['Ravi','Vijayawada','15 December','₹9,999'][i]||'sample')}"></label>`).join('')}</div>`:'';
   $('#tbBtns').innerHTML=tb.buttons.map((b,i)=>`<div class="row tbBtn" data-i="${i}" style="gap:6px;margin-top:6px;align-items:flex-end">
-    <label class="field" style="flex:1"><span>${b.type==='QUICK_REPLY'?'Quick reply':b.type==='URL'?'Website button':'Call button'} text</span><input class="input tbBT" maxlength="25" value="${esc(b.text||'')}" placeholder="${b.type==='QUICK_REPLY'?'e.g. Reserve my seat':b.type==='URL'?'e.g. See details':'e.g. Call us'}"></label>
-    ${b.type==='QUICK_REPLY'?'':`<label class="field" style="flex:1.4"><span>${b.type==='URL'?'Link':'Phone number'}</span><input class="input mono tbBU" value="${esc(b.type==='URL'?b.url||'':b.phone||'')}" placeholder="${b.type==='URL'?'https://…':'+91 …'}"></label>`}
+    <label class="field" style="flex:1"><span>${{QUICK_REPLY:'Quick reply',URL:'Website button',PHONE_NUMBER:'Call button',CATALOG:'Catalogue button',MPM:'Product list button'}[b.type]} text</span><input class="input tbBT" maxlength="25" value="${esc(b.text||'')}" placeholder="${{QUICK_REPLY:'e.g. Reserve my seat',URL:'e.g. See details',PHONE_NUMBER:'e.g. Call us',CATALOG:'e.g. View catalogue',MPM:'e.g. View items'}[b.type]}"></label>
+    ${b.type!=='URL'&&b.type!=='PHONE_NUMBER'?'':`<label class="field" style="flex:1.4"><span>${b.type==='URL'?'Link':'Phone number'}</span><input class="input mono tbBU" value="${esc(b.type==='URL'?b.url||'':b.phone||'')}" placeholder="${b.type==='URL'?'https://…':'+91 …'}"></label>`}
     <button class="btn sm ghost" data-act="waTbBtnDel" data-v="${i}" aria-label="Remove button">${ic('x')}</button></div>`).join('');
   $$('#tbBtns input,#tbEx input').forEach(x=>x.oninput=tbPrev);
   tbPrev()}
@@ -1938,7 +1939,7 @@ function tbPrev(){const p=$('#tbPrev');if(!p)return;tbRead();const tb=S.wa.tb,ht
   const head=ht==='text'?`<div style="font-weight:700;margin-bottom:4px">${esc($('#tbHText').value)}</div>`
     :ht==='image'&&/^https:/.test($('#tbHUrl').value)?`<img src="${esc($('#tbHUrl').value)}" alt="" style="max-width:100%;border-radius:8px;margin-bottom:6px">`
     :ht!=='none'&&ht!=='text'?`<div class="small muted" style="padding:18px;text-align:center;background:var(--surface2);border-radius:8px;margin-bottom:6px">${ht==='video'?'🎬 Video':ht==='document'?'📄 PDF':'🖼️ Image'}</div>`:'';
-  const btns=tb.buttons.filter(b=>b.text).map(b=>`<div style="border-top:1px solid var(--line);padding:6px 0 2px;text-align:center;color:var(--call);font-weight:600">${b.type==='URL'?'↗ ':b.type==='PHONE_NUMBER'?'📞 ':'↩ '}${esc(b.text)}</div>`).join('');
+  const btns=tb.buttons.filter(b=>b.text).map(b=>`<div style="border-top:1px solid var(--line);padding:6px 0 2px;text-align:center;color:var(--call);font-weight:600">${b.type==='URL'?'↗ ':b.type==='PHONE_NUMBER'?'📞 ':b.type==='CATALOG'||b.type==='MPM'?'🛍️ ':'↩ '}${esc(b.text)}</div>`).join('');
   p.innerHTML=head+`<span class="bub-t">${fmt(filled).replace(/\u0001/g,'<b style="background:color-mix(in srgb,var(--warn) 25%,transparent)">').replace(/\u0002/g,'</b>')||'<span class="muted">Your message</span>'}</span>`+($('#tbFoot').value?`<div class="small muted" style="margin-top:4px">${esc($('#tbFoot').value)}</div>`:'')+(btns?`<div style="margin-top:6px">${btns}</div>`:'')}
 async function tbSend(btn){tbRead();const tb=S.wa.tb,ht=$('#tbHType').value,body=$('#tbBody').value.trim(),n=tbVars(body);
   const template={name:$('#tbName').value.trim(),language:$('#tbLang').value,category:$('#tbCat').value,body,examples:tb.examples.slice(0,n),footer:$('#tbFoot').value.trim(),
@@ -2152,6 +2153,9 @@ document.addEventListener('click',async e=>{
     case'waTplDelMeta':arm(t,async()=>{await waFn({action:'delete_template',template_id:id});await loadWa();waTemplatesModal(v);toast('Deleted at Meta. The same name can be used again after 30 days.')},'Delete at Meta?');break;
     case'waTbVar':{const ta=$('#tbBody'),n=tbVars(ta.value)+1,p=ta.selectionStart??ta.value.length;ta.value=ta.value.slice(0,p)+`{{${n}}}`+ta.value.slice(ta.selectionEnd??p);ta.focus();tbDraw();break}
     case'waTbBtn':{tbRead();const bs=S.wa.tb.buttons;
+      const shopB=x=>x==='CATALOG'||x==='MPM';
+      if(shopB(v)&&bs.length)return toast('A catalogue button must be the only button. Remove the other buttons first.');if(bs.some(b=>shopB(b.type)))return toast('A catalogue button must be the only button.');
+      if(shopB(v)){$('#tbCat').value='MARKETING';$('#tbHType').value=v==='MPM'?'text':'none'}
       if(bs.length>=10)return toast('At most 10 buttons.');if(v==='URL'&&bs.filter(b=>b.type==='URL').length>=2)return toast('At most 2 website buttons.');if(v==='PHONE_NUMBER'&&bs.some(b=>b.type==='PHONE_NUMBER'))return toast('Only one call button.');
       bs.push({type:v,text:''});bs.sort((x,y)=>(x.type==='QUICK_REPLY'?0:1)-(y.type==='QUICK_REPLY'?0:1));tbDraw();break}
     case'waTbBtnDel':tbRead();S.wa.tb.buttons.splice(+v,1);tbDraw();break;
@@ -2164,7 +2168,7 @@ document.addEventListener('click',async e=>{
     case'waKuNew':waTplBuilder('kumud');break;
     case'waKuCopy':{const x=S.ku?.list?.[+v];if(!x)break;const ht=['image','video','document','text'].includes(x.header_type)?x.header_type:'none';
       waTplBuilder('kumud',{name:x.name.replace(/_v\d+$/,'')+'_v2',language:x.language,category:x.category,body:x.body,footer:x.footer,header:ht==='none'?undefined:{type:ht,text:x.header_text,url:''},
-        buttons:(x.buttons||[]).filter(b=>['QUICK_REPLY','URL','PHONE_NUMBER'].includes(b.type)).map(b=>({type:b.type,text:b.text,...(b.type==='URL'?{url:b.url}:b.type==='PHONE_NUMBER'?{phone:b.phone}:{})}))});break}
+        buttons:(x.buttons||[]).filter(b=>['QUICK_REPLY','URL','PHONE_NUMBER','CATALOG','MPM'].includes(b.type)).map(b=>({type:b.type,text:b.text,...(b.type==='URL'?{url:b.url}:b.type==='PHONE_NUMBER'?{phone:b.phone}:{})}))});break}
     case'waKuDel':{const x=S.ku?.list?.[+v];if(!x)break;arm(t,async()=>{await waFn({action:'kumud_delete',name:x.name,id:x.id});toast('Deleted at Meta. The same name can be used again after 30 days.');kumudModal()},'Delete at Meta?');break}
     case'waTplDel':arm(t,async()=>{await R(sb.from('wa_templates').delete().eq('id',id));await loadWa();waTemplatesModal(v)},'Delete?');break;
     case'waAccDel':arm(t,async()=>{await waFn({action:'delete_account',id});await loadWa();toast('Removed');waSettings()},'Click again to remove');break;

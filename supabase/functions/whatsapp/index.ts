@@ -384,7 +384,7 @@ export function buildMetaTemplate(t: Obj): { name: string; language: string; cat
   if (/\{\{/.test(footer)) throw new UserError("The footer can't have values like {{1}}.");
   if (footer) components.push({ type: "FOOTER", text: footer });
 
-  const quick: Obj[] = [], cta: Obj[] = [];
+  const quick: Obj[] = [], cta: Obj[] = [], shop: Obj[] = [];
   for (const b of Array.isArray(t.buttons) ? t.buttons : []) {
     const text = String(b?.text || "").trim();
     if (!text) continue;
@@ -399,7 +399,17 @@ export function buildMetaTemplate(t: Obj): { name: string; language: string; cat
       const phone = "+" + String(b.phone || "").replace(/\D/g, "");
       if (phone.length < 9) throw new UserError(`Button "${text}": write the phone number with the country code, e.g. +91 98765 43210.`);
       cta.push({ type: "PHONE_NUMBER", text, phone_number: phone });
-    } else throw new UserError("Unknown button type.");
+    } else if (b.type === "CATALOG" || b.type === "MPM") shop.push({ type: b.type, text });
+    else throw new UserError("Unknown button type.");
+  }
+  // Catalogue buttons (the business's Meta catalogue connected to this WhatsApp account): one per template, on its own
+  if (shop.length) {
+    if (shop.length > 1 || quick.length + cta.length) throw new UserError("A catalogue or product-list button must be the template's only button.");
+    if (category !== "MARKETING") throw new UserError("Catalogue templates must be Marketing.");
+    if (shop[0].type === "CATALOG" && hType !== "none") throw new UserError("A catalogue template has no header: WhatsApp shows a product picture from the catalogue. Choose no header.");
+    if (shop[0].type === "MPM" && hType !== "text") throw new UserError("A product-list template needs a text header, for example: Our new collection.");
+    components.push({ type: "BUTTONS", buttons: shop });
+    return { name, language, category, body, components, header };
   }
   if (quick.length > 10) throw new UserError("At most 10 quick-reply buttons.");
   if (cta.filter((b) => b.type === "URL").length > 2) throw new UserError("At most 2 website buttons.");
