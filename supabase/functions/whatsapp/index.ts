@@ -17,6 +17,7 @@
 //   qr_status     { account_id }
 //   qr_logout     { account_id }
 //   test_account  { account_id }            admin: checks the credentials work
+//   away_reply    { lead_id, account_id }   x-cron-token only (from whatsapp-webhook): the away message, when the office is closed
 //   nurture_run   { }                       sends due nurture steps (called every 15 min by pg_cron with
 //                                           the x-cron-token header, or by an admin with "Run now")
 
@@ -503,6 +504,49 @@ async function cronAllowed(req: Request): Promise<boolean> {
 export function fillLeadVars(text: string, v: Obj): string {
   return String(text || "").replace(/\{(first_name|name|city|program|course|fee|duration|timing|dates|venue|certificate|payment|company|agent|phone|address)\}/g, (_m, k) => String(v[k] ?? ""));
 }
+/* ------------------------------------------------------------------ */
+/* Away message: an automatic reply to a lead who writes outside office hours or on a holiday   */
+/* Settings → WhatsApp → Away message (settings.data.away: on, text, start "09:30", end "19:00", */
+/* days [1..6] with 0 = Sunday, holidays "2026-12-25" one per line). At most once in 12 hours.   */
+/* ------------------------------------------------------------------ */
+const hm = (x: unknown, d: number) => { const m = String(x || "").match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : d; };
+/** Is the office closed at this moment (India time)? Returns why, or "" when open. */
+export function awayNow(a: Obj, at = Date.now()): string {
+  const ist = new Date(at + 330 * 60e3);
+  const day = ist.getUTCDay(), mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  const ymd = ist.toISOString().slice(0, 10), dmy = `${ymd.slice(8, 10)}-${ymd.slice(5, 7)}-${ymd.slice(0, 4)}`;
+  const hol = String(a.holidays || "").split(/[\n,]+/).map((x) => x.trim().replace(/\//g, "-")).filter(Boolean);
+  if (hol.some((h) => h === ymd || h === dmy || h.startsWith(ymd + " ") || h.startsWith(dmy + " "))) return "holiday";
+  const days: number[] = Array.isArray(a.days) ? a.days.map(Number) : [1, 2, 3, 4, 5, 6];
+  if (!days.includes(day)) return "closed day";
+  const start = hm(a.start, 570), end = hm(a.end, 1140);
+  if (mins < start || mins >= end) return "after hours";
+  return "";
+}
+async function awayReply(b: Obj): Promise<Obj> {
+  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const cfg = st?.data || {}, a = cfg.away || {};
+  if (!a.on || !String(a.text || "").trim()) return { skipped: "off" };
+  const why = awayNow(a);
+  if (!why) return { skipped: "office open" };
+  const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", b.account_id).maybeSingle();
+  if (!acc || acc.provider === "qr") return { skipped: "not a company number" };
+  const { data: lead } = await admin.from("leads").select("*").eq("id", b.lead_id).maybeSingle();
+  if (!lead || lead.dnd) return { skipped: "no lead or do not contact" };
+  const since = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
+  const { count: sentAway } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("text", "Away message").gte("created_at", since(12));
+  if (sentAway) return { skipped: "already sent" };
+  // Someone on the team is answering this chat right now: no automatic reply
+  const { count: live } = await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "out").not("sender_id", "is", null).gte("created_at", since(0.5));
+  if (live) return { skipped: "team is replying" };
+  let program = "";
+  if (lead.campaign_id) { const { data: c } = await admin.from("campaigns").select("name").eq("id", lead.campaign_id).maybeSingle(); program = c?.name || ""; }
+  const text = fillLeadVars(String(a.text), { first_name: String(lead.name || "").split(" ")[0] || "there", name: lead.name || "", city: lead.city || "", program, course: program, company: cfg.company || "", phone: lead.phone || "" }).trim();
+  const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", acc.id).maybeSingle();
+  const r = await deliver(acc, s?.data || {}, lead, { text, params: [], senderId: null, note: "Away message" });
+  return { sent: !r.error, why, error: r.error || null };
+}
+
 async function runNurture(): Promise<Obj> {
   const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
   const cfg: Obj = st?.data || {};
@@ -591,6 +635,7 @@ Deno.serve(async (req) => {
   try {
     const b: Obj = await req.json().catch(() => ({}));
     if (b.action === "nurture_run" && await cronAllowed(req)) return json(await runNurture());
+    if (b.action === "away_reply" && await cronAllowed(req)) return json(await awayReply(b));
     const userClient = createClient(SB_URL, ANON, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
     const { data: { user } } = await userClient.auth.getUser();
     if (!user) return json({ error: "Please sign in again." }, 401);

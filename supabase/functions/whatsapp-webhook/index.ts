@@ -112,7 +112,23 @@ async function storeIncoming(acc: Obj, m: Incoming) {
       .then(({ error: e }) => { if (e) console.error("wa_ctwa_save", e.message); });
     if (m.hint && !lead.campaign_id) await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: `Came from an ad · ${m.hint.slice(0, 500)}` });
     await campaignByKeywords(lead, `${m.body || ""} ${m.hint || ""}`).catch((e) => console.error("keywords", e));
+    if (acc.provider !== "qr") await awayReply(acc, lead.id).catch((e) => console.error("away", e));
   }
+}
+
+/** Settings → WhatsApp → Away message: when it is on, the "whatsapp" function decides (office hours, holidays,
+ *  at most once in 12 hours) and sends it. Only called for company numbers, never for personal (QR) ones. */
+async function awayReply(acc: Obj, leadId: string) {
+  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  if (!st?.data?.away?.on) return;
+  const { data: tk } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+  if (!tk?.value?.token) { console.error("away: no scheduler token (nurture.sql)"); return; }
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/whatsapp`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.value.token },
+    body: JSON.stringify({ action: "away_reply", lead_id: leadId, account_id: acc.id }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (j?.sent !== undefined || j?.error) console.log("away:", j.sent ? `sent (${j.why})` : j.error || "not sent");
 }
 
 async function storeStatus(acc: Obj, providerId: string, status: string, err?: string) {
