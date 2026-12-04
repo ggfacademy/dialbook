@@ -105,12 +105,13 @@ const srcBadge=s=>s==='phone'?'<span class="src phone">Phone app</span>':s==='ai
 
 /* ---------- toast / confirm / errors ---------- */
 let toastT;
-function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3000)}
+function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,Math.min(12000,3000+String(msg).length*45))}
 function fail(e){console.error(e);toast(e&&e.message?e.message:'Something went wrong. Try again.')}
 function arm(btn,fn,label='Click again to confirm'){
-  if(btn.dataset.armed){delete btn.dataset.armed;fn();return}
-  const orig=btn.innerHTML;btn.dataset.armed='1';btn.textContent=label;
-  setTimeout(()=>{if(btn.dataset.armed){delete btn.dataset.armed;btn.innerHTML=orig}},4000);
+  if(btn.dataset.armed){delete btn.dataset.armed;const orig=btn.dataset.orig||btn.innerHTML;btn.disabled=true;btn.textContent='Working…';
+    Promise.resolve().then(fn).catch(fail).finally(()=>{btn.disabled=false;btn.innerHTML=orig;delete btn.dataset.orig});return}
+  const orig=btn.innerHTML;btn.dataset.orig=orig;btn.dataset.armed='1';btn.textContent=label;
+  setTimeout(()=>{if(btn.dataset.armed){delete btn.dataset.armed;delete btn.dataset.orig;btn.innerHTML=orig}},4000);
 }
 async function copyText(t){try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){toast('Copy failed. Select the text and copy it.')}}
 async function R(p){const r=await p;if(r.error)throw r.error;return r}
