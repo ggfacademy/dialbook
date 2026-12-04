@@ -1903,7 +1903,8 @@ function waTplBuilder(accId,pre={}){
       <label class="field"><span>Header (optional)</span><select class="input" id="tbHType">${opt('none','None',hT)}${opt('text','Text',hT)}${opt('image','Image (JPG / PNG, up to 5 MB)',hT)}${opt('video','Video (MP4, up to 16 MB)',hT)}${opt('document','Document (PDF)',hT)}</select></label>
     </div>
     <label class="field" id="tbHTextF" style="margin-top:8px"><span>Header text (up to 60 characters)</span><input class="input" id="tbHText" maxlength="60" value="${esc(pre.header?.text||'')}"></label>
-    <label class="field" id="tbHUrlF" style="margin-top:8px"><span>Header file link</span><input class="input mono" id="tbHUrl" value="${esc(pre.header?.url||'')}" placeholder="https://… public link; Meta reviews this sample and it is sent by default"></label>
+    <div id="tbHUrlF" style="margin-top:8px"><label class="field"><span>Header file link</span><input class="input mono" id="tbHUrl" value="${esc(pre.header?.url||'')}" placeholder="https://… public link; Meta reviews this sample and it is sent by default"></label>
+      <div class="row" style="gap:8px;margin-top:6px"><label class="btn sm">${ic('up')}<span id="tbUpL">Upload the file</span><input type="file" id="tbUp" hidden></label><span class="small muted" id="tbUpMsg">No link yet? Upload the file here and Dialbook makes a public link for it.</span></div></div>
     <label class="field" style="margin-top:8px"><span>Message <span class="muted" id="tbCount"></span></span><textarea class="input" id="tbBody" rows="5" maxlength="1024" placeholder="${ku?'Hi {{1}}, your order {{2}} has been dispatched. It will reach you by {{3}}.':'Hi {{1}}, your Gold Appraisal batch in {{2}} starts on {{3}}. Reply YES to reserve your seat.'}">${esc(pre.body||'')}</textarea></label>
     <div class="row" style="margin-top:4px;gap:6px"><button class="btn sm" data-act="waTbVar">+ Add value {{n}}</button><span class="small muted">Values are filled in when sending (name, city, date …). *bold* and _italic_ work.</span></div>
     <div id="tbEx" style="margin-top:8px"></div>
@@ -1918,6 +1919,14 @@ function waTplBuilder(accId,pre={}){
     <div class="row" style="margin-top:8px;gap:8px"><button class="btn primary" data-act="waTbSend">Send to Meta for approval</button><button class="btn ghost" data-act="${ku?'waKuOpen':'waTpls'}" data-id="${accId}">Back</button></div>`);
   const name=$('#tbName');name.oninput=()=>{const p=name.selectionStart;name.value=name.value.toLowerCase().replace(/[\s-]+/g,'_').replace(/[^a-z0-9_]/g,'');name.setSelectionRange(p,p)};
   $('#tbHType').onchange=tbDraw;['#tbHText','#tbHUrl','#tbFoot'].forEach(q=>$(q).oninput=tbPrev);$('#tbBody').oninput=tbDraw;
+  $('#tbUp').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const ht=$('#tbHType').value,m=$('#tbUpMsg');
+    const rule={image:[/^image\/(jpeg|png)$/,5,'a JPG or PNG picture'],video:[/^video\/mp4$/,16,'an MP4 video'],document:[/^application\/pdf$/,50,'a PDF']}[ht];if(!rule)return;
+    if(!rule[0].test(f.type))return toast('Pick '+rule[2]+' for this header.');
+    if(f.size>rule[1]*1024*1024)return toast('That file is bigger than '+rule[1]+' MB.'+(ht==='document'?' Make the PDF smaller (for example with an online “compress PDF” tool) and try again.':''));
+    m.textContent='Uploading '+f.name+'…';
+    try{const path=Date.now()+'-'+f.name.replace(/[^\w.\-]+/g,'_').slice(-80);const {error}=await sb.storage.from('wa-media').upload(path,f,{contentType:f.type,upsert:false});
+      if(error)throw /not found|bucket/i.test(error.message)?new Error('Uploads need a one-time setup: run supabase/wa-media.sql in Supabase.'):/size|large/i.test(error.message)?new Error('Supabase refused a file this big. Make it smaller and try again.'):error;
+      $('#tbHUrl').value=sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl;m.textContent='Uploaded: '+f.name+'. The link is filled in above.';tbPrev()}catch(err){m.textContent='';fail(err)}};
   tbDraw();
 }
 function tbRead(){const tb=S.wa.tb;
@@ -1925,6 +1934,7 @@ function tbRead(){const tb=S.wa.tb;
   $$('.tbBtn').forEach(r=>{const b=tb.buttons[+r.dataset.i];if(!b)return;b.text=r.querySelector('.tbBT').value;const u=r.querySelector('.tbBU');if(u)b[b.type==='URL'?'url':'phone']=u.value})}
 function tbDraw(){if(!$('#tbBody'))return;tbRead();const tb=S.wa.tb,ht=$('#tbHType').value,n=tbVars($('#tbBody').value);
   $('#tbHTextF').style.display=ht==='text'?'':'none';$('#tbHUrlF').style.display=['image','video','document'].includes(ht)?'':'none';
+  $('#tbUp').accept={image:'image/jpeg,image/png',video:'video/mp4',document:'application/pdf'}[ht]||'';$('#tbUpL').textContent={image:'Upload picture',video:'Upload video',document:'Upload PDF'}[ht]||'Upload the file';
   $('#tbEx').innerHTML=n?`<div class="small muted" style="margin-bottom:4px">Samples for Meta's review (real-looking values, not “test”):</div><div class="grid2">${Array.from({length:n},(_,i)=>`<label class="field"><span>{{${i+1}}}</span><input class="input tbEx" data-i="${i}" value="${esc(tb.examples[i]||'')}" placeholder="${esc(['Ravi','Vijayawada','15 December','₹9,999'][i]||'sample')}"></label>`).join('')}</div>`:'';
   $('#tbBtns').innerHTML=tb.buttons.map((b,i)=>`<div class="row tbBtn" data-i="${i}" style="gap:6px;margin-top:6px;align-items:flex-end">
     <label class="field" style="flex:1"><span>${{QUICK_REPLY:'Quick reply',URL:'Website button',PHONE_NUMBER:'Call button',CATALOG:'Catalogue button',MPM:'Product list button'}[b.type]} text</span><input class="input tbBT" maxlength="25" value="${esc(b.text||'')}" placeholder="${{QUICK_REPLY:'e.g. Reserve my seat',URL:'e.g. See details',PHONE_NUMBER:'e.g. Call us',CATALOG:'e.g. View catalogue',MPM:'e.g. View items'}[b.type]}"></label>
