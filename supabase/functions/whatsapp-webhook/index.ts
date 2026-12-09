@@ -85,11 +85,19 @@ async function leadFor(acc: Obj, phone: string, name: string | undefined, create
   if (st?.data?.autoCreateIncoming === false) return null;
   // Source shows where the enquiry came from: "Interakt" for an Interakt number, otherwise "WhatsApp"
   const source = /interakt/i.test(String(acc.name || "") + JSON.stringify(acc.config || {})) ? "Interakt" : "WhatsApp";
-  const { data: l } = await admin.from("leads").insert({
+  const { data: l, error } = await admin.from("leads").insert({
     name: name || `WhatsApp ${k.slice(-4)}`, phone: "+" + String(phone).replace(/\D/g, ""), source,
     assigned_to: acc.provider === "qr" ? acc.owner_id : null, created_by: acc.owner_id || null,
   }).select("id,name,assigned_to,campaign_id").single();
-  if (l) await admin.from("activities").insert({ lead_id: l.id, kind: "created", text: `${source} message` });
+  if (!l) {
+    // One lead per number (supabase/no-duplicates.sql): a second message from a new number, arriving at the
+    // same moment, finds the lead the first one has just created instead of making another.
+    const { data: again } = await admin.from("leads").select("id,name,assigned_to,campaign_id").eq("phone_key", k).order("updated_at", { ascending: false }).limit(1);
+    if (again && again.length) return again[0];
+    if (error) console.error(error.message);
+    return null;
+  }
+  await admin.from("activities").insert({ lead_id: l.id, kind: "created", text: `${source} message` });
   return l;
 }
 

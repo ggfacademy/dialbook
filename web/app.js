@@ -106,7 +106,7 @@ const srcBadge=s=>s==='phone'?'<span class="src phone">Phone app</span>':s==='ai
 /* ---------- toast / confirm / errors ---------- */
 let toastT;
 function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,Math.min(12000,3000+String(msg).length*45))}
-function fail(e){console.error(e);toast(e&&e.message?e.message:'Something went wrong. Try again.')}
+function fail(e){console.error(e);toast(e&&e.message?String(e.message).replace(/^DUPLICATE_LEAD: (\w)/,(_,c)=>c.toUpperCase()):'Something went wrong. Try again.')}
 function arm(btn,fn,label='Click again to confirm'){
   if(btn.dataset.armed){delete btn.dataset.armed;const orig=btn.dataset.orig||btn.innerHTML;btn.disabled=true;btn.textContent='Working…';
     Promise.resolve().then(fn).catch(fail).finally(()=>{btn.disabled=false;btn.innerHTML=orig;delete btn.dataset.orig});return}
@@ -1154,14 +1154,40 @@ function leadModal(id){
     // a lead added by hand needs both, so reports can say where it came from and which program it is for
     if(!id&&!d.source){$('#fMsg').textContent='Choose the Source: where this person heard about us.';return}
     if(!id&&!d.campaign_id){$('#fMsg').textContent="Choose the Campaign: the program they want. Ask them if you're not sure.";return}
-    const btn=$('#fSave');
     try{
-      const {data:dups}=await R(sb.from('leads').select('id,name,assigned_to').eq('phone_key',pkey(d.phone)).neq('id',id||'00000000-0000-0000-0000-000000000000').limit(1));
-      if(dups.length&&!btn.dataset.force){$('#fMsg').textContent=`${dups[0].name||'A lead'} already has this number (${nameOf(dups[0].assigned_to)}). Press save again to add it anyway.`;btn.dataset.force='1';return}
+      // one lead per number (supabase/no-duplicates.sql): a number already in Dialpro is updated, never added again.
+      // The lookup also finds other telecallers' leads and the contact list, which this person can't see.
+      if(!id||pkey(d.phone)!==pkey(S.lead.phone)){const ex=await rpc('lead_lookup',{p_phone:d.phone});
+        if(ex&&ex.id!==id){if(id){$('#fMsg').textContent=`${ex.name||'Another lead'} already has this number${ex.agent?` (${ex.agent})`:''}. Two leads can't share a number.`;return}
+          return dupLeadModal(ex,d)}}
       if(id){const o=S.lead;await R(sb.from('leads').update(d).eq('id',id));if(o.stage!==d.stage)await addActivity(id,'stage','',{from:o.stage,to:d.stage});if(d.stage==='lost'&&o.stage!=='lost'&&S.hasLost){closeModal();const r=await askLost(1);if(r)await rpc('set_lost_reason',{p_lead:id,p_reason:r})}if(isMgr()&&(o.assigned_to||null)!==(d.assigned_to||null))await addActivity(id,'assign','',{to:d.assigned_to||''});closeModal();toast('Lead updated');loadDrawer()}
       else{d.created_by=S.me.id;const {data}=await R(sb.from('leads').insert(d).select('id').single());await addActivity(data.id,'created',d.source);closeModal();toast('Lead added');openLead(data.id);if(S.view==='leads')V.leads.load()}
     }catch(err){fail(err)}
   };
+}
+/* A number already in Dialpro: show that lead and let the person change its status there, even when it is another
+   telecaller's (it stays theirs, and a note says who changed it). What was typed fills only details the lead lacks. */
+function dupLeadModal(ex,d){
+  const st=S.cfg.stages.find(s=>s.id===ex.stage),co=!!ex.contact_only;
+  modal(`<h2>${co?'This number is in the contact list':'This number is already a lead'}</h2>
+  <p class="small muted" style="margin-top:-6px">${co?'It came from old data and is nobody’s lead yet. Update it to make it your lead.':'A number can be added only once. Update this lead instead of adding a new one.'}</p>
+  <div class="card" style="margin-top:12px;padding:12px 14px"><b>${esc(ex.name||'No name')}</b> <span class="muted">${esc(ex.phone||'')}</span>
+    <div class="small" style="margin-top:6px;line-height:1.7">Status: <b>${esc(st?st.name:ex.stage||'')}</b><br>${co?'Not assigned to anyone yet':`With: <b>${esc(ex.agent||'nobody yet')}</b>`}<br>Program: ${esc(ex.program||'not set')}<br>Source: ${esc(ex.source||'not set')} · added ${esc(fmtD(ex.created_at))}</div></div>
+  <label class="field" style="margin-top:12px"><span>Change its status</span><select class="input" id="dxStage">${stageOpts(ex.stage)}</select></label>
+  <p class="small muted" style="margin-top:6px">The program, source, city, email and language you typed are added only where this lead has none.${!co&&!ex.can_open?` It stays with ${esc(ex.agent||'its telecaller')}.`:''}</p>
+  <p id="dxMsg" class="small prio-hot"></p>
+  <div class="row" style="margin-top:8px"><button class="btn primary" id="dxSave">${co?'Make it my lead':'Update this lead'}</button>${ex.can_open?'<button class="btn" id="dxOpen">Open lead</button>':''}<button class="btn" data-act="closeMd">Cancel</button></div>`);
+  if($('#dxOpen'))$('#dxOpen').onclick=()=>{closeModal();openLead(ex.id)};
+  $('#dxSave').onclick=async()=>{
+    const stage=$('#dxStage').value,btn=$('#dxSave');
+    const patch={name:d.name,source:d.source,campaign_id:d.campaign_id||'',city:d.city,email:d.email,language:d.language};
+    if(co&&isMgr()&&d.assigned_to)patch.assigned_to=d.assigned_to;
+    if(stage==='lost'&&ex.stage!=='lost'&&S.hasLost){const r=await askLost(1);if(r===null)return;patch.lost_reason=r}
+    if(btn)btn.disabled=true;
+    try{const r=await rpc('lead_update_existing',{p_lead:ex.id,p_stage:stage===ex.stage?null:stage,p_patch:patch});closeModal();
+      toast(r.can_open?'Lead updated':`Status updated. The lead stays with ${r.agent||'its telecaller'}.`);
+      if(r.can_open)openLead(r.id);if(S.view==='leads')V.leads.load()}
+    catch(err){if(btn)btn.disabled=false;fail(err)}};
 }
 /* The best call script for a lead: program + language, program, course + language, course, the program's own script (Campaigns), language, general */
 function scriptFor(l){const c=camp(l.campaign_id),co=courseOf(c),lang=(l.language||'').toLowerCase();let best=null,bs=-1;
@@ -1279,7 +1305,7 @@ function mapStep(rows){
   <label class="field"><span>Add to campaign</span><select class="input" id="iCamp">${campOpts(S.lf.camp&&S.lf.camp!=='_none'?S.lf.camp:'','No campaign')}</select></label>
   <label class="field"><span>Source (if the file has none)</span><select class="input" id="iSrc">${srcOpts('Excel import','Not set')}</select></label>
   <label class="field"><span>Assign to</span><select class="input" id="iAssign">${isMgr()?(S.hasContacts?opt('_contacts','Don’t assign: contact list for messages only (old data)'):'')+(S.cfg.assignment?.enabled?opt('','Use assignment rules (language, source…)'):'')+opt('rr','Share equally among telecallers')+opt('',S.cfg.assignment?.enabled?'Leave unassigned (rules still apply)':'Leave unassigned')+agents().map(m=>opt(m.id,m.name)).join(''):opt(S.me.id,'Me')}</select></label>
-  <label class="field"><span>Duplicates</span><select class="input" id="iDup">${opt('skip','Skip numbers already in the CRM')}${isMgr()?opt('update','Update numbers already in the CRM: new enquiry today, history kept'):''}${opt('keep','Import them anyway')}</select></label></div>
+  <label class="field"><span>Duplicates</span><select class="input" id="iDup">${opt('skip','Skip numbers already in the CRM')}${isMgr()?opt('update','Update numbers already in the CRM: new enquiry today, history kept'):''}</select></label></div>
   <p id="iMsg" class="small muted" style="margin-top:12px"></p><div class="row"><button class="btn primary" data-act="impRun" id="iRun">Import leads</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
   const upd=()=>{const r=prepImport();$('#iMsg').textContent=`${r.list.length} rows ready${r.dupFile?`, ${r.dupFile} repeated numbers in the file skipped`:''}${r.bad?`, ${r.bad} rows without a valid phone skipped`:''}. Numbers already in the CRM are checked when you import.`};
   $$('.imap,#iDup').forEach(s=>s.onchange=upd);upd();
@@ -1307,7 +1333,7 @@ async function runImport(btn){
   btn.disabled=true;let dups=0,updated=0;
   try{
     if(skip){btn.textContent='Checking duplicates…';const exist=new Set();
-      for(const c of chunk(list.map(l=>pkey(l.phone)),300)){const {data}=await R(sb.from('leads').select('phone_key').in('phone_key',c));data.forEach(d=>exist.add(d.phone_key))}
+      for(const c of chunk(list.map(l=>pkey(l.phone)),300)){(await rpc('existing_phone_keys',{p_keys:c})||[]).forEach(k=>exist.add(k))}
       const old=list.filter(l=>exist.has(pkey(l.phone)));list=list.filter(l=>!exist.has(pkey(l.phone)));dups=old.length;
       if(mode==='update'&&old.length){
         // same changes for many numbers are sent together
