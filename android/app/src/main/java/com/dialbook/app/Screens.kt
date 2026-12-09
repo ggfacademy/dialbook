@@ -403,13 +403,54 @@ class UnknownCallActivity : BaseActivity() {
         val progBox = column(0)
         c.add(progBox, 16)
         programChoices(progBox) { program = it }
+
+        // Where they heard about us. For a newspaper ad, which newspaper, so the ads can be compared.
+        var fromPaper = false
+        c.add(section("How did they hear about us?"), 18)
+        val paper = input("Which newspaper? e.g. Dinamalar", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val (paperScroll, paperChips) = chipRow()
+        paper.visibility = android.view.View.GONE
+        paperScroll.visibility = android.view.View.GONE
+        val srcViews = mutableListOf<Pair<Boolean, TextView>>()
+        val srcRow = row()
+        for ((isPaper, label) in listOf(true to "Newspaper ad", false to "Something else")) {
+            val v = chip(label, false) {
+                fromPaper = isPaper
+                for ((p, tv) in srcViews) {
+                    val sel = p == isPaper
+                    tv.setTextColor(if (sel) ACCENT else FG)
+                    tv.typeface = if (sel) boldFont else regularFont
+                    tv.background = if (sel) rounded(ACCENT_SOFT, ACCENT, 20) else rounded(SURFACE, LINE, 20)
+                }
+                paper.visibility = if (isPaper) android.view.View.VISIBLE else android.view.View.GONE
+                paperScroll.visibility = if (isPaper && paperChips.childCount > 0) android.view.View.VISIBLE else android.view.View.GONE
+                if (isPaper) paper.requestFocus()
+            }
+            srcRow.add(v, if (srcViews.isEmpty()) 0 else 8)
+            srcViews.add(isPaper to v)
+        }
+        c.add(srcRow, 8)
+        c.add(paper, 10)
+        c.add(paperScroll, 8)
+        // newspaper names the team has already used, one tap to fill in (and spelt the same way)
+        io({ JSONArray(Api.rpc(this, "newspaper_names", JSONObject())) }, { arr ->
+            for (i in 0 until minOf(arr.length(), 12)) {
+                val n = arr.optString(i).trim()
+                if (n.isEmpty()) continue
+                paperChips.add(chip(n, false) { paper.setText(n); paper.setSelection(n.length) }, if (paperChips.childCount == 0) 0 else 8)
+            }
+            if (fromPaper && paperChips.childCount > 0) paperScroll.visibility = android.view.View.VISIBLE
+        }, { })
+
         c.add(button("Add as lead", CALL) {
             if (seconds > 0 && program == null && progBox.visibility == android.view.View.VISIBLE) {
                 toast("Pick the program they want, or Not sure yet"); return@button
             }
+            if (fromPaper && paper.text.toString().isBlank()) { toast("Type which newspaper they saw the ad in"); return@button }
             val args = JSONObject().put("p_phone", number).put("p_name", name.text.toString().trim()).put("p_direction", direction)
                 .put("p_started_at", Fmt.iso(start)).put("p_duration", seconds).put("p_external_id", externalId)
             program?.let { if (it.isNotEmpty()) args.put("p_campaign", it) }
+            if (fromPaper) args.put("p_source", "NEWSPAPER").put("p_source_detail", paper.text.toString().trim())
             io({
                 val o = JSONObject(Api.rpc(this, "add_call_lead", args))
                 val callId = o.getString("call_id")

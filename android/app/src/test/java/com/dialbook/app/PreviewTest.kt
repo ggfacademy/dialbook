@@ -67,6 +67,7 @@ class PreviewTest {
                         {"id":"m3","channel":"team","sender_id":"u3","body":"This lead wants the Hyderabad batch, I speak Telugu, I will take it.","created_at":"${at(-0.5)}","lead":{"id":"l4","name":"Sravani K","phone":"+91 98100 12345"}},
                         {"id":"m2","channel":"team","sender_id":"u3","body":"Noted sir 👍","created_at":"${at(-2.9)}"},
                         {"id":"m1","channel":"team","sender_id":"u2","body":"Good morning team! Today's focus: call every new Facebook lead within 15 minutes. Target 60 calls each.","created_at":"${at(-3.0)}"}]"""
+                    path.startsWith("/rest/v1/rpc/newspaper_names") -> """["Dinamalar","The Hindu","Eenadu"]"""
                     path.startsWith("/rest/v1/rpc/today_progress") -> """[{"agent":"u1","name":"Priya","calls":37,"connected":15,"converted":1,"talk":1800,"due":4,"target":{"calls":60,"connected":20,"converted":1}}]"""
                     path.startsWith("/rest/v1/rpc/calls_to_log") -> """[{"id":"k1","started_at":"${at(-0.3)}","duration":184,"direction":"outgoing","lead_id":"l1","lead_name":"Karthik Raja","lead_phone":"+91 97890 44556"},
                         {"id":"k2","started_at":"${at(-1.2)}","duration":0,"direction":"outgoing","lead_id":"l2","lead_name":"Madhavan R","lead_phone":"+91 98401 23456"}]"""
@@ -139,6 +140,7 @@ class PreviewTest {
         val un = Robolectric.buildActivity(UnknownCallActivity::class.java, Intent(app, UnknownCallActivity::class.java)
             .putExtra("number", "+91 90031 22334").putExtra("external_id", "x1").putExtra("direction", "incoming").putExtra("start", now - 1_800_000).putExtra("seconds", 95L)).setup().get()
         shot(un, "6-new-number")
+        settle(); clickText(un.window.decorView, "Newspaper ad"); shot(un, "6b-new-number-newspaper")
         val chat = Robolectric.buildActivity(ChatActivity::class.java, Intent(app, ChatActivity::class.java).putExtra("channel", "team").putExtra("title", "Everyone")).setup().get()
         shot(chat, "8-chat-thread")
     }

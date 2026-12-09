@@ -156,7 +156,9 @@ const opt=(v,l,sel)=>`<option value="${esc(v)}"${String(v)===String(sel??'')?' s
 const stageOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+S.cfg.stages.map(s=>opt(s.id,s.name,sel)).join('');
 const campOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+S.campaigns.map(c=>opt(c.id,c.name,sel)).join('');
 const agentOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+agents().map(m=>opt(m.id,m.name,sel)).join('');
-const srcOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+[...new Set([...S.cfg.sources,...(S.lsNames||[]),'Interakt','WhatsApp',...(sel&&sel!=='_none'?[sel]:[])].map(x=>String(x).toUpperCase()))].map(s=>opt(s,s,String(sel||'').toUpperCase())).join('');   // sources are saved in capitals (supabase/sources-caps.sql)
+const isPaper=v=>/^newspaper$/i.test(String(v||'').trim());
+const srcLabel=l=>[l.source,isPaper(l.source)?l.source_detail:''].map(x=>String(x||'').trim()).filter(Boolean).join(' · ');   // "NEWSPAPER · Dinamalar"
+const srcOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+[...new Set([...S.cfg.sources,...(S.lsNames||[]),'Interakt','WhatsApp','Newspaper',...(sel&&sel!=='_none'?[sel]:[])].map(x=>String(x).toUpperCase()))].map(s=>opt(s,s,String(sel||'').toUpperCase())).join('');   // sources are saved in capitals (supabase/sources-caps.sql)
 const prioOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+opt('hot','Hot',sel)+opt('warm','Warm',sel)+opt('cold','Cold',sel);
 const head=(title,sub,actions='')=>`<div class="page-head"><div><h1>${esc(title)}</h1>${sub?`<p class="muted">${sub}</p>`:''}</div><div class="row">${actions}</div></div>`;
 const endToday=()=>sod(now())+DAY;
@@ -227,12 +229,12 @@ const fmtDay=t=>new Date(t).toLocaleDateString('en-IN',{day:'numeric',month:'sho
 async function lrFetch(agent){const [from,to,label]=lrRange();
   // new leads that arrived in the period (the contact list of imported old data is not counted)
   const dcol=S.hasEnq?'last_enquiry_at':'created_at';   // the same date as the Leads page filter: added, or enquired again
-  const rows=await fetchAll(()=>{let q=sb.from('leads').select('source,campaign_id').gte(dcol,iso(from)).lt(dcol,iso(to)).order(dcol);if(S.hasContacts)q=q.eq('contact_only',false);if(agent)q=q.eq('assigned_to',agent);return q});
+  const rows=await fetchAll(()=>{let q=sb.from('leads').select('source,source_detail,campaign_id').gte(dcol,iso(from)).lt(dcol,iso(to)).order(dcol);if(S.hasContacts)q=q.eq('contact_only',false);if(agent)q=q.eq('assigned_to',agent);return q});
   return {rows,label,agent,from,to}}
 async function lrLoad(){const c=$('#lrCard');if(!c)return;const seq=S.lr.seq=(S.lr.seq||0)+1;const agent=isMgr()?(S.hAgent||null):S.me.id;
   c.style.opacity='.6';try{const d=await lrFetch(agent);if(seq===S.lr.seq)lrShow(d)}catch(e){fail(e)}finally{if(seq===S.lr.seq)c.style.opacity=''}}
 function lrShow(d){const c=$('#lrCard');if(!c)return;S.lr.data=d;const L=S.lr,camp_=L.by==='camp';
-  const by={},key={};for(const l of d.rows){const k=camp_?(camp(l.campaign_id)?.name||'No campaign'):((l.source||'').trim().toUpperCase()||'Source not set');by[k]=(by[k]||0)+1;
+  const by={},key={};for(const l of d.rows){const k=camp_?(camp(l.campaign_id)?.name||'No campaign'):(srcLabel(l).toUpperCase()||'Source not set');by[k]=(by[k]||0)+1;
     if(!(k in key))key[k]=camp_?(l.campaign_id&&camp(l.campaign_id)?l.campaign_id:'_none'):((l.source||'').trim()?l.source:'_none')}
   // one colour per line, in order, so the donut's slices are easy to tell apart
   const pal=['#5b8def','#3fbf6f','#f5944d','#9b4bf2','#22b3a0','#ef6b8f','#f2b84b','#7b8794'];
@@ -332,7 +334,7 @@ function leadQuery(select='*',opts,f=S.lf){
   const s=f.q.replace(/[%,()*\\"]/g,' ').trim();
   if(s){const d0=s.replace(/\D/g,''),d=d0.length>10?d0.slice(-10):d0;const lc=s.toLowerCase();const camps=S.campaigns.filter(c=>c.name.toLowerCase().includes(lc)).map(c=>c.id);
     // name, phone, city, company, email, course (tags), notes, source and campaign name
-    q=q.or([`name.ilike.%${s}%`,`city.ilike.%${s}%`,`company.ilike.%${s}%`,`email.ilike.%${s}%`,`source.ilike.%${s}%`,`note.ilike.%${s}%`,...(S.hasTagsText?[`tags_text.ilike.%${s}%`]:[]),...(camps.length?[`campaign_id.in.(${camps.join(',')})`]:[]),...(d.length>=3?[`phone_key.like.%${d}%`]:[])].join(','))}
+    q=q.or([`name.ilike.%${s}%`,`city.ilike.%${s}%`,`company.ilike.%${s}%`,`email.ilike.%${s}%`,`source.ilike.%${s}%`,`source_detail.ilike.%${s}%`,`note.ilike.%${s}%`,...(S.hasTagsText?[`tags_text.ilike.%${s}%`]:[]),...(camps.length?[`campaign_id.in.(${camps.join(',')})`]:[]),...(d.length>=3?[`phone_key.like.%${d}%`]:[])].join(','))}
   return q;
 }
 /* Leads page: quick-view tabs, sorting, "came in", row menu */
@@ -348,7 +350,7 @@ const thSort=(k,label)=>{const on=S.lsort.k===k;return `<button class="th-sort${
 /* When the lead came in (added, or enquired again) and from where; never-called leads older than 30 minutes are flagged */
 function cameIn(l){const t=ts(l.last_enquiry_at||l.created_at);if(!t)return '<span class="muted">—</span>';const age=now()-t;
   const flag=!l.call_count&&isOpen(l)&&!l.dnd&&!l.contact_only?(age>30*6e4?'<b class="ci late">Not called</b>':'<b class="ci new">New</b>'):'';
-  return `${flag}<span class="${flag&&age>30*6e4?'ci-late':''}">${esc(rel(t))}</span>${l.source?`<div class="ci-src" title="${esc(l.source)}">${esc(l.source)}</div>`:''}`}
+  return `${flag}<span class="${flag&&age>30*6e4?'ci-late':''}">${esc(rel(t))}</span>${l.source?`<div class="ci-src" title="${esc(srcLabel(l))}">${esc(srcLabel(l))}</div>`:''}`}
 const rmLead=id=>[...(S.pageLeads||[]),...(S.fuLeads||[])].find(x=>x.id===id);
 const rmReload=()=>(V[S.view]?.load?V[S.view].load():Promise.resolve()).catch(fail);
 function rowMenu(btn,id){$('#rowMenu')?.remove();const l=rmLead(id);if(!l)return;
@@ -1109,7 +1111,7 @@ async function loadDrawer(){
     ${f('Next follow-up',l.next_follow_up_at?esc(fmtDT(l.next_follow_up_at))+` <span class="small muted">(${rel(l.next_follow_up_at)})</span>`:'')}
     ${f('Calls made',`<span class="num">${l.call_count}</span>${l.last_call_at?' · last '+rel(l.last_call_at):''}`)}
     ${f('Alternate phone',esc(l.alt_phone))}${f('Email',esc(l.email))}${f('City',esc(l.city))}${f('Company',esc(l.company))}
-    ${f('Source',esc(l.source))}${f('Deal value',+l.value?inr(l.value):'')}${f('Added',esc(fmtDT(l.created_at)))}${l.last_enquiry_at&&ts(l.last_enquiry_at)-ts(l.created_at)>36e5?f('Last enquiry',esc(fmtDT(l.last_enquiry_at))):''}${f('Tags',(l.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join(' '))}</div>
+    ${f('Source',esc(srcLabel(l)))}${f('Deal value',+l.value?inr(l.value):'')}${f('Added',esc(fmtDT(l.created_at)))}${l.last_enquiry_at&&ts(l.last_enquiry_at)-ts(l.created_at)>36e5?f('Last enquiry',esc(fmtDT(l.last_enquiry_at))):''}${f('Tags',(l.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join(' '))}</div>
     <label class="row" style="margin-top:12px"><input type="checkbox" data-lset="dnd" ${l.dnd?'checked':''}> Do not contact: the customer asked us to stop (blocks calls, AI calls, WhatsApp and nurture)</label>
     ${l.note?`<div style="margin-top:12px"><div class="small muted">Notes</div><div style="white-space:pre-wrap">${esc(l.note)}</div></div>`:''}`;
   const items=[...cr.data.map(c=>({at:ts(c.started_at),c})),...ar.data.map(a=>({at:ts(a.created_at),a})),...air.data.map(x=>({at:ts(x.created_at),x}))].sort((a,b)=>b.at-a.at);
@@ -1142,11 +1144,15 @@ function leadModal(id){
   <label class="field"><span>Alternate phone</span><input class="input" id="fAlt" value="${esc(l.alt_phone||'')}" inputmode="tel"></label><label class="field"><span>Email</span><input class="input" id="fEmail" type="email" value="${esc(l.email||'')}"></label>
   <label class="field"><span>City</span><input class="input" id="fCity" value="${esc(l.city||'')}"></label><label class="field"><span>Company</span><input class="input" id="fCompany" value="${esc(l.company||'')}"></label>
   <label class="field"><span>Source${id?'':' *'}</span><select class="input" id="fSource"${id?'':' required'}>${srcOpts(l.source,id?'Not set':'Choose where they came from')}${l.source&&!S.cfg.sources.includes(l.source)?opt(l.source,l.source,l.source):''}</select></label><label class="field"><span>Campaign${id?'':' *'}</span><select class="input" id="fCamp"${id?'':' required'}>${campOpts(l.campaign_id||'',id?'No campaign':'Choose the program')}</select></label>
+  <label class="field" id="fPaperBox"${isPaper(l.source)?'':' style="display:none"'}><span>Which newspaper? *</span><input class="input" id="fPaper" list="fPaperList" value="${esc(l.source_detail||'')}" placeholder="e.g. Dinamalar, The Hindu" autocomplete="off"><datalist id="fPaperList"></datalist></label>
   ${isMgr()?`<label class="field"><span>Assigned to</span><select class="input" id="fAgent">${agentOpts(l.assigned_to||'','Unassigned')}</select></label>`:''}<label class="field"><span>Stage</span><select class="input" id="fStage">${stageOpts(l.stage)}</select></label>
   <label class="field"><span>Priority</span><select class="input" id="fPrio">${prioOpts(l.priority,'Not set')}</select></label><label class="field"><span>Language</span><select class="input" id="fLang">${langOpts(l.language||'','Not set')}</select></label><label class="field"><span>Deal value (₹)</span><input class="input" id="fValue" type="number" min="0" value="${esc(+l.value||'')}"></label></div>
   <label class="field"><span>Tags (comma separated)</span><input class="input" id="fTags" value="${esc((l.tags||[]).join(', '))}"></label>
   <label class="field"><span>Notes</span><textarea class="input" id="fNote">${esc(l.note||'')}</textarea></label><p id="fMsg" class="small prio-hot"></p>
   <div class="row"><button class="btn primary" type="submit" id="fSave">${id?'Save changes':'Add lead'}</button><button class="btn" type="button" data-act="closeMd">Cancel</button></div></form>`);
+  // newspaper names already used, so everyone spells them the same way
+  $('#fSource').onchange=()=>{$('#fPaperBox').style.display=isPaper($('#fSource').value)?'':'none';if(isPaper($('#fSource').value))$('#fPaper').focus()};
+  rpc('newspaper_names').then(n=>{const dl=$('#fPaperList');if(dl)dl.innerHTML=(n||[]).map(x=>`<option value="${esc(x)}">`).join('')}).catch(()=>{});
   $('#lForm').onsubmit=async e=>{e.preventDefault();
     const d={name:$('#fName').value.trim(),phone:normPhone($('#fPhone').value),alt_phone:normPhone($('#fAlt').value),email:$('#fEmail').value.trim(),city:$('#fCity').value.trim(),company:$('#fCompany').value.trim(),source:$('#fSource').value,campaign_id:$('#fCamp').value||null,stage:$('#fStage').value,priority:$('#fPrio').value,language:$('#fLang').value,value:+$('#fValue').value||0,tags:$('#fTags').value.split(',').map(s=>s.trim()).filter(Boolean),note:$('#fNote').value.trim()};
     if(isMgr())d.assigned_to=$('#fAgent').value||null;else if(!id)d.assigned_to=S.me.id;if(!id&&!d.assigned_to)delete d.assigned_to;
@@ -1154,6 +1160,8 @@ function leadModal(id){
     // a lead added by hand needs both, so reports can say where it came from and which program it is for
     if(!id&&!d.source){$('#fMsg').textContent='Choose the Source: where this person heard about us.';return}
     if(!id&&!d.campaign_id){$('#fMsg').textContent="Choose the Campaign: the program they want. Ask them if you're not sure.";return}
+    d.source_detail=isPaper(d.source)?$('#fPaper').value.trim():'';
+    if(isPaper(d.source)&&!d.source_detail){$('#fMsg').textContent='Type which newspaper they saw the ad in.';$('#fPaper').focus();return}
     try{
       // one lead per number (supabase/no-duplicates.sql): a number already in Dialpro is updated, never added again.
       // The lookup also finds other telecallers' leads and the contact list, which this person can't see.
@@ -1172,7 +1180,7 @@ function dupLeadModal(ex,d){
   modal(`<h2>${co?'This number is in the contact list':'This number is already a lead'}</h2>
   <p class="small muted" style="margin-top:-6px">${co?'It came from old data and is nobody’s lead yet. Update it to make it your lead.':'A number can be added only once. Update this lead instead of adding a new one.'}</p>
   <div class="card" style="margin-top:12px;padding:12px 14px"><b>${esc(ex.name||'No name')}</b> <span class="muted">${esc(ex.phone||'')}</span>
-    <div class="small" style="margin-top:6px;line-height:1.7">Status: <b>${esc(st?st.name:ex.stage||'')}</b><br>${co?'Not assigned to anyone yet':`With: <b>${esc(ex.agent||'nobody yet')}</b>`}<br>Program: ${esc(ex.program||'not set')}<br>Source: ${esc(ex.source||'not set')} · added ${esc(fmtD(ex.created_at))}</div></div>
+    <div class="small" style="margin-top:6px;line-height:1.7">Status: <b>${esc(st?st.name:ex.stage||'')}</b><br>${co?'Not assigned to anyone yet':`With: <b>${esc(ex.agent||'nobody yet')}</b>`}<br>Program: ${esc(ex.program||'not set')}<br>Source: ${esc(srcLabel(ex)||'not set')} · added ${esc(fmtD(ex.created_at))}</div></div>
   <label class="field" style="margin-top:12px"><span>Change its status</span><select class="input" id="dxStage">${stageOpts(ex.stage)}</select></label>
   <p class="small muted" style="margin-top:6px">The program, source, city, email and language you typed are added only where this lead has none.${!co&&!ex.can_open?` It stays with ${esc(ex.agent||'its telecaller')}.`:''}</p>
   <p id="dxMsg" class="small prio-hot"></p>
@@ -1180,7 +1188,7 @@ function dupLeadModal(ex,d){
   if($('#dxOpen'))$('#dxOpen').onclick=()=>{closeModal();openLead(ex.id)};
   $('#dxSave').onclick=async()=>{
     const stage=$('#dxStage').value,btn=$('#dxSave');
-    const patch={name:d.name,source:d.source,campaign_id:d.campaign_id||'',city:d.city,email:d.email,language:d.language};
+    const patch={name:d.name,source:d.source,source_detail:d.source_detail||'',campaign_id:d.campaign_id||'',city:d.city,email:d.email,language:d.language};
     if(co&&isMgr()&&d.assigned_to)patch.assigned_to=d.assigned_to;
     if(stage==='lost'&&ex.stage!=='lost'&&S.hasLost){const r=await askLost(1);if(r===null)return;patch.lost_reason=r}
     if(btn)btn.disabled=true;
@@ -1245,7 +1253,7 @@ V.dialer={live:false,mount(){
   const l=lr.data;if(!l){D.i++;render();return}
   S.dialLead=l;const c=camp(l.campaign_id);const vb=$('#vb');if(!vb)return;
   vb.innerHTML=`<div class="dialer"><div class="dial-card">
-    <div class="row">${stagePill(l.stage)}${prioLabel(l.priority)}<span class="spacer"></span><span class="small muted">${esc([l.source,c?.name,l.city].filter(Boolean).join(' · '))}</span></div>
+    <div class="row">${stagePill(l.stage)}${prioLabel(l.priority)}<span class="spacer"></span><span class="small muted">${esc([srcLabel(l),c?.name,l.city].filter(Boolean).join(' · '))}</span></div>
     <div class="dial-name" style="margin-top:8px">${esc(l.name||'Unnamed')}</div><div class="dial-phone">${esc(l.phone)}</div>
     ${l.call_count?`<div class="small muted">Called ${l.call_count} time${l.call_count>1?'s':''} · last: ${esc(dispo(l.last_outcome)?.name||'')} ${rel(l.last_call_at)}</div>`:'<div class="small muted">First call</div>'}
     <div class="row" style="margin-top:14px"><a class="btn call lg" href="tel:${esc(normPhone(l.phone))}" data-act="dial" data-p="dc">${ic('phone')}Call now</a><button class="btn" data-act="waDial">${ic('msg')}WhatsApp</button><button class="btn" data-act="copy" data-v="${esc(l.phone)}">${ic('copy')}Copy</button><button class="btn ghost" data-act="dSkip">${ic('skip')}Skip</button></div>
