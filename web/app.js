@@ -1141,7 +1141,7 @@ function leadModal(id){
   <div class="grid2"><label class="field"><span>Name</span><input class="input" id="fName" value="${esc(l.name)}" required></label><label class="field"><span>Phone</span><input class="input" id="fPhone" value="${esc(l.phone)}" inputmode="tel" required></label>
   <label class="field"><span>Alternate phone</span><input class="input" id="fAlt" value="${esc(l.alt_phone||'')}" inputmode="tel"></label><label class="field"><span>Email</span><input class="input" id="fEmail" type="email" value="${esc(l.email||'')}"></label>
   <label class="field"><span>City</span><input class="input" id="fCity" value="${esc(l.city||'')}"></label><label class="field"><span>Company</span><input class="input" id="fCompany" value="${esc(l.company||'')}"></label>
-  <label class="field"><span>Source</span><select class="input" id="fSource">${srcOpts(l.source,'Not set')}${l.source&&!S.cfg.sources.includes(l.source)?opt(l.source,l.source,l.source):''}</select></label><label class="field"><span>Campaign</span><select class="input" id="fCamp">${campOpts(l.campaign_id||'','No campaign')}</select></label>
+  <label class="field"><span>Source${id?'':' *'}</span><select class="input" id="fSource"${id?'':' required'}>${srcOpts(l.source,id?'Not set':'Choose where they came from')}${l.source&&!S.cfg.sources.includes(l.source)?opt(l.source,l.source,l.source):''}</select></label><label class="field"><span>Campaign${id?'':' *'}</span><select class="input" id="fCamp"${id?'':' required'}>${campOpts(l.campaign_id||'',id?'No campaign':'Choose the program')}</select></label>
   ${isMgr()?`<label class="field"><span>Assigned to</span><select class="input" id="fAgent">${agentOpts(l.assigned_to||'','Unassigned')}</select></label>`:''}<label class="field"><span>Stage</span><select class="input" id="fStage">${stageOpts(l.stage)}</select></label>
   <label class="field"><span>Priority</span><select class="input" id="fPrio">${prioOpts(l.priority,'Not set')}</select></label><label class="field"><span>Language</span><select class="input" id="fLang">${langOpts(l.language||'','Not set')}</select></label><label class="field"><span>Deal value (₹)</span><input class="input" id="fValue" type="number" min="0" value="${esc(+l.value||'')}"></label></div>
   <label class="field"><span>Tags (comma separated)</span><input class="input" id="fTags" value="${esc((l.tags||[]).join(', '))}"></label>
@@ -1151,6 +1151,9 @@ function leadModal(id){
     const d={name:$('#fName').value.trim(),phone:normPhone($('#fPhone').value),alt_phone:normPhone($('#fAlt').value),email:$('#fEmail').value.trim(),city:$('#fCity').value.trim(),company:$('#fCompany').value.trim(),source:$('#fSource').value,campaign_id:$('#fCamp').value||null,stage:$('#fStage').value,priority:$('#fPrio').value,language:$('#fLang').value,value:+$('#fValue').value||0,tags:$('#fTags').value.split(',').map(s=>s.trim()).filter(Boolean),note:$('#fNote').value.trim()};
     if(isMgr())d.assigned_to=$('#fAgent').value||null;else if(!id)d.assigned_to=S.me.id;if(!id&&!d.assigned_to)delete d.assigned_to;
     if(pkey(d.phone).length<6){$('#fMsg').textContent='Enter a valid phone number.';return}
+    // a lead added by hand needs both, so reports can say where it came from and which program it is for
+    if(!id&&!d.source){$('#fMsg').textContent='Choose the Source: where this person heard about us.';return}
+    if(!id&&!d.campaign_id){$('#fMsg').textContent="Choose the Campaign: the program they want. Ask them if you're not sure.";return}
     const btn=$('#fSave');
     try{
       const {data:dups}=await R(sb.from('leads').select('id,name,assigned_to').eq('phone_key',pkey(d.phone)).neq('id',id||'00000000-0000-0000-0000-000000000000').limit(1));
