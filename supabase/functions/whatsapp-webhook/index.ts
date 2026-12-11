@@ -74,6 +74,49 @@ async function campaignByKeywords(lead: Obj, text: string) {
   }
 }
 
+/** The reply to "Which city's training would you like to join?" (whatsapp function, ask_program): "2", "2️⃣",
+ *  "Hyderabad" or the city in their own script sets the program, and that program's welcome messages follow. */
+export function pickProgramReply(text: string, opts: Obj[]): Obj | null {
+  const t = String(text || "").toLowerCase().trim();
+  if (!t || !Array.isArray(opts) || !opts.length) return null;
+  const num = t.match(/^\s*(\d{1,2})(?!\d)/);
+  if (num) { const o = opts.find((x) => Number(x.n) === Number(num[1])); if (o) return o; }
+  const found = opts.filter((o) => (o.words || []).some((w: string) => w && t.includes(String(w).toLowerCase())));
+  return found.length === 1 ? found[0] : null;
+}
+async function programFromReply(lead: Obj, text: string) {
+  if (!lead || lead.campaign_id || !String(text || "").trim()) return;
+  const { data: a } = await admin.from("activities").select("data,created_at").eq("lead_id", lead.id).not("data->ask_program", "is", null)
+    .order("created_at", { ascending: false }).limit(1);
+  if (!a?.length || Date.now() - Date.parse(a[0].created_at) > 7 * 864e5) return;   // asked more than a week ago: a number now means something else
+  const hit = pickProgramReply(text, a[0].data?.ask_program);
+  if (!hit) return;
+  const { data: c } = await admin.from("campaigns").select("id,name,active,language").eq("id", hit.id).maybeSingle();
+  if (!c || c.active === false) return;
+  const { data: cur } = await admin.from("leads").select("language").eq("id", lead.id).maybeSingle();
+  const patch: Obj = { campaign_id: c.id };
+  if (!cur?.language && c.language) patch.language = c.language;
+  const { data: upd } = await admin.from("leads").update(patch).eq("id", lead.id).is("campaign_id", null).select("id");
+  if (!upd?.length) return;
+  await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: `Program set from their WhatsApp reply “${String(text).trim().slice(0, 40)}”: ${c.name}` });
+  lead.campaign_id = c.id;
+}
+
+/** Still no program after the ad and keywords: ask once which city's training they want (the "whatsapp" function sends it). */
+async function askProgram(acc: Obj, lead: Obj) {
+  if (!lead || lead.campaign_id) return;
+  const { count } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).not("data->ask_program", "is", null);
+  if (count) return;
+  const { data: tk } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+  if (!tk?.value?.token) { console.error("ask_program: no scheduler token (nurture.sql)"); return; }
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/whatsapp`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.value.token },
+    body: JSON.stringify({ action: "ask_program", lead_id: lead.id, account_id: acc.id }),
+  });
+  const j = await r.json().catch(() => ({}));
+  console.log("ask_program:", j?.sent ? "sent" : j?.skipped || j?.error || "not sent");
+}
+
 /** Finds the lead for a phone number, or creates one when that is allowed. */
 async function leadFor(acc: Obj, phone: string, name: string | undefined, createIfMissing: boolean): Promise<Obj | null> {
   const k = pkey(phone);
@@ -119,7 +162,9 @@ async function storeIncoming(acc: Obj, m: Incoming) {
     if (m.ad) await admin.rpc("wa_ctwa_save", { p_lead: lead.id, p_clid: m.ad.ctwa_clid, p_ad: m.ad.ad_id, p_at: m.at || new Date().toISOString() })
       .then(({ error: e }) => { if (e) console.error("wa_ctwa_save", e.message); });
     if (m.hint && !lead.campaign_id) await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: `Came from an ad · ${m.hint.slice(0, 500)}` });
+    if (acc.provider !== "qr") await programFromReply(lead, m.body || "").catch((e) => console.error("program reply", e));
     await campaignByKeywords(lead, `${m.body || ""} ${m.hint || ""}`).catch((e) => console.error("keywords", e));
+    if (acc.provider !== "qr") await askProgram(acc, lead).catch((e) => console.error("ask_program", e));
     if (acc.provider !== "qr") await awayReply(acc, lead.id).catch((e) => console.error("away", e));
   }
 }

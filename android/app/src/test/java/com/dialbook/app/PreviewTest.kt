@@ -141,6 +141,9 @@ class PreviewTest {
             .putExtra("number", "+91 90031 22334").putExtra("external_id", "x1").putExtra("direction", "incoming").putExtra("start", now - 1_800_000).putExtra("seconds", 95L)).setup().get()
         shot(un, "6-new-number")
         settle(); clickText(un.window.decorView, "Newspaper ad"); shot(un, "6b-new-number-newspaper")
+        val oc3 = Robolectric.buildActivity(OutcomeActivity::class.java, Intent(app, OutcomeActivity::class.java)
+            .putExtra("call_id", "k2").putExtra("lead_name", "New caller 2334").putExtra("lead_id", "l2").putExtra("seconds", 95L).putExtra("program_asked", true)).setup().get()
+        settle(); clickText(oc3.window.decorView, "●  Interested"); settle(); shot(oc3, "5c-call-outcome-interested-needs-program")
         val chat = Robolectric.buildActivity(ChatActivity::class.java, Intent(app, ChatActivity::class.java).putExtra("channel", "team").putExtra("title", "Everyone")).setup().get()
         shot(chat, "8-chat-thread")
     }

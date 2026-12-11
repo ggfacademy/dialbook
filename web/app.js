@@ -165,9 +165,20 @@ const endToday=()=>sod(now())+DAY;
 
 /* ---------- data operations ---------- */
 async function addActivity(leadId,kind,text='',data={}){return R(sb.from('activities').insert({lead_id:leadId,actor_id:S.me.id,kind,text,data}))}
+// Interested, Payment pending and Converted need the program they want (the batch details and reports depend on it)
+const HOT_STAGES=['interested','negotiation','won'];
 async function changeStage(l,to){if(!l||l.stage===to)return;const d={stage:to};
+  if(HOT_STAGES.includes(to)&&!l.campaign_id&&!l.contact_only&&progList().length){const c=await askProgram(stage(to)?.name||to);if(!c)return false;
+    await rpc('set_lead_program',{p_lead:l.id,p_campaign:c});l.campaign_id=c}
   if(to==='lost'&&S.hasLost){const r=await askLost(1);if(r===null)return false;d.lost_reason=r}
   await R(sb.from('leads').update(d).eq('id',l.id));await addActivity(l.id,'stage',d.lost_reason?'Reason: '+d.lost_reason:'',{from:l.stage,to,reason:d.lost_reason||undefined})}
+/* Program for a lead moved to Interested / Payment pending / Converted: resolves with the campaign id, or null if closed */
+function askProgram(what){return new Promise(res=>{if(S.progRes)S.progRes(null);
+  modal(`<h2>Which program do they want?</h2><p class="small muted" style="margin-top:-6px">This lead has no program yet. A lead marked ${esc(what)} needs one, so it gets the right batch details and counts in that program's reports.</p>
+  <select class="input" id="apCamp" style="margin-top:12px" aria-label="Program"><option value="">Pick the program…</option>${progList().map(c=>opt(c.id,c.name)).join('')}</select>
+  <div class="row" style="margin-top:12px"><button class="btn primary" id="apSave">Save</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
+  S.progRes=res;
+  $('#apSave').onclick=()=>{const v=$('#apCamp').value;if(!v)return toast('Pick the program');const f=S.progRes;S.progRes=null;closeModal();if(f)f(v)}})}
 /* Lost reason: resolves with the reason, or null if the person closed the box */
 function askLost(n){return new Promise(res=>{if(S.lostRes)S.lostRes(null);
   const rs=(S.cfg.lostReasons||[]).filter(Boolean);
@@ -999,6 +1010,7 @@ V.settings={live:false,mount(){
   <div class="card" data-tab="biz"><h2>Languages</h2><label class="field" style="max-width:420px"><span>Languages your team works in, one per line</span><textarea class="input" rows="6" data-sp="languagesText">${esc(d.languages.join('\n'))}</textarea></label><p class="small muted">Save to update the language lists everywhere.</p></div>
   <div class="card" data-tab="src"><h2>Source names</h2><label class="field" style="max-width:420px"><span>One per line (used in lists and filters)</span><textarea class="input" rows="6" data-sp="sourcesText">${esc(d.sources.join('\n'))}</textarea></label></div>
   ${awayCard(d)}
+  ${askProgCard(d)}
   <div class="card" data-tab="msg"><h2>Saved replies and quick messages</h2><p class="small muted" style="margin-top:-6px">Ready-made texts. WhatsApp ones are the <b>Saved replies</b> in the WhatsApp inbox (sent from the company number), and on a lead they open in the phone's WhatsApp or SMS app. Use ${TPLHELP} and {phone}; course details come from the lead's campaign (Campaigns → Edit). Approved WhatsApp API templates are managed under WhatsApp above.</p>
   ${d.templates.map((x,i)=>`<div class="set-item"><div class="row"><input class="input" style="max-width:260px" data-sp="templates.${i}.name" value="${esc(x.name)}" aria-label="Template name"><select class="input" style="width:auto" data-sp="templates.${i}.channel" aria-label="Channel">${opt('whatsapp','WhatsApp',x.channel)}${opt('sms','SMS',x.channel)}</select><button class="btn sm ghost" data-act="setDel" data-v="templates.${i}" aria-label="Remove">${ic('x')}</button></div><textarea class="input" rows="3" data-sp="templates.${i}.body" aria-label="Message">${esc(x.body)}</textarea></div>`).join('')}
   <button class="btn sm" data-act="setAdd" data-v="templates">${ic('plus')}Add saved reply</button></div></div>`;
@@ -1019,6 +1031,20 @@ function awayCard(d){
     <div class="field" style="margin-top:8px"><span>Working days</span><div class="row" style="gap:12px;flex-wrap:wrap">${D.map((n,i)=>`<label class="row" style="gap:4px"><input type="checkbox" data-sp="away.day${i}" ${w['day'+i]?'checked':''}> ${n}</label>`).join('')}</div></div>
     <label class="field" style="margin-top:8px;max-width:520px"><span>Holidays (one date per line, e.g. 25-12-2026; the office counts as closed all day)</span><textarea class="input mono" rows="3" data-sp="away.holidays" placeholder="25-12-2026&#10;01-01-2027">${esc(w.holidays||'')}</textarea></label>
     <p class="small muted">If Interakt also has a working-hours reply switched on, turn one of them off so people don't get two. Press <b>Save changes</b> at the top.</p></div>`;
+}
+/* "Which city's training?" (Settings → Messaging): a WhatsApp chat that arrives with no program is asked once, with a
+   numbered list of the active programs; the reply sets the program (whatsapp / whatsapp-webhook functions). On unless switched off. */
+function askProgCard(d){
+  const a=d.askProgram=d.askProgram||{on:true};
+  const ps=progList().slice().sort((x,y)=>x.name.localeCompare(y.name)).map((c,i)=>{const city=(c.name.split(/\s[-–]\s/).pop()||c.name).trim();
+    return `${i+1}. ${city} – ${/audit/i.test(c.name)?'Gold Audit & Appraisal':'Gold Appraisal'}${(c.language||(/mumbai/i.test(city)?'Hindi':''))?` (${c.language||'Hindi'})`:''}`});
+  return `<div class="card" data-tab="msg"><h2>Ask new chats which city</h2><p class="small muted" style="margin-top:-6px">When someone writes on WhatsApp and Dialpro can't tell which program they want (no ad, no city), it asks them once. Their reply (“2”, or the city's name) sets the program, and that program's welcome messages follow. Not sent while someone on the team is replying in that chat.</p>
+    <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" data-sp="askProgram.on" ${a.on!==false?'checked':''}> <b>Ask which city's training they want</b></label>
+    <div class="code-box small" style="white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;max-width:520px">Hi {first_name}, thank you for your interest in our training 🙏
+Which city's training would you like to join? Please reply with the number:
+
+${esc(ps.join('\n'))}</div>
+    <p class="small muted" style="margin-top:6px">The list is your active programs (Campaigns). Press <b>Save changes</b> at the top.</p></div>`;
 }
 V.settings.load=async()=>{setDecor();Promise.allSettled([waSettings(),isAdmin()&&lsSettings(),isAdmin()&&nuSettings()]).then(setDecor)};
 /* Settings: every card becomes a colour-coded section with an icon, and each tab gets a jump bar to its sections
@@ -1058,7 +1084,7 @@ function setDecor(){
 }
 /* ---------- modal & drawer ---------- */
 function modal(html){histMark('md');$('#md').innerHTML=`<div class="overlay modal-ov" data-act="closeMd"></div><div class="modal" role="dialog" aria-modal="true"><button class="btn sm ghost x" data-act="closeMd" aria-label="Close">${ic('x')}</button>${html}</div>`;setTimeout(()=>$('#md .modal input:not([type=checkbox]),#md .modal select')?.focus(),30)}
-function closeModal(){$('#md').innerHTML='';if(S.lostRes){const f=S.lostRes;S.lostRes=null;f(null)}}
+function closeModal(){$('#md').innerHTML='';if(S.lostRes){const f=S.lostRes;S.lostRes=null;f(null)}if(S.progRes){const f=S.progRes;S.progRes=null;f(null)}}
 function fuTime(v){const d=new Date();const at11=n=>{d.setDate(d.getDate()+n);d.setHours(11,0,0,0);return d.getTime()};return v==='1h'?now()+36e5:v==='3h'?now()+3*36e5:v==='tmr'?at11(1):v==='2d'?at11(2):v==='7d'?at11(7):null}
 function outcomeForm(p,noTimer,lead){return `<div class="field"><span>Call outcome</span><div class="dispo-grid">${S.cfg.dispositions.map(d=>`<button type="button" class="dispo" data-act="pick" data-p="${p}" data-v="${d.id}" aria-pressed="false">${esc(d.name)}<small>${d.connected?'Connected':'Not connected'}${d.stage?' · to '+esc(stage(d.stage)?.name||''):''}</small></button>`).join('')}</div></div>
 <div id="${p}Prog">${needProg(lead)?progAskHTML(p):''}</div>
@@ -1074,8 +1100,11 @@ const progList=()=>S.campaigns.filter(c=>c.active!==false);
 const needProg=l=>!!(l&&!l.campaign_id&&!l.contact_only&&progList().length);
 function progAskHTML(p){return `<div class="field prog-ask" style="margin-top:12px"><span>Which program do they want?</span><select class="input" id="${p}Camp" aria-label="Which program do they want?"><option value="">Pick the program…</option>${progList().map(c=>opt(c.id,c.name)).join('')}<option value="_unsure">Not sure yet</option></select><div class="small muted" style="margin-top:4px">This lead has no program yet. Picking one also starts that program's welcome messages on WhatsApp.</div></div>`}
 function progAsk(p,l){const box=$('#'+p+'Prog');if(!box)return;if(!needProg(l)){box.innerHTML='';return}if(!$('#'+p+'Camp'))box.innerHTML=progAskHTML(p)}
-// The program is needed when they picked up and stay interested (not for "Did not pick" or "Not interested")
-const progMissing=o=>{const d=dispo(o.outcome);return !!(o.askProg&&!o.camp&&d?.connected&&d.stage!=='lost')};
+// The program is needed unless the lead is lost; "Not sure yet" is not enough for Interested, Payment pending or Converted.
+// Returns what to tell the person, or '' when nothing is missing.
+const progMissing=o=>{const d=dispo(o.outcome);if(!o.askProg||!d?.connected||d.stage==='lost')return '';
+  if(!o.camp)return 'Pick the program they want, or Not sure yet';
+  if(o.camp==='_unsure'&&HOT_STAGES.includes(d.stage))return `“Not sure yet” isn’t enough for ${d.name}: pick the program they want`;return ''};
 async function saveProg(leadId,o){if(o.camp&&o.camp!=='_unsure')await rpc('set_lead_program',{p_lead:leadId,p_campaign:o.camp})}
 
 function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
@@ -1268,7 +1297,7 @@ V.dialer={live:false,mount(){
 async function saveCall(p){
   const leadId=p==='dc'?S.dialLead?.id:S.openLead;if(!leadId)return;
   const o=readOutcome(p);if(!o.outcome)return toast('Pick a call outcome first');
-  if(progMissing(o))return toast('Pick the program they want, or Not sure yet');
+  if(progMissing(o))return toast(progMissing(o));
   let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return}
   tStop(p);
   try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why});await saveProg(leadId,o)}catch(e){return fail(e)}
@@ -1557,7 +1586,7 @@ document.addEventListener('click',async e=>{
     case'fuq':$('#'+p+'Fu').value=v==='none'?'':toLocalInput(fuTime(v));break;
     case'saveCall':saveCall(p);break;
     case'logPending':S.pick.pm=null;pendingModal(id);break;
-    case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');if(progMissing(o))return toast('Pick the program they want, or Not sure yet');let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return toast('Not saved: pick a reason, or a different outcome')}
+    case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');if(progMissing(o))return toast(progMissing(o));let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return toast('Not saved: pick a reason, or a different outcome')}
       await rpc('set_call_outcome',{p_call:id,p_outcome:o.outcome,p_note:o.note,p_follow_up:o.fu?iso(o.fu):null});if(why&&S.hasLost&&S.lead)await rpc('set_lost_reason',{p_lead:S.lead.id,p_reason:why});if(S.lead)await saveProg(S.lead.id,o);closeModal();toast('Outcome saved');loadDrawer();break}
     case'lostPick':{const r=v||($('#lostOther')?.value||'').trim();if(!r)return toast('Pick or type a reason');const f=S.lostRes;S.lostRes=null;closeModal();if(f)f(r);break}
     case'playRec':{const {data,error}=await sb.storage.from('recordings').createSignedUrl(v,3600);if(error)throw error;const box=t.parentElement;box.innerHTML=`<audio controls autoplay src="${esc(data.signedUrl)}"></audio>`;break}
@@ -1616,6 +1645,7 @@ document.addEventListener('click',async e=>{
     case'dSkip':tStop('dc');S.dialer.skipped++;S.dialer.i++;S.pick.dc=null;render();break;
     case'dEnd':tStop('dc');S.dialer=null;render();break;
     case'saveSet':{const d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
+      if(d.askProgram)d.askProgram.on=!!d.askProgram.on;
       if(d.away){const w=d.away;w.days=[0,1,2,3,4,5,6].filter(i=>w['day'+i]);[0,1,2,3,4,5,6].forEach(i=>delete w['day'+i]);w.on=!!w.on;
         if(w.on&&!String(w.text||'').trim())return toast('Write the away message, or turn it off.');if(w.on&&!w.days.length)return toast('Tick at least one working day for the away message.');if(w.on&&String(w.end||'19:00')<=String(w.start||'09:30'))return toast('Office closes must be later than office opens. For 6 pm pick 06:00 PM (18:00).')}
       if(d.targets){const num=x=>{const n=Math.round(+x);return n>0?n:''};const T=d.targets;['calls','connected','converted'].forEach(k=>T[k]=num(T[k]));for(const [uid,o] of Object.entries(T.agents||{})){['calls','connected','converted'].forEach(k=>{o[k]=num(o[k]);if(o[k]==='')delete o[k]});if(!Object.keys(o).length)delete T.agents[uid]}}
@@ -1670,7 +1700,7 @@ let dragId=null;
 document.addEventListener('dragstart',e=>{const c=e.target.closest&&e.target.closest('.kcard');if(!c)return;dragId=c.dataset.id;try{e.dataTransfer.setData('text/plain',dragId);e.dataTransfer.effectAllowed='move'}catch(_){}});
 document.addEventListener('dragover',e=>{const c=e.target.closest&&e.target.closest('.col[data-stage]');if(!c||!dragId)return;e.preventDefault();$$('.col.over').forEach(x=>x!==c&&x.classList.remove('over'));c.classList.add('over')});
 document.addEventListener('drop',async e=>{const c=e.target.closest&&e.target.closest('.col[data-stage]');$$('.col.over').forEach(x=>x.classList.remove('over'));if(!c||!dragId)return;e.preventDefault();const lid=dragId;dragId=null;
-  try{const {data:l}=await R(sb.from('leads').select('id,stage,name').eq('id',lid).single());if(l.stage!==c.dataset.stage){if(await changeStage(l,c.dataset.stage)===false)return;toast(`${l.name} moved to ${stage(c.dataset.stage)?.name}`);V.pipeline.load()}}catch(err){fail(err)}});
+  try{const {data:l}=await R(sb.from('leads').select('id,stage,name,campaign_id,contact_only').eq('id',lid).single());if(l.stage!==c.dataset.stage){if(await changeStage(l,c.dataset.stage)===false)return;toast(`${l.name} moved to ${stage(c.dataset.stage)?.name}`);V.pipeline.load()}}catch(err){fail(err)}});
 document.addEventListener('dragend',()=>{dragId=null;$$('.col.over').forEach(x=>x.classList.remove('over'))});
 
 
