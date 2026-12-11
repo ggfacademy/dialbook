@@ -44,6 +44,17 @@ begin
     select a.campaign_id into campaign_id from public.wa_ad_programs a join public.campaigns c on c.id = a.campaign_id and c.active where a.ad_id = sid;
     if campaign_id is not null then why := 'the ad is for ' || (select name from public.campaigns where id = campaign_id); return; end if;
   end if;
+  -- 3. no keyword and no saved link: the program most of this ad's other leads are in (at least 3 of them, 70% or more)
+  --    (added 11 Dec 2026; uses the index activities_ad_source below)
+  if sid is not null then
+    select x.cid into campaign_id from (
+      select l.campaign_id cid, count(*) n, sum(count(*)) over () tot
+        from public.activities a join public.leads l on l.id = a.lead_id join public.campaigns c on c.id = l.campaign_id and c.active
+       where a.text like 'Came from an ad%' and substring(a.text from 'source_id: (\d+)') = sid
+       group by l.campaign_id) x
+     where x.n >= 3 and x.n >= 0.7 * x.tot order by x.n desc limit 1;
+    if campaign_id is not null then why := 'most leads from this ad are for ' || (select name from public.campaigns where id = campaign_id); return; end if;
+  end if;
   if t ~ '[\u0B80-\u0BFF]' then        -- Tamil
     select k.campaign_id into campaign_id from public.campaign_keywords k join public.campaigns c on c.id = k.campaign_id and c.active
      where k.pattern ~ '[\u0B80-\u0BFF]' limit 1;
@@ -103,3 +114,6 @@ select distinct on (ad) ad, cid from (
    group by 1, 2) x
  order by ad, n desc
 on conflict (ad_id) do nothing;
+
+-- Finds the earlier leads from the same ad quickly (ad_program_guess step 3)
+create index if not exists activities_ad_source on public.activities ((substring(text from 'source_id: (\d+)'))) where text like 'Came from an ad%';
