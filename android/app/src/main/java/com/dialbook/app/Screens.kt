@@ -217,6 +217,11 @@ class OutcomeActivity : BaseActivity() {
     /** The lead has no program yet: ask which one they want. null = not answered, "" = Not sure yet. */
     private var progLead = ""
     private var program: String? = null
+    /** Asked a moment ago on the "New number" screen: ask again only if the outcome needs a program. */
+    private var progLater = false
+    private var progWrap: LinearLayout? = null
+    /** Interested, Payment pending and Converted need the program they want ("Not sure yet" is not enough). */
+    private fun hot(d: JSONObject?) = d != null && d.optString("stage") in setOf("interested", "negotiation", "won")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -241,7 +246,9 @@ class OutcomeActivity : BaseActivity() {
         lostBox = column(0).apply { visibility = android.view.View.GONE }
         c.add(lostBox!!, 14)
         val progBox = column(0).apply { visibility = android.view.View.GONE }
-        c.add(progBox, 20)
+        progLater = intent.getBooleanExtra("program_asked", false)
+        progWrap = column(0).apply { visibility = if (progLater) android.view.View.GONE else android.view.View.VISIBLE; add(progBox) }
+        c.add(progWrap!!, 20)
 
         c.add(section("Next follow-up"), 20)
         val (hs, chips) = chipRow()
@@ -256,8 +263,10 @@ class OutcomeActivity : BaseActivity() {
             val d = picked ?: run { toast("Pick an outcome first"); return@button }
             val askReason = needsReason(d)
             if (askReason && lostReason.isEmpty()) { toast("Pick why the lead is lost"); return@button }
-            if (progLead.isNotEmpty() && program == null && d.optBoolean("connected") && !askReason) {
-                toast("Pick the program they want, or Not sure yet"); return@button
+            val asking = progLead.isNotEmpty() && progBox.visibility == android.view.View.VISIBLE && progWrap?.visibility == android.view.View.VISIBLE
+            if (asking && !askReason && d.optBoolean("connected")) {
+                if (program == null) { toast("Pick the program they want, or Not sure yet"); return@button }
+                if (program == "" && hot(d)) { toast("“Not sure yet” isn't enough for ${d.optString("name")}: pick the program they want"); return@button }
             }
             val args = JSONObject().put("p_call", callId).put("p_outcome", d.getString("id")).put("p_note", notes.text.toString().trim())
                 .put("p_follow_up", if (followUp > 0) Fmt.iso(followUp) else JSONObject.NULL)
@@ -302,8 +311,9 @@ class OutcomeActivity : BaseActivity() {
             if (arr.length() == 0) list.add(text("Could not load outcomes. Check your internet and reopen this screen.", 14f, DANGER))
         })
 
-        // A lead without a program (a new caller, a "Hello, can I get more info?" chat): ask which one they want
-        if (!intent.getBooleanExtra("program_asked", false)) io({
+        // A lead without a program (a new caller, a "Hello, can I get more info?" chat): ask which one they want.
+        // Right after the "New number" screen it is asked again only for Interested, Payment pending or Converted.
+        io({
             val lid = (intent.getStringExtra("lead_id") ?: "").ifEmpty {
                 JSONArray(Api.get(this, "/rest/v1/calls?select=lead_id&id=eq.$callId")).optJSONObject(0)?.optString("lead_id") ?: ""
             }
@@ -347,6 +357,10 @@ class OutcomeActivity : BaseActivity() {
 
     private fun pick(d: JSONObject) {
         picked = d
+        if (progLater) {
+            progWrap?.visibility = if (hot(d)) android.view.View.VISIBLE else android.view.View.GONE
+            if (!hot(d)) program = null
+        }
         showReasons(needsReason(d))
         for ((id, v) in dispoViews) {
             val sel = id == d.getString("id")

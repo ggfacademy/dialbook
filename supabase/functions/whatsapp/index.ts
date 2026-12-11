@@ -20,6 +20,8 @@
 //   qr_logout     { account_id }
 //   test_account  { account_id }            admin: checks the credentials work
 //   away_reply    { lead_id, account_id }   x-cron-token only (from whatsapp-webhook): the away message, when the office is closed
+//   ask_program   { lead_id, account_id }   x-cron-token only (from whatsapp-webhook): asks a chat with no program, once,
+//                                           which city's training they want (whatsapp-webhook reads the reply)
 //   nurture_run   { }                       sends due nurture steps (called every 15 min by pg_cron with
 //                                           the x-cron-token header, or by an admin with "Run now")
 
@@ -711,6 +713,55 @@ async function awayReply(b: Obj): Promise<Obj> {
   return { sent: !r.error, why, error: r.error || null };
 }
 
+/* "Which city's training?": a chat with no program (just "Hello! Can I get more info on this?") is asked once, as a
+   numbered list of the active programs. whatsapp-webhook reads the reply ("2", "Hyderabad", "2️⃣"…) with the options
+   saved here, sets the program, and that program's welcome messages follow. Settings → Messaging can switch it off. */
+export type ProgOption = { n: number; id: string; name: string; label: string; words: string[] };
+export function programOptions(camps: Obj[], keywords: Obj = {}): ProgOption[] {
+  return camps.filter((c) => c?.id && c?.name).sort((a, b) => String(a.name).localeCompare(String(b.name))).map((c, i) => {
+    const name = String(c.name);
+    const city = (name.split(/\s[-–]\s/).pop() || name).trim();
+    const course = /audit/i.test(name) ? "Gold Audit & Appraisal" : "Gold Appraisal";
+    const lang = String(c.language || "").trim() || (/mumbai/i.test(city) ? "Hindi" : "");
+    const words = [city, ...String(keywords[c.id] || "").split(",")].map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 3);
+    return { n: i + 1, id: String(c.id), name, label: `${city} – ${course}${lang ? ` (${lang})` : ""}`, words: [...new Set(words)] };
+  });
+}
+export function askProgramText(firstName: string, opts: ProgOption[]): string {
+  return [`Hi ${firstName || "there"}, thank you for your interest in our training 🙏`,
+    "Which city's training would you like to join? Please reply with the number:", "",
+    ...opts.map((o) => `${o.n}. ${o.label}`)].join("\n");
+}
+async function askProgram(b: Obj): Promise<Obj> {
+  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const cfg = st?.data || {};
+  if (cfg.askProgram?.on === false) return { skipped: "off" };
+  const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", b.account_id).maybeSingle();
+  if (!acc || acc.provider === "qr") return { skipped: "not a company number" };
+  const { data: lead } = await admin.from("leads").select("*").eq("id", b.lead_id).maybeSingle();
+  if (!lead || lead.dnd || lead.contact_only || lead.campaign_id || ["won", "lost"].includes(lead.stage)) return { skipped: "has a program, or closed" };
+  const { count: asked } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).not("data->ask_program", "is", null);
+  if (asked) return { skipped: "already asked" };
+  // Someone on the team is answering this chat right now: no automatic question
+  const { count: live } = await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "out")
+    .not("sender_id", "is", null).gte("created_at", new Date(Date.now() - 1800e3).toISOString());
+  if (live) return { skipped: "team is replying" };
+  const { data: camps } = await admin.from("campaigns").select("id,name,language").eq("active", true);
+  const opts = programOptions(camps || [], cfg.waKeywords || {});
+  if (opts.length < 2) return { skipped: "fewer than two programs" };
+  // Claim the question first: two messages arriving together must not both ask it
+  const { data: claim } = await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: "Waiting for their reply: which city's training they want",
+    data: { ask_program: opts.map((o) => ({ n: o.n, id: o.id, name: o.name, words: o.words })) } }).select("id").single();
+  if (!claim) return { skipped: "could not save the question" };
+  const { data: first } = await admin.from("activities").select("id").eq("lead_id", lead.id).not("data->ask_program", "is", null).order("created_at").order("id").limit(1);
+  if (first?.[0]?.id !== claim.id) { await admin.from("activities").delete().eq("id", claim.id); return { skipped: "already asked" }; }
+  const text = askProgramText(String(lead.name || "").split(" ")[0].replace(/[^\p{L}\p{M}.'-]/gu, ""), opts);
+  const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", acc.id).maybeSingle();
+  const r = await deliver(acc, s?.data || {}, lead, { text, params: [], senderId: null, note: "Asked on WhatsApp which city's training they want (automatic)" });
+  if (r.error) { await admin.from("activities").delete().eq("id", claim.id); return { sent: false, error: r.error }; }
+  return { sent: true };
+}
+
 async function runNurture(): Promise<Obj> {
   const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
   const cfg: Obj = st?.data || {};
@@ -800,6 +851,7 @@ Deno.serve(async (req) => {
     const b: Obj = await req.json().catch(() => ({}));
     if (b.action === "nurture_run" && await cronAllowed(req)) return json(await runNurture());
     if (b.action === "away_reply" && await cronAllowed(req)) return json(await awayReply(b));
+    if (b.action === "ask_program" && await cronAllowed(req)) return json(await askProgram(b));
     const userClient = createClient(SB_URL, ANON, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
     const { data: { user } } = await userClient.auth.getUser();
     if (!user) return json({ error: "Please sign in again." }, 401);
