@@ -24,3 +24,14 @@ end $function$;
 -- update leads set source = 'FACEBOOK' where source ~ '^FACEBOOK\s*[–—-]';
 -- update leads set source = 'INCOMING CALL' where source in ('PHONE CALL', 'OTHERS');
 -- alter table leads enable trigger leads_before_update;
+
+-- 12 Dec 2026 (owner's request): "Facebook Ads", "FB", "Meta ads" and any other source starting with FACEBOOK
+-- are all saved as FACEBOOK. The one FACEBOOK ADS lead was moved (old source kept in source_merge_backup), and
+-- the Source list choice "Facebook Ads" in Settings was renamed "Facebook".
+create or replace function public.leads_source_upper() returns trigger language plpgsql as $function$
+begin
+  new.source := upper(btrim(new.source));
+  if new.source ~ '^(FACEBOOK.*|FB( ADS?| LEADS?)?|META( ADS?| LEADS?)?)$' then new.source := 'FACEBOOK'; end if;
+  if new.source in ('PHONE CALL', 'OTHERS', 'OTHER') then new.source := 'INCOMING CALL'; end if;
+  return new;
+end $function$;
