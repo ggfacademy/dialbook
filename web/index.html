@@ -581,6 +581,11 @@ tbody tr.click:hover{background:var(--accent-soft)}
 .chip-lang{border:1px solid var(--line);color:var(--fg);font-weight:600;flex:none;overflow:visible}
 .chip-form{background:var(--surface2);color:var(--muted)}
 .chip-ig{background:color-mix(in srgb,#c13584 12%,var(--surface));color:#a3236e}
+.lead-scr{display:flex;flex-wrap:nowrap;gap:4px;margin-top:4px}
+.chip-scr{display:inline-block;padding:1px 7px;border-radius:5px;font-size:.7rem;font-weight:600;white-space:nowrap}
+.chip-scr.ok{color:var(--call);background:var(--call-soft)}
+.chip-scr.mid{color:var(--warn);background:var(--warn-soft)}
+.chip-scr.no{color:var(--danger);background:var(--danger-soft)}
 .assignee{display:inline-flex;align-items:center;gap:7px;max-width:140px;line-height:1.25}
 .av.xs{width:24px;height:24px;font-size:.62rem}
 .oc{display:inline-flex;align-items:center;gap:6px;font-weight:500;white-space:nowrap}
@@ -690,7 +695,7 @@ tbody tr.click:hover{background:var(--accent-soft)}
   .lt td.lead-td{min-width:0}
   .lt td.acts-td{grid-column:2;grid-row:1/span 3;align-self:center}
   .lt td.st-td,.lt td.fu-td{padding-left:44px;display:inline-block}
-  .lt .lead-tags{max-width:100%}
+  .lt .lead-tags{max-width:100%} .lt .lead-scr{flex-wrap:wrap}
   .row-acts .btn{width:42px;height:42px}
   .flt>*:not(#lq):not(.flt-btn){display:none}
   .flt.open>*{display:flex}
