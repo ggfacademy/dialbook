@@ -1081,7 +1081,7 @@ function awayCard(d){
    numbered list of the active programs; the reply sets the program (whatsapp / whatsapp-webhook functions). On unless switched off. */
 function askProgCard(d){
   const a=d.askProgram=d.askProgram||{on:true};
-  const ps=progList().slice().sort((x,y)=>x.name.localeCompare(y.name)).map((c,i)=>{const city=(c.name.split(/\s[-–]\s/).pop()||c.name).trim();
+  const ps=progList().filter(c=>!isOthersCamp(c)).slice().sort((x,y)=>x.name.localeCompare(y.name)).map((c,i)=>{const city=(c.name.split(/\s[-–]\s/).pop()||c.name).trim();
     return `${i+1}. ${city} – ${/audit/i.test(c.name)?'Gold Audit & Appraisal':'Gold Appraisal'}${(c.language||(/mumbai/i.test(city)?'Hindi':''))?` (${c.language||'Hindi'})`:''}`});
   return `<div class="card" data-tab="msg"><h2>Ask new chats which city</h2><p class="small muted" style="margin-top:-6px">When someone writes on WhatsApp and Dialpro can't tell which program they want (no ad, no city), it asks them once. Their reply (“2”, or the city's name) sets the program, and that program's welcome messages follow. Not sent while someone on the team is replying in that chat.</p>
     <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" data-sp="askProgram.on" ${a.on!==false?'checked':''}> <b>Ask which city's training they want</b></label>
@@ -1089,7 +1089,22 @@ function askProgCard(d){
 Which city's training would you like to join? Please reply with the number:
 
 ${esc(ps.join('\n'))}</div>
-    <p class="small muted" style="margin-top:6px">The list is your active programs (Campaigns). Press <b>Save changes</b> at the top.</p></div>`;
+    <label class="row" style="gap:8px;margin:12px 0 6px"><input type="checkbox" data-sp="askProgram.screening" ${a.screening!==false?'checked':''}> <b>Then ask if they can attend the next batch and whether the fee is OK</b></label>
+    <p class="small muted" style="margin:-2px 0 6px">One question at a time, after they pick the city. The next batch comes from the Training calendar and the fee from the program (Campaigns). Their answers set the lead's priority for calling: Yes and Yes → Hot, any No → Cold, otherwise Warm.</p>
+    <div class="code-box small" style="white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;max-width:520px">Thank you {first_name} 🙏
+The next {city} batch is on {dates}.
+Can you attend these dates? Please reply with the number:
+
+1. Yes
+2. I'll join the next batch
+3. No</div>
+    <div class="code-box small" style="white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;max-width:520px;margin-top:6px">The course fee is {fee}.
+Is the fee OK for you? Please reply with the number:
+
+1. Yes
+2. I'd like to discuss it
+3. No</div>
+    <p class="small muted" style="margin-top:6px">The list is your active programs (Campaigns), except "Others". Press <b>Save changes</b> at the top.</p></div>`;
 }
 V.settings.load=async()=>{setDecor();Promise.allSettled([waSettings(),isAdmin()&&lsSettings(),isAdmin()&&nuSettings()]).then(setDecor)};
 /* Settings: every card becomes a colour-coded section with an icon, and each tab gets a jump bar to its sections
@@ -1150,6 +1165,8 @@ function scrAsk(p,l){const b=$('#'+p+'Scr');if(b)b.innerHTML=scrAskHTML(p,l)}
 async function saveScr(leadId,o){if(o.askScr)await rpc('set_lead_screening',{p_lead:leadId,p_dates:o.sd,p_fee:o.sf})}
 // A lead without a program (a new caller, a "Hello! Can I get more info on this?" chat): ask which one they want
 const progList=()=>S.campaigns.filter(c=>c.active!==false);
+/* "Others" (another city, job seekers…): a campaign telecallers can pick, but never offered on WhatsApp and with no welcome messages */
+const isOthersCamp=c=>c?.details?.kind==='others'||/^others?$/i.test(String(c?.name||'').trim());
 const needProg=l=>!!(l&&!l.campaign_id&&!l.contact_only&&progList().length);
 function progAskHTML(p){return `<div class="field prog-ask" style="margin-top:12px"><span>Which program do they want?</span><select class="input" id="${p}Camp" aria-label="Which program do they want?"><option value="">Pick the program…</option>${progList().map(c=>opt(c.id,c.name)).join('')}<option value="_unsure">Not sure yet</option></select><div class="small muted" style="margin-top:4px">This lead has no program yet. Picking one also starts that program's welcome messages on WhatsApp.</div></div>`}
 function progAsk(p,l){const box=$('#'+p+'Prog');if(!box)return;if(!needProg(l)){box.innerHTML='';return}if(!$('#'+p+'Camp'))box.innerHTML=progAskHTML(p)}
@@ -1700,7 +1717,7 @@ document.addEventListener('click',async e=>{
     case'dSkip':tStop('dc');S.dialer.skipped++;S.dialer.i++;S.pick.dc=null;render();break;
     case'dEnd':tStop('dc');S.dialer=null;render();break;
     case'saveSet':{const d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
-      if(d.askProgram)d.askProgram.on=!!d.askProgram.on;
+      if(d.askProgram){d.askProgram.on=!!d.askProgram.on;d.askProgram.screening=d.askProgram.screening!==false}
       if(d.away){const w=d.away;w.days=[0,1,2,3,4,5,6].filter(i=>w['day'+i]);[0,1,2,3,4,5,6].forEach(i=>delete w['day'+i]);w.on=!!w.on;
         if(w.on&&!String(w.text||'').trim())return toast('Write the away message, or turn it off.');if(w.on&&!w.days.length)return toast('Tick at least one working day for the away message.');if(w.on&&String(w.end||'19:00')<=String(w.start||'09:30'))return toast('Office closes must be later than office opens. For 6 pm pick 06:00 PM (18:00).')}
       if(d.targets){const num=x=>{const n=Math.round(+x);return n>0?n:''};const T=d.targets;['calls','connected','converted'].forEach(k=>T[k]=num(T[k]));for(const [uid,o] of Object.entries(T.agents||{})){['calls','connected','converted'].forEach(k=>{o[k]=num(o[k]);if(o[k]==='')delete o[k]});if(!Object.keys(o).length)delete T.agents[uid]}}

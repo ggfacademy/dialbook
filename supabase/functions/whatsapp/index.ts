@@ -22,6 +22,8 @@
 //   away_reply    { lead_id, account_id }   x-cron-token only (from whatsapp-webhook): the away message, when the office is closed
 //   ask_program   { lead_id, account_id }   x-cron-token only (from whatsapp-webhook): asks a chat with no program, once,
 //                                           which city's training they want (whatsapp-webhook reads the reply)
+//   ask_screen    { lead_id, account_id }   x-cron-token only (from whatsapp-webhook): after that reply, asks one at a time
+//                                           whether they can attend the next batch and whether the fee is OK, then thanks them
 //   nurture_run   { }                       sends due nurture steps (called every 15 min by pg_cron with
 //                                           the x-cron-token header, or by an admin with "Run now")
 
@@ -746,8 +748,8 @@ async function askProgram(b: Obj): Promise<Obj> {
   const { count: live } = await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "out")
     .not("sender_id", "is", null).gte("created_at", new Date(Date.now() - 1800e3).toISOString());
   if (live) return { skipped: "team is replying" };
-  const { data: camps } = await admin.from("campaigns").select("id,name,language").eq("active", true);
-  const opts = programOptions(camps || [], cfg.waKeywords || {});
+  const { data: camps } = await admin.from("campaigns").select("id,name,language,details").eq("active", true);
+  const opts = programOptions((camps || []).filter((c: Obj) => !isOthers(c)), cfg.waKeywords || {});
   if (opts.length < 2) return { skipped: "fewer than two programs" };
   // Claim the question first: two messages arriving together must not both ask it
   const { data: claim } = await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: "Waiting for their reply: which city's training they want",
@@ -760,6 +762,86 @@ async function askProgram(b: Obj): Promise<Obj> {
   const r = await deliver(acc, s?.data || {}, lead, { text, params: [], senderId: null, note: "Asked on WhatsApp which city's training they want (automatic)" });
   if (r.error) { await admin.from("activities").delete().eq("id", claim.id); return { sent: false, error: r.error }; }
   return { sent: true };
+}
+
+/* Dates and fee: once a chat has picked its city from "Which city's training?", it is asked (one question at a time) whether
+   it can attend the next batch in the Training calendar and whether the fee is OK, then thanked. whatsapp-webhook reads the
+   answers ("1", "Yes", "next batch"…) into the lead's screen_dates / screen_fee, the same answers a Facebook form gives,
+   which set its priority for calling, and calls this again for the next question. Answers are marked auto_answer, so they
+   don't stop the program's welcome messages. Settings → Messaging switches it off (askProgram.screening). */
+/** The "Others" campaign (another city, job seekers…): no welcome messages, never offered in the city question. */
+export const isOthers = (c: Obj) => String(c?.details?.kind || "") === "others" || /^others?$/i.test(String(c?.name || "").trim());
+const TB_CITY: Obj = { chn: "Chennai", chennai: "Chennai", vjw: "Vijayawada", vijayawada: "Vijayawada", hyd: "Hyderabad", hyderabad: "Hyderabad",
+  mum: "Mumbai", mumbai: "Mumbai", mys: "Mysuru", mysuru: "Mysuru", mysore: "Mysuru" };
+/** Does a Training calendar batch ("MSME GAC CHN", "MSME GAA MUMBAI") belong to this program? Same rule as the website's batch cards. */
+export function batchForProgram(title: string, campName: string): boolean {
+  const w = String(title || "").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  const city = String(w.map((x) => TB_CITY[x]).find(Boolean) || "");
+  const kind = w.includes("gjsci") ? "gjsci" : (w.includes("gaa") || w.includes("audit")) ? "gaa" : "gac";
+  const n = String(campName || "").toLowerCase();
+  return !!city && n.includes(city.toLowerCase().slice(0, 6)) && (kind === "gaa" ? /audit/.test(n) : kind === "gjsci" ? /gjsci/.test(n) : !/audit|gjsci/.test(n));
+}
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2026-12-21", "2026-12-24" → "21–24 Dec 2026" (as on the Training calendar). */
+export function batchDates(a: string, b?: string): string {
+  const [y1, m1, d1] = String(a).split("-").map(Number), [y2, m2, d2] = String(b || a).split("-").map(Number);
+  if (y1 === y2 && m1 === m2) return d1 === d2 ? `${d1} ${MON[m1 - 1]} ${y1}` : `${d1}–${d2} ${MON[m1 - 1]} ${y1}`;
+  return `${d1} ${MON[m1 - 1]}${y1 === y2 ? "" : " " + y1} – ${d2} ${MON[m2 - 1]} ${y2}`;
+}
+async function nextBatch(campName: string): Promise<string> {
+  const today = new Date(Date.now() + 330 * 60e3).toISOString().slice(0, 10);   // India date: a batch starting today is too late
+  const { data } = await admin.from("training_batches").select("title,starts,ends").gt("starts", today).order("starts").limit(40);
+  const b = (data || []).find((x: Obj) => batchForProgram(x.title, campName));
+  return b ? batchDates(b.starts, b.ends) : "";
+}
+export function screenText(step: string, o: Obj): string {
+  const hi = `Thank you${o.first ? " " + o.first : ""} 🙏`;
+  if (step === "dates") return [hi, `The next ${o.city} batch is on ${o.dates}.`, "Can you attend these dates? Please reply with the number:", "",
+    "1. Yes", "2. I'll join the next batch", "3. No"].join("\n");
+  if (step === "fee") return [...(o.thank ? [hi] : []), `The course fee is ${o.fee}.`, "Is the fee OK for you? Please reply with the number:", "",
+    "1. Yes", "2. I'd like to discuss it", "3. No"].join("\n");
+  return "Thank you 🙏 Our team will contact you shortly.";
+}
+async function askScreen(b: Obj): Promise<Obj> {
+  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const cfg = st?.data || {};
+  if (cfg.askProgram?.on === false || cfg.askProgram?.screening === false) return { skipped: "off" };
+  const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", b.account_id).maybeSingle();
+  if (!acc || acc.provider === "qr") return { skipped: "not a company number" };
+  const { data: lead } = await admin.from("leads").select("*").eq("id", b.lead_id).maybeSingle();
+  if (!lead || lead.dnd || lead.contact_only || !lead.campaign_id || ["interested", "negotiation", "won", "lost"].includes(lead.stage)) return { skipped: "no program, or further along" };
+  const { data: camp } = await admin.from("campaigns").select("id,name,active,details").eq("id", lead.campaign_id).maybeSingle();
+  if (!camp || camp.active === false || isOthers(camp)) return { skipped: "not a training program" };
+  // Only chats that were asked "Which city's training?": this follows their answer
+  const { count: askedCity } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).not("data->ask_program", "is", null);
+  if (!askedCity) return { skipped: "not from the city question" };
+  const { data: prev } = await admin.from("activities").select("data").eq("lead_id", lead.id).not("data->ask_screen", "is", null);
+  const asked = new Set((prev || []).map((a: Obj) => String(a.data?.ask_screen?.step || "")));
+  if ((asked.has("dates") && !lead.screen_dates) || (asked.has("fee") && !lead.screen_fee)) return { skipped: "waiting for their answer" };
+  const city = (String(camp.name).split(/\s[-–]\s/).pop() || camp.name).trim();
+  const fee = String(camp.details?.fee || "").replace(/\s*\n\s*/g, ", ").trim();
+  const dates = lead.screen_dates || asked.has("dates") ? "" : await nextBatch(camp.name);
+  const step = dates ? "dates" : lead.screen_dates !== "no" && !lead.screen_fee && !asked.has("fee") && fee ? "fee" : asked.size && !asked.has("thanks") ? "thanks" : "";
+  if (!step) return { skipped: "nothing to ask" };
+  // Someone on the team is answering this chat right now: no automatic question
+  const { count: live } = await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "out")
+    .not("sender_id", "is", null).gte("created_at", new Date(Date.now() - 1800e3).toISOString());
+  if (live) return { skipped: "team is replying" };
+  const what = step === "dates" ? `can they attend the ${city} batch on ${dates}` : step === "fee" ? `is the fee (${fee}) OK` : "";
+  // Claim the question first: two messages arriving together must not both ask it
+  const { data: claim } = await admin.from("activities").insert({ lead_id: lead.id, kind: "note",
+    text: what ? `Waiting for their reply: ${what}` : "Thanked them for their answers", data: { ask_screen: { step, camp: camp.id } } }).select("id").single();
+  if (!claim) return { skipped: "could not save the question" };
+  const { data: first } = await admin.from("activities").select("id").eq("lead_id", lead.id).eq("data->ask_screen->>step", step).order("created_at").order("id").limit(1);
+  if (first?.[0]?.id !== claim.id) { await admin.from("activities").delete().eq("id", claim.id); return { skipped: "already asked" }; }
+  const nm = String(lead.name || "");
+  const firstName = /^(whatsapp|new caller)\s+\d+$/i.test(nm.trim()) ? "" : nm.split(" ")[0].replace(/[^\p{L}\p{M}.'-]/gu, "");
+  const text = screenText(step, { first: firstName, city, dates, fee, thank: !asked.size });
+  const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", acc.id).maybeSingle();
+  const r = await deliver(acc, s?.data || {}, lead, { text, params: [], senderId: null,
+    note: step === "dates" ? "Asked on WhatsApp whether they can attend the batch dates (automatic)" : step === "fee" ? "Asked on WhatsApp whether the fee is OK (automatic)" : "Thanked them on WhatsApp for their answers (automatic)" });
+  if (r.error) { await admin.from("activities").delete().eq("id", claim.id); return { sent: false, error: r.error }; }
+  return { sent: true, step };
 }
 
 async function runNurture(): Promise<Obj> {
@@ -788,7 +870,7 @@ async function runNurture(): Promise<Obj> {
     if ((lead.stage === "won" && !seq.include_won) || (lead.stage === "lost" && !seq.include_lost)) { await stop(lead.stage === "won" ? "Converted" : "Lost"); continue; }
     if (seq.stop_on_reply) {
       const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true })
-        .eq("lead_id", lead.id).eq("direction", "in").gt("created_at", e.enrolled_at);
+        .eq("lead_id", lead.id).eq("direction", "in").eq("auto_answer", false).gt("created_at", e.enrolled_at);   // answers to the dates/fee questions don't count
       if (count) { await stop("Replied on WhatsApp"); continue; }
     }
     const steps: Obj[] = Array.isArray(seq.steps) ? seq.steps : [];
@@ -852,6 +934,7 @@ Deno.serve(async (req) => {
     if (b.action === "nurture_run" && await cronAllowed(req)) return json(await runNurture());
     if (b.action === "away_reply" && await cronAllowed(req)) return json(await awayReply(b));
     if (b.action === "ask_program" && await cronAllowed(req)) return json(await askProgram(b));
+    if (b.action === "ask_screen" && await cronAllowed(req)) return json(await askScreen(b));
     const userClient = createClient(SB_URL, ANON, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
     const { data: { user } } = await userClient.auth.getUser();
     if (!user) return json({ error: "Please sign in again." }, 401);

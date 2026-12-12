@@ -84,22 +84,86 @@ export function pickProgramReply(text: string, opts: Obj[]): Obj | null {
   const found = opts.filter((o) => (o.words || []).some((w: string) => w && t.includes(String(w).toLowerCase())));
   return found.length === 1 ? found[0] : null;
 }
-async function programFromReply(lead: Obj, text: string) {
-  if (!lead || lead.campaign_id || !String(text || "").trim()) return;
+async function programFromReply(lead: Obj, text: string): Promise<boolean> {
+  if (!lead || lead.campaign_id || !String(text || "").trim()) return false;
   const { data: a } = await admin.from("activities").select("data,created_at").eq("lead_id", lead.id).not("data->ask_program", "is", null)
     .order("created_at", { ascending: false }).limit(1);
-  if (!a?.length || Date.now() - Date.parse(a[0].created_at) > 7 * 864e5) return;   // asked more than a week ago: a number now means something else
+  if (!a?.length || Date.now() - Date.parse(a[0].created_at) > 7 * 864e5) return false;   // asked more than a week ago: a number now means something else
   const hit = pickProgramReply(text, a[0].data?.ask_program);
-  if (!hit) return;
+  if (!hit) return false;
   const { data: c } = await admin.from("campaigns").select("id,name,active,language").eq("id", hit.id).maybeSingle();
-  if (!c || c.active === false) return;
+  if (!c || c.active === false) return false;
   const { data: cur } = await admin.from("leads").select("language").eq("id", lead.id).maybeSingle();
   const patch: Obj = { campaign_id: c.id };
   if (!cur?.language && c.language) patch.language = c.language;
   const { data: upd } = await admin.from("leads").update(patch).eq("id", lead.id).is("campaign_id", null).select("id");
-  if (!upd?.length) return;
+  if (!upd?.length) return false;
   await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: `Program set from their WhatsApp reply “${String(text).trim().slice(0, 40)}”: ${c.name}` });
   lead.campaign_id = c.id;
+  return true;
+}
+
+/** Answers to the dates and fee questions (whatsapp function, ask_screen). Step "dates": yes | next | no;
+ *  step "fee": yes | discuss | no. "1", "1️⃣", "Yes", "next batch", "illa"… Longer messages are questions, not answers. */
+export function pickScreenReply(text: string, step: string): string | null {
+  const raw = String(text || "").trim();
+  if (!raw || raw.length > 40 || (step !== "dates" && step !== "fee")) return null;
+  const vals = step === "fee" ? ["yes", "discuss", "no"] : ["yes", "next", "no"];
+  const num = raw.match(/^([1-3])(?!\d)/);
+  if (num) return vals[Number(num[1]) - 1];
+  const t = raw.toLowerCase().replace(/[^\p{L}\p{M}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  if (step === "dates" && /\b(next|later|another|agla|agle|adutha|aduttha|tarvatha|tarvata|mundina)\b/.test(t)) return "next";
+  if (step === "fee" && /\b(discuss|talk|call|negotia\w*|discount|reduce|less|kam|concession|emi|instal\w*)\b/.test(t)) return "discuss";
+  if (/\b(no problem|no issue|no issues)\b/.test(t)) return "yes";
+  if (/^(no|nope|not|nahi|nahin|nai|illa|illai|ledu|ledhu|kaadu|beda|cant|can't|cannot|costly|expensive|too much|too high)\b/.test(t) ||
+      /^(இல்லை|வேண்டாம்|లేదు|వద్దు|ಇಲ್ಲ|ಬೇಡ|नहीं|नही)/.test(t)) return "no";
+  if (/^(yes|yeah|yep|ya|yaa|s|ok|okay|k|sure|fine|done|haan|han|ha|haa|ji|ama|aama|aamaa|avunu|avnu|sare|houdu|hodu|sari)\b/.test(t) ||
+      /^(ஆம்|ஆமா|சரி|అవును|సరే|ಹೌದು|ಸರಿ|हाँ|हां|हा|ठीक)/.test(t)) return "yes";
+  return null;
+}
+/** A dates or fee question that is still waiting for this chat's answer (asked in the last 3 days). */
+async function screenPending(lead: Obj): Promise<string | null> {
+  if (!lead?.campaign_id) return null;
+  const { data: a } = await admin.from("activities").select("data,created_at").eq("lead_id", lead.id).not("data->ask_screen", "is", null)
+    .order("created_at", { ascending: false }).limit(1);
+  if (!a?.length || Date.now() - Date.parse(a[0].created_at) > 3 * 864e5) return null;
+  const step = String(a[0].data?.ask_screen?.step || "");
+  if (step !== "dates" && step !== "fee") return null;
+  const { data: l } = await admin.from("leads").select("screen_dates,screen_fee").eq("id", lead.id).maybeSingle();
+  if (!l || (step === "dates" ? l.screen_dates : l.screen_fee)) return null;
+  return step;
+}
+const SCREEN_LABEL: Obj = { dates: { yes: "Yes", next: "Next batch", no: "No" }, fee: { yes: "Yes", discuss: "Wants to discuss", no: "No" } };
+/** Saves an answer as the lead's screening answer (like a Facebook form's), with the priority it gives for calling:
+ *  any "No" → Cold, Yes + Yes → Hot (and due for a call now), otherwise Warm. "Next batch" also tags the lead. */
+async function saveScreenAnswer(lead: Obj, step: string, value: string, text: string) {
+  const { data: l } = await admin.from("leads").select("screen_dates,screen_fee,tags,stage").eq("id", lead.id).maybeSingle();
+  if (!l || ["won", "lost"].includes(l.stage)) return;
+  const patch: Obj = step === "dates" ? { screen_dates: value } : { screen_fee: value };
+  const dates = step === "dates" ? value : l.screen_dates, fee = step === "fee" ? value : l.screen_fee;
+  if (dates === "no" || fee === "no") patch.priority = "cold";
+  else if (dates && fee) {
+    patch.priority = dates !== "next" && fee === "yes" ? "hot" : "warm";
+    if (patch.priority === "hot") patch.next_follow_up_at = new Date().toISOString();
+  }
+  if (step === "dates" && value === "next") patch.tags = [...new Set([...(l.tags || []), "Next batch"])];
+  await admin.from("leads").update(patch).eq("id", lead.id);
+  await admin.from("activities").insert({ lead_id: lead.id, kind: "note",
+    text: `WhatsApp answer “${String(text).trim().slice(0, 30)}”: ${step === "dates" ? "can attend the batch dates" : "fee OK"}? ${SCREEN_LABEL[step][value]}` +
+      (patch.priority ? ` → ${patch.priority[0].toUpperCase()}${patch.priority.slice(1)}` : "") });
+}
+
+/** The next dates / fee question, or the thank-you (the "whatsapp" function decides and sends it). */
+async function askScreen(acc: Obj, lead: Obj) {
+  const { data: tk } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+  if (!tk?.value?.token) { console.error("ask_screen: no scheduler token (nurture.sql)"); return; }
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/whatsapp`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.value.token },
+    body: JSON.stringify({ action: "ask_screen", lead_id: lead.id, account_id: acc.id }),
+  });
+  const j = await r.json().catch(() => ({}));
+  console.log("ask_screen:", j?.sent ? `sent ${j.step}` : j?.skipped || j?.error || "not sent");
 }
 
 /** Still no program after the ad and keywords: ask once which city's training they want (the "whatsapp" function sends it). */
@@ -148,11 +212,18 @@ async function storeIncoming(acc: Obj, m: Incoming) {
   // Personal WhatsApp (QR): only chats with existing leads are stored, never personal chats.
   const lead = await leadFor(acc, m.phone, m.name, acc.provider !== "qr" && !m.fromMe);
   if (!lead) return;
+  // An answer to the automatic dates / fee question: marked, so it doesn't stop the welcome messages or count as a button tap
+  let screen: { step: string; value: string } | null = null;
+  if (!m.fromMe && acc.provider !== "qr") {
+    const step = await screenPending(lead).catch(() => null);
+    const value = step ? pickScreenReply(m.body || "", step) : null;
+    if (step && value) screen = { step, value };
+  }
   const row: Obj = {
     account_id: acc.id, lead_id: lead.id, phone_key: pkey(m.phone),
     direction: m.fromMe ? "out" : "in", sender_id: m.fromMe ? acc.owner_id : null,
     body: m.body || "", media_type: m.media || null, status: m.fromMe ? "sent" : "received",
-    provider_id: m.id || null, created_at: m.at || new Date().toISOString(),
+    provider_id: m.id || null, created_at: m.at || new Date().toISOString(), auto_answer: !!screen,
   };
   const { error } = await admin.from("wa_messages").insert(row);
   if (error && !String(error.message).includes("duplicate")) console.error(error.message);
@@ -162,7 +233,12 @@ async function storeIncoming(acc: Obj, m: Incoming) {
     if (m.ad) await admin.rpc("wa_ctwa_save", { p_lead: lead.id, p_clid: m.ad.ctwa_clid, p_ad: m.ad.ad_id, p_at: m.at || new Date().toISOString() })
       .then(({ error: e }) => { if (e) console.error("wa_ctwa_save", e.message); });
     if (m.hint && !lead.campaign_id) await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: `Came from an ad · ${m.hint.slice(0, 500)}` });
-    if (acc.provider !== "qr") await programFromReply(lead, m.body || "").catch((e) => console.error("program reply", e));
+    if (screen) {
+      await saveScreenAnswer(lead, screen.step, screen.value, m.body || "").catch((e) => console.error("screen answer", e));
+      await askScreen(acc, lead).catch((e) => console.error("ask_screen", e));
+    }
+    if (acc.provider !== "qr" && await programFromReply(lead, m.body || "").catch((e) => { console.error("program reply", e); return false; }))
+      await askScreen(acc, lead).catch((e) => console.error("ask_screen", e));
     await campaignByKeywords(lead, `${m.body || ""} ${m.hint || ""}`).catch((e) => console.error("keywords", e));
     if (acc.provider !== "qr") await askProgram(acc, lead).catch((e) => console.error("ask_program", e));
     if (acc.provider !== "qr") await awayReply(acc, lead.id).catch((e) => console.error("away", e));

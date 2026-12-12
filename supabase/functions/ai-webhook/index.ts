@@ -3,7 +3,12 @@
 //   https://<project>.supabase.co/functions/v1/ai-webhook?token=<WEBHOOK_SECRET>
 // Turn OFF "Verify JWT" for this function (Bolna cannot sign in).
 //
-// Secrets: WEBHOOK_SECRET (required), ANTHROPIC_API_KEY + ANTHROPIC_MODEL (optional, smarter outcomes)
+// A result whose token is missing or doesn't match WEBHOOK_SECRET is still used, but only for a call Dialpro itself
+// started, and only after reading that call back from Bolna with BOLNA_API_KEY (the posted body is then ignored).
+// So a wrong or old token in Bolna no longer loses results. pg_cron also calls { action: "sync" } with the
+// x-cron-token header every 10 minutes, which reads back any finished call whose result never arrived.
+//
+// Secrets: BOLNA_API_KEY, WEBHOOK_SECRET (optional now), ANTHROPIC_API_KEY + ANTHROPIC_MODEL (optional, smarter outcomes)
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
@@ -70,27 +75,33 @@ function classifyByRules(dispos: Dispo[], p: Record<string, unknown>, talked: bo
   return pick("info_shared", "callback");
 }
 
-Deno.serve(async (req) => {
-  const url = new URL(req.url);
-  const secret = Deno.env.get("WEBHOOK_SECRET");
-  if (!secret || url.searchParams.get("token") !== secret) return new Response("forbidden", { status: 403 });
-  if (req.method !== "POST") return ok("ready");
+type Obj = Record<string, unknown>;
 
-  let p: Record<string, unknown>;
-  try { p = await req.json(); } catch { return ok("no body"); }
-  const execId = String(p.id || p.execution_id || "");
-  if (!execId) return ok("no id");
+/** The call as Bolna has it now, read with our own API key (so nobody can fake a result). */
+async function fetchExec(execId: string): Promise<Obj | null> {
+  const key = Deno.env.get("BOLNA_API_KEY");
+  if (!key || !/^[A-Za-z0-9-]{8,80}$/.test(execId)) return null;
+  for (const u of [`https://api.bolna.ai/executions/${execId}`, `https://api.bolna.ai/v2/executions/${execId}`]) {
+    try {
+      const r = await fetch(u, { headers: { Authorization: `Bearer ${key}` } });
+      if (!r.ok) continue;
+      const j = await r.json().catch(() => null) as Obj | null;
+      const e = (j && typeof j.data === "object" && j.data ? j.data : j) as Obj | null;
+      if (e && String(e.id || e.execution_id || "") === execId) return e;
+    } catch { /* try the next address */ }
+  }
+  return null;
+}
 
-  const { data: ac } = await admin.from("ai_calls").select("*").eq("execution_id", execId).maybeSingle();
-  if (!ac) return ok("unknown call");
-
+/** Stores the latest status; once the call has ended, logs it as a call on the lead (once). */
+async function handle(ac: Obj, p: Obj): Promise<string> {
   const status = String(p.status || "unknown");
   await admin.from("ai_calls").update({ status, raw: p, updated_at: new Date().toISOString() }).eq("id", ac.id);
-  if (!TERMINAL.includes(status) || ac.call_id) return ok("stored");
+  if (!TERMINAL.includes(status) || ac.call_id) return "stored";
 
   const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
   const dispos: Dispo[] = st?.data?.dispositions || [];
-  const tel = (p.telephony_data || {}) as Record<string, unknown>;
+  const tel = (p.telephony_data || {}) as Obj;
   const duration = Math.round(Number(p.conversation_duration ?? tel.duration ?? 0)) || 0;
   const userSpoke = /(^|\n)\s*user\s*:/i.test(String(p.transcript || ""));
   const talked = status === "completed" && duration > 0 && userSpoke;
@@ -107,12 +118,13 @@ Deno.serve(async (req) => {
   if (fuDays !== null && fuDays >= 0) followUp = tomorrow11IST(Math.max(1, Math.round(fuDays)));
   else if (d?.fu) followUp = talked ? tomorrow11IST(1) : new Date(Date.now() + 3 * 3600e3).toISOString();
 
+  const execId = String(ac.execution_id);
   const { data: call } = await admin.from("calls").upsert({
     lead_id: ac.lead_id,
     agent_id: null,
     source: "ai",
     direction: "outgoing",
-    started_at: String(p.initiated_at || p.created_at || new Date().toISOString()),
+    started_at: String(p.initiated_at || p.created_at || ac.created_at || new Date().toISOString()),
     duration,
     connected: talked,
     outcome,
@@ -125,5 +137,48 @@ Deno.serve(async (req) => {
   }, { onConflict: "external_id", ignoreDuplicates: true }).select("id").maybeSingle();
 
   await admin.from("ai_calls").update(call?.id ? { call_id: call.id, outcome, summary } : { outcome, summary }).eq("id", ac.id);
-  return ok("logged");
+  return "logged";
+}
+
+async function cronOk(req: Request): Promise<boolean> {
+  const t = req.headers.get("x-cron-token") || "";
+  if (!t) return false;
+  const { data: sec } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+  return !!sec?.value?.token && sec.value.token === t;
+}
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+  if (req.method !== "POST") return ok("ready");
+
+  let p: Obj;
+  try { p = await req.json(); } catch { return ok("no body"); }
+
+  // pg_cron: read back finished calls whose result never arrived (last 14 days, up to 25 per run)
+  if (p.action === "sync") {
+    if (!(await cronOk(req))) return new Response("forbidden", { status: 403 });
+    const since = new Date(Date.now() - 14 * 86400e3).toISOString(), settle = new Date(Date.now() - 3 * 60e3).toISOString();
+    const { data: open } = await admin.from("ai_calls").select("*").is("call_id", null).not("execution_id", "is", null)
+      .gte("created_at", since).lte("created_at", settle).order("created_at", { ascending: false }).limit(25);
+    let logged = 0, checked = 0;
+    for (const ac of open || []) {
+      const e = await fetchExec(String(ac.execution_id));
+      if (!e) continue;
+      checked++;
+      if ((await handle(ac, e)) === "logged") logged++;
+    }
+    return ok(`checked ${checked}, logged ${logged}`);
+  }
+
+  const execId = String(p.id || p.execution_id || "");
+  if (!execId) return ok("no id");
+  const { data: ac } = await admin.from("ai_calls").select("*").eq("execution_id", execId).maybeSingle();
+  if (!ac) return ok("unknown call");
+
+  const secret = Deno.env.get("WEBHOOK_SECRET");
+  if (secret && url.searchParams.get("token") === secret) return ok(await handle(ac, p));
+  // no or wrong token: trust only what Bolna itself says about this call
+  const e = await fetchExec(execId);
+  if (!e) return new Response("forbidden", { status: 403 });
+  return ok(await handle(ac, e));
 });
