@@ -8,6 +8,8 @@
 //      Backup calls: a lead who tapped Interested / Reserve my seat / payment link / call me on WhatsApp and whom
 //      nobody has called within Settings → AI calling → backup wait (working time) gets one AI call (ai_backup_pick in
 //      ai-backup.sql chooses them: on/off, hours, daily limit, stop after 3 refused calls in a row).
+//   { action: "test", lead_id }  (with the x-cron-token header, e.g. from the SQL editor through pg_net)
+//      One AI call to one lead (a test to our own number), within the AI calling hours.
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   BOLNA_API_KEY        required for AI calls
@@ -131,6 +133,23 @@ Deno.serve(async (req) => {
       const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
       const { data: leads } = await admin.from("leads").select("*").in("id", list);
       return json({ ok: true, ...(await placeCalls(admin, st?.data || {}, key, leads || [], null, true)) });
+    }
+
+    /* ---------------- test (one call to one lead, with the cron token) ---------------- */
+    if (body.action === "test") {
+      const admin = createClient(SB_URL, SERVICE);
+      const t = req.headers.get("x-cron-token") || "";
+      const { data: sec } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+      if (!t || !sec?.value?.token || sec.value.token !== t) return json({ error: "Not allowed" }, 401);
+      const key = Deno.env.get("BOLNA_API_KEY");
+      if (!key) return json({ ok: false, reason: "no BOLNA_API_KEY" });
+      const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+      const ai = st?.data?.ai || {};
+      const h = istHour(), startH = Number(ai.startHour ?? 10), endH = Number(ai.endHour ?? 19);
+      if (h < startH || h >= endH) return json({ ok: false, reason: `outside AI calling hours (${startH}:00 to ${endH}:00 IST)` });
+      const { data: leads } = await admin.from("leads").select("*").eq("id", String(body.lead_id || "")).limit(1);
+      if (!leads?.length) return json({ ok: false, reason: "lead not found" }, 404);
+      return json({ ok: true, ...(await placeCalls(admin, st?.data || {}, key, leads, null, false)) });
     }
 
     const userClient = createClient(SB_URL, ANON, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
