@@ -1096,13 +1096,21 @@ function closeModal(){$('#md').innerHTML='';if(S.lostRes){const f=S.lostRes;S.lo
 function fuTime(v){const d=new Date();const at11=n=>{d.setDate(d.getDate()+n);d.setHours(11,0,0,0);return d.getTime()};return v==='1h'?now()+36e5:v==='3h'?now()+3*36e5:v==='tmr'?at11(1):v==='2d'?at11(2):v==='7d'?at11(7):null}
 function outcomeForm(p,noTimer,lead){return `<div class="field"><span>Call outcome</span><div class="dispo-grid">${S.cfg.dispositions.map(d=>`<button type="button" class="dispo" data-act="pick" data-p="${p}" data-v="${d.id}" aria-pressed="false">${esc(d.name)}<small>${d.connected?'Connected':'Not connected'}${d.stage?' · to '+esc(stage(d.stage)?.name||''):''}</small></button>`).join('')}</div></div>
 <div id="${p}Prog">${needProg(lead)?progAskHTML(p):''}</div>
+<div id="${p}Scr" hidden>${scrAskHTML(p,lead)}</div>
 <div class="grid2" style="margin-top:12px">${noTimer?'':`<div class="field"><span>Call duration (mm:ss)</span><div class="row"><input class="input mono" id="${p}Dur" value="00:00" style="width:90px" aria-label="Call duration"><button type="button" class="btn sm" data-act="timer" data-p="${p}" id="${p}TBtn">Start timer</button></div></div>`}
 <div class="field"><span>Next follow-up</span><input class="input" type="datetime-local" id="${p}Fu" aria-label="Next follow-up"><div class="row" style="gap:2px">${[['1h','1 hr'],['3h','3 hrs'],['tmr','Tomorrow'],['2d','2 days'],['7d','1 week'],['none','None']].map(([v,l])=>`<button type="button" class="btn sm ghost" data-act="fuq" data-p="${p}" data-v="${v}">${l}</button>`).join('')}</div></div></div>
 <div class="field" style="margin-top:12px"><span>Notes</span><textarea class="input" id="${p}Note" placeholder="What did they say? Budget, timeline, objections"></textarea></div>`}
 function parseDur(s){s=String(s||'').trim();if(s.includes(':')){const[a,b]=s.split(':');return(+a||0)*60+(+b||0)}return Math.round((+s||0)*60)}
 function tStart(p){const t=S.tm[p]||(S.tm[p]={});if(t.iv)return;t.start=now()-parseDur($('#'+p+'Dur')?.value)*1000;t.iv=setInterval(()=>{const s=Math.round((now()-t.start)/1000);const inp=$('#'+p+'Dur');if(!inp){tStop(p);return}inp.value=mmss(s);const big=$('#'+p+'Big');if(big)big.textContent=mmss(s)},1000);const b=$('#'+p+'TBtn');if(b)b.textContent='Stop timer';$('#'+p+'Big')?.classList.add('live')}
 function tStop(p){const t=S.tm[p];if(t&&t.iv){clearInterval(t.iv);t.iv=null}const b=$('#'+p+'TBtn');if(b)b.textContent='Start timer';$('#'+p+'Big')?.classList.remove('live')}
-function readOutcome(p){const fv=$('#'+p+'Fu').value,pc=$('#'+p+'Camp');return{outcome:S.pick[p],secs:$('#'+p+'Dur')?parseDur($('#'+p+'Dur').value):0,note:$('#'+p+'Note').value.trim(),fu:fv?new Date(fv).getTime():null,askProg:!!pc,camp:pc?.value||''}}
+function readOutcome(p){const fv=$('#'+p+'Fu').value,pc=$('#'+p+'Camp'),sb=$('#'+p+'Scr');return{outcome:S.pick[p],secs:$('#'+p+'Dur')?parseDur($('#'+p+'Dur').value):0,note:$('#'+p+'Note').value.trim(),fu:fv?new Date(fv).getTime():null,askProg:!!pc,camp:pc?.value||'',
+  askScr:!!(sb&&!sb.hidden),sd:$('#'+p+'SD')?.value||'',sf:$('#'+p+'SF')?.value||''}}
+// Interested / Payment pending: can they attend the dates, is the fee OK. A call that confirms both (these or the next dates,
+// fee Yes) is what the ads count as a qualified lead (supabase/qualified-lead.sql). Starts from the form answers.
+const scrStage=o=>['interested','negotiation'].includes(dispo(o)?.stage);
+function scrAskHTML(p,l){const d=l?.screen_dates||'',f=l?.screen_fee||'';return `<div class="grid2" style="margin-top:12px"><label class="field"><span>Can they attend the dates?</span><select class="input" id="${p}SD">${opt('','Not asked',d)}${opt('yes','Yes',d)}${opt('next','Not these dates: next batch',d)}${opt('no','No',d)}</select></label><label class="field"><span>Is the fee OK?</span><select class="input" id="${p}SF">${opt('','Not asked',f)}${opt('yes','Yes',f)}${opt('discuss','Wants to discuss it',f)}${opt('no','No',f)}</select></label></div><div class="small muted" style="margin-top:4px">Can attend (these or the next dates) and fee Yes: the ads count this as a qualified lead.</div>`}
+function scrAsk(p,l){const b=$('#'+p+'Scr');if(b)b.innerHTML=scrAskHTML(p,l)}
+async function saveScr(leadId,o){if(o.askScr)await rpc('set_lead_screening',{p_lead:leadId,p_dates:o.sd,p_fee:o.sf})}
 // A lead without a program (a new caller, a "Hello! Can I get more info on this?" chat): ask which one they want
 const progList=()=>S.campaigns.filter(c=>c.active!==false);
 const needProg=l=>!!(l&&!l.campaign_id&&!l.contact_only&&progList().length);
@@ -1132,7 +1140,7 @@ async function loadDrawer(){
   const [lr,cr,ar,air]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5)]);
   if(S.openLead!==id)return;
   if(lr.error)throw lr.error;const l=lr.data;if(!l){closeDrawer();toast('This lead is not available to you.');return}
-  S.lead=l;nuLeadBox(l).catch(()=>{});progAsk('dw',l);
+  S.lead=l;nuLeadBox(l).catch(()=>{});progAsk('dw',l);scrAsk('dw',l);
   const aiBtn=aiReady()&&(isMgr()||l.assigned_to===S.me.id)&&!l.dnd?`<button class="btn" data-act="aiOne">${ic('spark')}AI call</button>`:'';
   $('#dwHead').innerHTML=`<div style="padding-right:44px"><h1>${esc(l.name||'Unnamed')}</h1><div class="row" style="margin-top:6px">${stagePill(l.stage)}${prioLabel(l.priority)}${scrChips(l)}${l.campaign_id?`<span class="tag">${esc(camp(l.campaign_id)?.name||'')}</span>`:''}${l.dnd?'<span class="tag">Do not contact</span>':''}${l.contact_only?'<span class="tag">Contact list</span>':''}</div>${l.stage==='lost'&&l.lost_reason?`<div class="small muted" style="margin-top:6px">Lost: ${esc(l.lost_reason)}</div>`:''}</div>
     <div class="dial-phone" style="margin-top:12px;font-size:1.3rem">${esc(l.phone)}</div>
@@ -1310,7 +1318,7 @@ async function saveCall(p){
   if(progMissing(o))return toast(progMissing(o));
   let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return}
   tStop(p);
-  try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why});await saveProg(leadId,o)}catch(e){return fail(e)}
+  try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why});await saveProg(leadId,o);await saveScr(leadId,o)}catch(e){return fail(e)}
   toast('Call saved'+(o.fu?' · follow-up '+fmtDT(o.fu):''));
   if(p==='dc'){const D=S.dialer;D.saved++;if(dispo(o.outcome)?.connected)D.conn++;D.i++;S.pick.dc=null;render()}
   else{S.pick.dw=null;$$('#dw .dispo').forEach(b=>b.setAttribute('aria-pressed','false'));$('#dwDur').value='00:00';$('#dwNote').value='';$('#dwFu').value='';loadDrawer()}
@@ -1590,14 +1598,14 @@ document.addEventListener('click',async e=>{
     case'waDial':S.lead=S.dialLead;msgModal();break;
     case'msgSent':if(S.lead)addActivity(S.lead.id,'msg',v,{channel:p}).catch(()=>{});break;
     case'dial':if(p)tStart(p);break;
-    case'pick':S.pick[p]=v;$$(`.dispo[data-p="${p}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));
+    case'pick':S.pick[p]=v;$$(`.dispo[data-p="${p}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));{const sb=$('#'+p+'Scr');if(sb)sb.hidden=!scrStage(v)}
       {const d=dispo(v);const fi=$('#'+p+'Fu');if(d&&fi){if(d.fu&&!fi.value)fi.value=toLocalInput(d.connected?fuTime('tmr'):fuTime('3h'));if(!d.fu)fi.value=''}}break;
     case'timer':(S.tm[p]&&S.tm[p].iv)?tStop(p):tStart(p);break;
     case'fuq':$('#'+p+'Fu').value=v==='none'?'':toLocalInput(fuTime(v));break;
     case'saveCall':saveCall(p);break;
     case'logPending':S.pick.pm=null;pendingModal(id);break;
     case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');if(progMissing(o))return toast(progMissing(o));let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return toast('Not saved: pick a reason, or a different outcome')}
-      await rpc('set_call_outcome',{p_call:id,p_outcome:o.outcome,p_note:o.note,p_follow_up:o.fu?iso(o.fu):null});if(why&&S.hasLost&&S.lead)await rpc('set_lost_reason',{p_lead:S.lead.id,p_reason:why});if(S.lead)await saveProg(S.lead.id,o);closeModal();toast('Outcome saved');loadDrawer();break}
+      await rpc('set_call_outcome',{p_call:id,p_outcome:o.outcome,p_note:o.note,p_follow_up:o.fu?iso(o.fu):null});if(why&&S.hasLost&&S.lead)await rpc('set_lost_reason',{p_lead:S.lead.id,p_reason:why});if(S.lead){await saveProg(S.lead.id,o);await saveScr(S.lead.id,o)}closeModal();toast('Outcome saved');loadDrawer();break}
     case'lostPick':{const r=v||($('#lostOther')?.value||'').trim();if(!r)return toast('Pick or type a reason');const f=S.lostRes;S.lostRes=null;closeModal();if(f)f(r);break}
     case'playRec':{const {data,error}=await sb.storage.from('recordings').createSignedUrl(v,3600);if(error)throw error;const box=t.parentElement;box.innerHTML=`<audio controls autoplay src="${esc(data.signedUrl)}"></audio>`;break}
     case'addNote':{const tx=$('#dwNoteAdd').value.trim();if(!tx||!S.openLead)return;await addActivity(S.openLead,'note',tx);$('#dwNoteAdd').value='';loadDrawer();break}

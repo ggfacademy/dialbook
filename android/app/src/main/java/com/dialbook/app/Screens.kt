@@ -222,6 +222,13 @@ class OutcomeActivity : BaseActivity() {
     private var progWrap: LinearLayout? = null
     /** Interested, Payment pending and Converted need the program they want ("Not sure yet" is not enough). */
     private fun hot(d: JSONObject?) = d != null && d.optString("stage") in setOf("interested", "negotiation", "won")
+    /** Can they attend the dates, is the fee OK: asked for Interested and Payment pending. A call that confirms
+     *  both (these or the next dates, fee Yes) is what the ads count as a qualified lead (supabase/qualified-lead.sql). */
+    private var scrLead = ""
+    private var scrBox: LinearLayout? = null
+    private var dates = ""; private var fee = ""
+    private var dates0 = ""; private var fee0 = ""
+    private fun asksScreening(d: JSONObject?) = d != null && d.optString("stage") in setOf("interested", "negotiation")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -249,6 +256,8 @@ class OutcomeActivity : BaseActivity() {
         progLater = intent.getBooleanExtra("program_asked", false)
         progWrap = column(0).apply { visibility = if (progLater) android.view.View.GONE else android.view.View.VISIBLE; add(progBox) }
         c.add(progWrap!!, 20)
+        scrBox = column(0).apply { visibility = android.view.View.GONE }
+        c.add(scrBox!!, 20)
 
         c.add(section("Next follow-up"), 20)
         val (hs, chips) = chipRow()
@@ -272,8 +281,14 @@ class OutcomeActivity : BaseActivity() {
                 .put("p_follow_up", if (followUp > 0) Fmt.iso(followUp) else JSONObject.NULL)
             val leadId = intent.getStringExtra("lead_id") ?: ""
             val prog = program ?: ""
+            val scrSet = scrLead.isNotEmpty() && scrBox?.visibility == android.view.View.VISIBLE && (dates != dates0 || fee != fee0)
+            val scrArgs = JSONObject().put("p_lead", scrLead).put("p_dates", dates).put("p_fee", fee)
             io({
                 Api.rpc(this, "set_call_outcome", args)
+                if (scrSet) {
+                    try { Api.rpc(this, "set_lead_screening", scrArgs) }
+                    catch (e: ApiError) { if (e.code != 404) throw e }   // database not updated yet
+                }
                 if (askReason && leadId.isNotEmpty()) {
                     try { Api.rpc(this, "set_lost_reason", JSONObject().put("p_lead", leadId).put("p_reason", lostReason)) }
                     catch (e: ApiError) { if (e.code != 404) throw e }   // database not updated yet
@@ -323,6 +338,50 @@ class OutcomeActivity : BaseActivity() {
         }, { lid ->
             if (lid.isNotEmpty()) { progLead = lid; programChoices(progBox) { program = it } }
         }, { /* offline: no question */ })
+
+        // the lead's answers so far (from the lead form, or an earlier call), shown when Interested or Payment pending is picked
+        io({
+            val lid = (intent.getStringExtra("lead_id") ?: "").ifEmpty {
+                JSONArray(Api.get(this, "/rest/v1/calls?select=lead_id&id=eq.$callId")).optJSONObject(0)?.optString("lead_id") ?: ""
+            }
+            if (lid.isEmpty() || lid == "null") JSONObject()
+            else JSONArray(Api.get(this, "/rest/v1/leads?select=id,screen_dates,screen_fee&id=eq.$lid")).optJSONObject(0) ?: JSONObject()
+        }, { l ->
+            val id = l.optString("id")
+            if (id.isNotEmpty() && id != "null") {
+                scrLead = id
+                dates0 = l.optString("screen_dates").let { if (it == "null") "" else it }
+                fee0 = l.optString("screen_fee").let { if (it == "null") "" else it }
+                dates = dates0; fee = fee0
+                scrBox?.let { screeningChoices(it) }
+                if (asksScreening(picked)) scrBox?.visibility = android.view.View.VISIBLE
+            }
+        }, { /* offline or database not updated yet: no question */ })
+    }
+
+    private fun screeningChoices(box: LinearLayout) {
+        box.removeAllViews()
+        fun group(title: String, opts: List<Pair<String, String>>, cur: () -> String, set: (String) -> Unit, top: Int) {
+            box.add(section(title), top)
+            val (hs, chips) = chipRow()
+            val views = mutableListOf<Pair<String, TextView>>()
+            fun paint() {
+                for ((id, tv) in views) {
+                    val sel = id == cur()
+                    tv.setTextColor(if (sel) ACCENT else FG)
+                    tv.typeface = if (sel) boldFont else regularFont
+                    tv.background = if (sel) rounded(ACCENT_SOFT, ACCENT, 20) else rounded(SURFACE, LINE, 20)
+                }
+            }
+            opts.forEachIndexed { i, (id, label) ->
+                val v = chip(label, false) { set(if (cur() == id) "" else id); paint() }
+                chips.add(v, if (i == 0) 0 else 8); views.add(id to v)
+            }
+            paint(); box.add(hs, 8)
+        }
+        group("Can they attend the dates?", listOf("yes" to "Yes", "next" to "Next batch", "no" to "No"), { dates }, { dates = it }, 0)
+        group("Is the fee OK?", listOf("yes" to "Yes", "discuss" to "Wants to discuss", "no" to "No"), { fee }, { fee = it }, 14)
+        box.add(text("Can attend (these or the next dates) and fee Yes: the ads count this as a qualified lead.", 13f, MUTED), 8)
     }
 
     private fun needsReason(d: JSONObject) = d.optString("stage") == "lost" && d.optString("id") != "dnd" && !d.optString("name").contains("wrong", true)
@@ -357,6 +416,7 @@ class OutcomeActivity : BaseActivity() {
 
     private fun pick(d: JSONObject) {
         picked = d
+        if (scrLead.isNotEmpty()) scrBox?.visibility = if (asksScreening(d)) android.view.View.VISIBLE else android.view.View.GONE
         if (progLater) {
             progWrap?.visibility = if (hot(d)) android.view.View.VISIBLE else android.view.View.GONE
             if (!hot(d)) program = null
