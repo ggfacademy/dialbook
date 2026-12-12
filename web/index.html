@@ -286,7 +286,7 @@ td.r,th.r{text-align:right}
 .tb-grid span.on{--tc:var(--s2);background:var(--tc);color:#fff;font-weight:700}
 .tb-grid span.today{outline:2px solid var(--fg);outline-offset:-2px}
 .tb-legend{display:flex;gap:12px;flex-wrap:wrap}.tb-legend span{display:inline-flex;align-items:center;gap:5px}.tb-legend span::before{content:"";width:10px;height:10px;border-radius:3px;background:var(--tc)}
-@media (max-width:900px){.tb-wrap{grid-template-columns:minmax(0,1fr)}.tb-card{flex-wrap:wrap}.tb-side{flex-direction:row;align-items:center;width:100%;justify-content:space-between}}
+@media (max-width:900px){.tb-wrap{grid-template-columns:minmax(0,1fr)}.tb-card{flex-wrap:wrap}.tb-side{flex-direction:row;flex-wrap:wrap;align-items:center;width:100%;justify-content:flex-start}}
 /* Follow-ups page */
 .fu-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}
 .fu-tab{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:12px 14px;cursor:pointer;color:var(--fg);font-weight:600;position:relative;overflow:hidden}
