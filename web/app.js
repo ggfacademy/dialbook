@@ -78,7 +78,7 @@ const langOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+(S.cfg.languages||[]).m
 const CFG=window.DIALBOOK_CONFIG||{};
 let sb=null;
 const S={me:null,team:[],campaigns:[],cfg:clone(DEF),view:'home',
-  lf:{q:'',stage:'',camp:'',agent:'',source:'',prio:'',fu:'',lang:''},lsort:{k:'',asc:false},moreF:false,sel:new Set(),page:0,PS:(()=>{try{const v=+localStorage.getItem('dialbook.ps');return [50,100,250,500,1000].includes(v)?v:100}catch(e){return 100}})(),
+  lf:{q:'',stage:'',camp:'',agent:'',source:'',prio:'',scr:'',fu:'',lang:''},lsort:{k:'',asc:false},moreF:false,sel:new Set(),page:0,PS:(()=>{try{const v=+localStorage.getItem('dialbook.ps');return [50,100,250,500,1000].includes(v)?v:100}catch(e){return 100}})(),
   range:'7',hAgent:'',lr:{p:'',by:'src'},pf:{camp:'',agent:'',by:'stage'},rep:{from:sod(now()-6*DAY),to:sod(now()),agent:'',camp:'',preset:'d7'},
   fuAgent:'',openLead:null,dialer:null,dialSetup:{camp:'',queue:'fresh',order:'hot',who:'me'},
   pick:{},tm:{},rv:0,badge:0,sd:null,sdirty:false,ai:{camp:'',queue:'fresh',n:10}};
@@ -100,6 +100,10 @@ const aiOn=()=>S.cfg.ai?.enabled!==false;
 const aiReady=()=>aiSetUp()&&aiOn();
 const stagePill=id=>`<span class="pill" style="color:${stageColor(id)}"><span class="dot"></span><span style="color:var(--fg)">${esc(stage(id)?.name||id||'New')}</span></span>`;
 const prioLabel=p=>p?`<span class="small prio-${esc(p)}">● ${esc(p[0].toUpperCase()+p.slice(1))}</span>`:'';
+/* Form screening answers (supabase/screening-answers.sql): can they attend the dates, is the fee suitable */
+const SCR_D={yes:['ok','Dates: Yes'],next:['mid','Dates: Next batch'],no:['no','Dates: No']},SCR_F={yes:['ok','Fee: Yes'],discuss:['mid','Fee: Discuss'],no:['no','Fee: No']};
+const scrChips=l=>[SCR_D[l.screen_dates],SCR_F[l.screen_fee]].filter(Boolean).map(([c,t])=>`<span class="chip-scr ${c}">${t}</span>`).join('');
+const scrOpts=sel=>opt('','Any form answer',sel)+opt('1','Call 1st: yes to dates and fee',sel)+opt('2','Call 2nd: next batch or discuss fee',sel)+opt('3','Call last: no to dates or fee',sel)+opt('_none','No form answers',sel);
 const isOpen=l=>!['won','lost'].includes(l.stage);
 const srcBadge=s=>s==='phone'?'<span class="src phone">Phone app</span>':s==='ai'?'<span class="src ai">AI agent</span>':'<span class="src">Logged by hand</span>';
 
@@ -333,6 +337,7 @@ function leadQuery(select='*',opts,f=S.lf){
   if(f.agent)q=f.agent==='_none'?q.is('assigned_to',null):q.eq('assigned_to',f.agent);
   if(f.source)q=f.source==='_none'?q.or('source.is.null,source.eq.'):q.ilike('source',f.source.replace(/[\\%_]/g,'\\$&'));   // same source in any letter case; _none = no source
   if(f.prio)q=q.eq('priority',f.prio);
+  if(f.scr)q=f.scr==='_none'?q.is('call_group',null):q.eq('call_group',+f.scr);   // calling order from the form answers
   if(f.lang)q=f.lang==='_none'?q.eq('language',''):q.eq('language',f.lang);
   if(f.fu==='due')q=q.lt('next_follow_up_at',iso(endToday())).not('stage','in','(won,lost)');
   if(f.fu==='over')q=q.lt('next_follow_up_at',iso(now())).not('stage','in','(won,lost)');
@@ -352,11 +357,11 @@ function leadQuery(select='*',opts,f=S.lf){
 }
 /* Leads page: quick-view tabs, sorting, "came in", row menu */
 const LTABS=()=>{const pay=S.cfg.stages.find(x=>/pay/i.test(x.name));const has=id=>S.cfg.stages.some(x=>x.id===id);
-  return [['all','All',{}],['fresh','Never called',{fu:'fresh'}],['due','Due today',{fu:'due'}],['over','Overdue',{fu:'over'}],['hot','Hot',{prio:'hot'}],
+  return [['all','All',{}],['fresh','Never called',{fu:'fresh'}],['first','Call first',{fu:'fresh',scr:'1'}],['due','Due today',{fu:'due'}],['over','Overdue',{fu:'over'}],['hot','Hot',{prio:'hot'}],
     ...(has('interested')?[['int','Interested',{stage:'interested'}]]:[]),...(pay?[['pay',pay.name,{stage:pay.id}]]:[])]};
-const ltabOn=set=>['fu','prio','stage'].every(k=>(S.lf[k]||'')===(set[k]||''));
+const ltabOn=set=>['fu','prio','stage','scr'].every(k=>(S.lf[k]||'')===(set[k]||''));
 function ltabsHTML(){const c=S.ltc||{};return LTABS().map(([id,l,set])=>`<button class="ltab${ltabOn(set)?' on':''}${id==='over'?' red':''}" role="tab" aria-selected="${ltabOn(set)}" data-act="ltab" data-v="${id}">${esc(l)}<span class="num">${c[id]??'…'}</span></button>`).join('')}
-async function ltabsCount(rv){const base={...S.lf,fu:'',prio:'',stage:''};
+async function ltabsCount(rv){const base={...S.lf,fu:'',prio:'',stage:'',scr:''};
   const rs=await Promise.all(LTABS().map(([id,,set])=>leadQuery('id',{count:'exact',head:true},{...base,...set}).then(r=>[id,r.error?'–':(r.count??0)],()=>[id,'–'])));
   if(rv!==S.rv)return;S.ltc=Object.fromEntries(rs);const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
 const thSort=(k,label)=>{const on=S.lsort.k===k;return `<button class="th-sort${on?' on':''}" data-act="lSort" data-v="${k}" title="Sort by ${esc(label.toLowerCase())}">${esc(label)}<span aria-hidden="true">${on?(S.lsort.asc?'▲':'▼'):'↕'}</span></button>`};
@@ -383,17 +388,18 @@ window.addEventListener('scroll',()=>$('#rowMenu')?.remove(),{passive:true});
 
 V.leads={mount(){const f=S.lf;
   return head('Leads','<span id="lcount">&nbsp;</span>',`<button class="btn" data-act="import">${ic('up')}Import</button><button class="btn" data-act="exportLeads">${ic('down')}Export</button><button class="btn primary" data-act="addLead">${ic('plus')}Add lead</button>`)+
-  `<div class="toolbar flt${S.fltOpen?' open':''}${S.moreF?' more':''}"><input class="input" id="lq" type="search" placeholder="Search name, phone, city, course, notes" value="${esc(f.q)}" aria-label="Search leads"><button class="btn flt-btn" data-act="fltTog" aria-expanded="${!!S.fltOpen}">Filters${['stage','camp','agent','source','prio','lang','fu','from','to'].filter(k=>f[k]).length?` (${['stage','camp','agent','source','prio','lang','fu','from','to'].filter(k=>f[k]).length})`:''}</button>
+  `<div class="toolbar flt${S.fltOpen?' open':''}${S.moreF?' more':''}"><input class="input" id="lq" type="search" placeholder="Search name, phone, city, course, notes" value="${esc(f.q)}" aria-label="Search leads"><button class="btn flt-btn" data-act="fltTog" aria-expanded="${!!S.fltOpen}">Filters${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length?` (${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length})`:''}</button>
    <select class="input${f.camp?' on':''}" id="lf-camp" aria-label="Campaign">${campOpts(f.camp,'All campaigns')}${opt('_none','No campaign',f.camp)}</select>
    ${isMgr()?`<select class="input${f.agent?' on':''}" id="lf-agent" aria-label="Assigned to">${agentOpts(f.agent,'Anyone')}${opt('_none','Unassigned',f.agent)}</select>`:''}
    <div class="flt-dates${f.from||f.to?' on':''}" title="Date the lead came in: added, or enquired again"><span class="muted">${S.hasEnq?'Enquired':'Added'}</span><input class="input" type="date" id="lf-from" value="${esc(f.from||'')}" aria-label="${S.hasEnq?'Enquired':'Added'} from"><span class="muted">to</span><input class="input" type="date" id="lf-to" value="${esc(f.to||'')}" aria-label="to">${f.from||f.to?`<button class="btn sm ghost" data-act="lfDates" title="Clear dates" aria-label="Clear dates">${ic('x')}</button>`:''}</div>
    <select class="input xf${f.stage?' on':''}" id="lf-stage" aria-label="Stage">${stageOpts(f.stage,'All stages')}</select>
    <select class="input xf${f.source?' on':''}" id="lf-source" aria-label="Source">${srcOpts(f.source,'All sources')}${opt('_none','Source not set',f.source)}</select>
    <select class="input xf${f.prio?' on':''}" id="lf-prio" aria-label="Priority">${prioOpts(f.prio,'Any priority')}</select>
+   <select class="input xf${f.scr?' on':''}" id="lf-scr" aria-label="Form answers: calling order">${scrOpts(f.scr)}</select>
    <select class="input xf${f.lang?' on':''}" id="lf-lang" aria-label="Language">${langOpts(f.lang,'Any language')}${opt('_none','Language not set',f.lang)}</select>
    <select class="input xf${f.fu?' on':''}" id="lf-fu" aria-label="Status">${opt('','Any status',f.fu)}${opt('fresh','Never called',f.fu)}${opt('due','Follow-up due today',f.fu)}${opt('over','Follow-up overdue',f.fu)}${S.hasContacts&&isMgr()?opt('contacts','Contact list (old data), can be messaged',f.fu)+opt('all','Everything, including the contact list',f.fu):''}${opt('dnd','Do not contact',f.fu)}</select>
-   <button class="btn sm ghost more-btn" data-act="moreF" aria-expanded="${!!S.moreF}">${S.moreF?'Fewer filters':'More filters'}${!S.moreF&&['stage','source','prio','lang','fu'].filter(k=>f[k]).length?` (${['stage','source','prio','lang','fu'].filter(k=>f[k]).length} on)`:''}</button>
-   ${['stage','camp','agent','source','prio','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div><div id="vb">${loadingHTML}</div>`;
+   <button class="btn sm ghost more-btn" data-act="moreF" aria-expanded="${!!S.moreF}">${S.moreF?'Fewer filters':'More filters'}${!S.moreF&&['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length?` (${['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length} on)`:''}</button>
+   ${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div><div id="vb">${loadingHTML}</div>`;
 },async load(){
   const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;ltabsCount(rv);
   const so=S.lsort,sk=so.k==='came'?(S.hasEnq?'last_enquiry_at':'created_at'):so.k;
@@ -419,7 +425,7 @@ V.leads={mount(){const f=S.lf;
     return `<tr class="click" data-act="lead" data-id="${l.id}">${isMgr()?`<td class="sel-td"><input type="checkbox" class="selOne" data-id="${l.id}" aria-label="Select ${esc(l.name)}" ${S.sel.has(l.id)?'checked':''}></td>`:''}
    <td class="lead-td"><div class="lead-cell">${avatar(l.name)}<div><div class="lead-name"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${l.dnd?'<span class="prio-chip hot">Do not contact</span>':''}</div>
      <div class="lead-phone">${esc(l.phone)}${l.city?`<span class="lead-city"> · ${esc(l.city)}</span>`:''}</div>
-     ${l.language||tags.length||ig||l.contact_only?`<div class="lead-tags">${l.language?`<span class="chip-lang">${esc(l.language)}</span>`:''}${l.contact_only?'<span class="chip-form">Contact list</span>':''}${tags.slice(0,2).map(t=>`<span class="chip-form" title="${esc(t)}">${esc(t)}</span>`).join('')}${ig?'<span class="chip-ig">Instagram</span>':''}</div>`:''}</div></div></td>
+     ${l.language||tags.length||ig||l.contact_only?`<div class="lead-tags">${l.language?`<span class="chip-lang">${esc(l.language)}</span>`:''}${l.contact_only?'<span class="chip-form">Contact list</span>':''}${tags.slice(0,2).map(t=>`<span class="chip-form" title="${esc(t)}">${esc(t)}</span>`).join('')}${ig?'<span class="chip-ig">Instagram</span>':''}</div>`:''}${l.screen_dates||l.screen_fee?`<div class="lead-scr" title="Their form answers">${scrChips(l)}</div>`:''}</div></div></td>
    <td class="st-td">${stagePill(l.stage)}</td><td class="hide-sm came-td">${cameIn(l)}</td>${isMgr()?`<td class="hide-sm"><span class="assignee">${l.assigned_to?avatar(nameOf(l.assigned_to),'xs'):''}<span>${l.assigned_to?esc(nameOf(l.assigned_to)):'<span class="muted">Unassigned</span>'}</span></span></td>`:''}<td class="hide-sm camp-td"><span title="${esc(camp(l.campaign_id)?.name||'')}">${camp(l.campaign_id)?esc(camp(l.campaign_id).name):'<span class="muted">—</span>'}</span></td>
    <td class="small hide-sm last-td">${l.last_call_at?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(d?.name||(l.last_outcome?l.last_outcome:'Outcome not logged'))}</span><div class="muted">${rel(l.last_call_at)}</div>`:'<span class="muted">Not called yet</span>'}</td>
    <td class="small fu-td">${fu&&open?`<span class="fu ${fuCls}">${fuCls==='over'?'<b>Overdue</b>':fuCls==='today'?'<b>Today</b>':'<span class="sm-only">Follow-up </span>'}${esc(fuCls==='today'?new Date(fu).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):fmtDT(fu))}</span>`:'<span class="muted hide-sm">—</span>'}</td><td class="r num hide-sm hide-md calls-td${l.call_count?'':' zero'}">${l.call_count||0}</td><td class="r acts-td"><div class="row-acts"><button class="btn rm-btn" data-act="rowMenu" data-id="${l.id}" title="Quick actions" aria-label="Quick actions for ${esc(l.name)}" aria-haspopup="menu">⋮</button>${l.dnd?'':`<a class="btn call" href="tel:${esc(normPhone(l.phone))}" title="Call ${esc(l.name)}" aria-label="Call ${esc(l.name)}">${ic('phone')}</a><button class="btn wa" data-act="waOpen" data-id="${l.id}" title="Company WhatsApp" aria-label="WhatsApp ${esc(l.name)}">${ic('msg')}</button>`}</div></td></tr>`}).join('')}
@@ -1128,7 +1134,7 @@ async function loadDrawer(){
   if(lr.error)throw lr.error;const l=lr.data;if(!l){closeDrawer();toast('This lead is not available to you.');return}
   S.lead=l;nuLeadBox(l).catch(()=>{});progAsk('dw',l);
   const aiBtn=aiReady()&&(isMgr()||l.assigned_to===S.me.id)&&!l.dnd?`<button class="btn" data-act="aiOne">${ic('spark')}AI call</button>`:'';
-  $('#dwHead').innerHTML=`<div style="padding-right:44px"><h1>${esc(l.name||'Unnamed')}</h1><div class="row" style="margin-top:6px">${stagePill(l.stage)}${prioLabel(l.priority)}${l.campaign_id?`<span class="tag">${esc(camp(l.campaign_id)?.name||'')}</span>`:''}${l.dnd?'<span class="tag">Do not contact</span>':''}${l.contact_only?'<span class="tag">Contact list</span>':''}</div>${l.stage==='lost'&&l.lost_reason?`<div class="small muted" style="margin-top:6px">Lost: ${esc(l.lost_reason)}</div>`:''}</div>
+  $('#dwHead').innerHTML=`<div style="padding-right:44px"><h1>${esc(l.name||'Unnamed')}</h1><div class="row" style="margin-top:6px">${stagePill(l.stage)}${prioLabel(l.priority)}${scrChips(l)}${l.campaign_id?`<span class="tag">${esc(camp(l.campaign_id)?.name||'')}</span>`:''}${l.dnd?'<span class="tag">Do not contact</span>':''}${l.contact_only?'<span class="tag">Contact list</span>':''}</div>${l.stage==='lost'&&l.lost_reason?`<div class="small muted" style="margin-top:6px">Lost: ${esc(l.lost_reason)}</div>`:''}</div>
     <div class="dial-phone" style="margin-top:12px;font-size:1.3rem">${esc(l.phone)}</div>
     <div class="row" style="margin-top:10px"><a class="btn call" href="tel:${esc(normPhone(l.phone))}" data-act="dial" data-p="dw">${ic('phone')}Call</a><button class="btn" data-act="wa">${ic('msg')}WhatsApp / SMS</button><button class="btn" data-act="copy" data-v="${esc(l.phone)}">${ic('copy')}Copy</button><button class="btn" data-act="editLead">${ic('edit')}Edit</button>${aiBtn}</div>`;
   if(/^incoming call$/i.test(l.source||''))$('#dwHead').insertAdjacentHTML('beforeend',`<div class="card" style="margin-top:12px;padding:10px 12px"><div class="row"><span class="small grow">Added after a phone call. Personal call, not a customer?</span><button class="btn sm" data-act="markPersonal">This is a personal number</button></div></div>`);
@@ -1138,11 +1144,13 @@ async function loadDrawer(){
     <label class="field"><span>Stage</span><select class="input" data-lset="stage">${stageOpts(l.stage)}</select></label>
     <label class="field"><span>Priority</span><select class="input" data-lset="priority">${prioOpts(l.priority,'Not set')}</select></label>
     <label class="field"><span>Language</span><select class="input" data-lset="language">${langOpts(l.language||'','Not set')}</select></label>
+    <label class="field"><span>Can attend the dates?</span><select class="input" data-lset="screen_dates">${opt('','Not asked yet',l.screen_dates||'')}${opt('yes','Yes',l.screen_dates)}${opt('next','Not these dates: next batch',l.screen_dates)}${opt('no','No',l.screen_dates)}</select></label>
+    <label class="field"><span>Is the fee suitable?</span><select class="input" data-lset="screen_fee">${opt('','Not asked yet',l.screen_fee||'')}${opt('yes','Yes',l.screen_fee)}${opt('discuss','Wants to discuss it',l.screen_fee)}${opt('no','No',l.screen_fee)}</select></label>
     ${isMgr()?`<label class="field"><span>Assigned to</span><select class="input" data-lset="assigned_to">${agentOpts(l.assigned_to||'','Unassigned')}</select></label><label class="field"><span>Campaign</span><select class="input" data-lset="campaign_id">${campOpts(l.campaign_id||'','No campaign')}</select></label>`:f('Assigned to',esc(nameOf(l.assigned_to)))+f('Campaign',esc(camp(l.campaign_id)?.name||''))}
     ${f('Next follow-up',l.next_follow_up_at?esc(fmtDT(l.next_follow_up_at))+` <span class="small muted">(${rel(l.next_follow_up_at)})</span>`:'')}
     ${f('Calls made',`<span class="num">${l.call_count}</span>${l.last_call_at?' · last '+rel(l.last_call_at):''}`)}
     ${f('Alternate phone',esc(l.alt_phone))}${f('Email',esc(l.email))}${f('City',esc(l.city))}${f('Company',esc(l.company))}
-    ${f('Source',esc(srcLabel(l)))}${f('Deal value',+l.value?inr(l.value):'')}${f('Added',esc(fmtDT(l.created_at)))}${l.last_enquiry_at&&ts(l.last_enquiry_at)-ts(l.created_at)>36e5?f('Last enquiry',esc(fmtDT(l.last_enquiry_at))):''}${f('Tags',(l.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join(' '))}</div>
+    ${f('Source',esc(srcLabel(l)))}${l.screen_use?f('Will use the training for',esc(l.screen_use)):''}${f('Deal value',+l.value?inr(l.value):'')}${f('Added',esc(fmtDT(l.created_at)))}${l.last_enquiry_at&&ts(l.last_enquiry_at)-ts(l.created_at)>36e5?f('Last enquiry',esc(fmtDT(l.last_enquiry_at))):''}${f('Tags',(l.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join(' '))}</div>
     <label class="row" style="margin-top:12px"><input type="checkbox" data-lset="dnd" ${l.dnd?'checked':''}> Do not contact: the customer asked us to stop (blocks calls, AI calls, WhatsApp and nurture)</label>
     ${l.note?`<div style="margin-top:12px"><div class="small muted">Notes</div><div style="white-space:pre-wrap">${esc(l.note)}</div></div>`:''}`;
   const items=[...cr.data.map(c=>({at:ts(c.started_at),c})),...ar.data.map(a=>({at:ts(a.created_at),a})),...air.data.map(x=>({at:ts(x.created_at),x}))].sort((a,b)=>b.at-a.at);
@@ -1284,7 +1292,7 @@ V.dialer={live:false,mount(){
   const l=lr.data;if(!l){D.i++;render();return}
   S.dialLead=l;const c=camp(l.campaign_id);const vb=$('#vb');if(!vb)return;
   vb.innerHTML=`<div class="dialer"><div class="dial-card">
-    <div class="row">${stagePill(l.stage)}${prioLabel(l.priority)}<span class="spacer"></span><span class="small muted">${esc([srcLabel(l),c?.name,l.city].filter(Boolean).join(' · '))}</span></div>
+    <div class="row">${stagePill(l.stage)}${prioLabel(l.priority)}${scrChips(l)}<span class="spacer"></span><span class="small muted">${esc([srcLabel(l),c?.name,l.city].filter(Boolean).join(' · '))}</span></div>
     <div class="dial-name" style="margin-top:8px">${esc(l.name||'Unnamed')}</div><div class="dial-phone">${esc(l.phone)}</div>
     ${l.call_count?`<div class="small muted">Called ${l.call_count} time${l.call_count>1?'s':''} · last: ${esc(dispo(l.last_outcome)?.name||'')} ${rel(l.last_call_at)}</div>`:'<div class="small muted">First call</div>'}
     <div class="row" style="margin-top:14px"><a class="btn call lg" href="tel:${esc(normPhone(l.phone))}" data-act="dial" data-p="dc">${ic('phone')}Call now</a><button class="btn" data-act="waDial">${ic('msg')}WhatsApp</button><button class="btn" data-act="copy" data-v="${esc(l.phone)}">${ic('copy')}Copy</button><button class="btn ghost" data-act="dSkip">${ic('skip')}Skip</button></div>
@@ -1549,7 +1557,7 @@ document.addEventListener('click',async e=>{
     case'range':S.range=v;render();break;
     case'lrBy':S.lr.by=v;if(S.lr.data)lrShow(S.lr.data);break;
     case'lrOpen':{const d=S.lr.data;if(!d)break;// the Leads page with the same period, caller and the campaign or source clicked
-      S.lf={...S.lf,q:'',stage:'',prio:'',lang:'',fu:'',camp:'',source:'',agent:isMgr()?(d.agent||''):S.lf.agent,from:toDateInput(d.from),to:toDateInput(d.to-DAY)};
+      S.lf={...S.lf,q:'',stage:'',prio:'',scr:'',lang:'',fu:'',camp:'',source:'',agent:isMgr()?(d.agent||''):S.lf.agent,from:toDateInput(d.from),to:toDateInput(d.to-DAY)};
       if(v.startsWith('c:'))S.lf.camp=v.slice(2);else if(v.startsWith('s:'))S.lf.source=v.slice(2);
       S.page=0;S.sel.clear();S.fltOpen=true;go('leads');break}
     case'reload':V[S.view].load().catch(fail);break;
@@ -1575,8 +1583,8 @@ document.addEventListener('click',async e=>{
     case'stageLeads':{const [k,key]=v.includes(':')?v.split(':'):['stage',v];S.lf={q:'',stage:k==='stage'?key:'',camp:k==='camp'?key:S.pf.camp,agent:k==='agent'?key:S.pf.agent,source:'',prio:'',fu:''};S.page=0;go('leads');break}
     case'pfBy':S.pf.by=v;render();break;
     case'copy':copyText(v);break;
-    case'dashFresh':S.lf={...S.lf,q:'',stage:'',prio:'',lang:'',fu:'fresh',camp:'',source:'',from:'',to:'',agent:isMgr()?(S.hAgent||''):S.lf.agent};S.page=0;S.sel.clear();go('leads');break;
-    case'dashStage':S.lf={...S.lf,q:'',stage:v,prio:'',lang:'',fu:'',camp:'',source:'',from:'',to:'',agent:isMgr()?(S.hAgent||''):S.lf.agent};S.page=0;S.sel.clear();go('leads');break;
+    case'dashFresh':S.lf={...S.lf,q:'',stage:'',prio:'',scr:'',lang:'',fu:'fresh',camp:'',source:'',from:'',to:'',agent:isMgr()?(S.hAgent||''):S.lf.agent};S.page=0;S.sel.clear();go('leads');break;
+    case'dashStage':S.lf={...S.lf,q:'',stage:v,prio:'',scr:'',lang:'',fu:'',camp:'',source:'',from:'',to:'',agent:isMgr()?(S.hAgent||''):S.lf.agent};S.page=0;S.sel.clear();go('leads');break;
     case'lsJump':{const el=document.getElementById(v);if(el)el.scrollIntoView({behavior:'smooth',block:'start'});break}
     case'wa':if(waUsable().length)openChat(S.openLead);else msgModal();break;
     case'waDial':S.lead=S.dialLead;msgModal();break;
@@ -1616,7 +1624,7 @@ document.addEventListener('click',async e=>{
     case'campEdit':campModal(id);break;
     case'campDel':arm(t,async()=>{await R(sb.from('campaigns').delete().eq('id',id));await loadBase();closeModal();toast('Campaign deleted. Its leads were kept.');render()});break;
     case'lfDates':S.lf.from='';S.lf.to='';S.page=0;S.sel.clear();render();break;
-    case'ltab':{const tb=LTABS().find(x=>x[0]===v);if(!tb)break;S.lf={...S.lf,fu:'',prio:'',stage:'',...tb[2]};S.page=0;S.sel.clear();render();break}
+    case'ltab':{const tb=LTABS().find(x=>x[0]===v);if(!tb)break;S.lf={...S.lf,fu:'',prio:'',stage:'',scr:'',...tb[2]};S.page=0;S.sel.clear();render();break}
     case'lSort':{const so=S.lsort;S.lsort=so.k!==v?{k:v,asc:v==='name'}:so.asc===(v==='name')?{k:v,asc:!so.asc}:{k:'',asc:false};S.page=0;V.leads.load().catch(fail);break}
     case'moreF':S.moreF=!S.moreF;render();break;
     case'rowMenu':rowMenu(t,id);break;
@@ -1629,8 +1637,8 @@ document.addEventListener('click',async e=>{
     case'rmFu':{$('#rowMenu')?.remove();const l=rmLead(id);if(!l)break;const tt=+v;
       await R(sb.from('leads').update({next_follow_up_at:tt?iso(tt):null}).eq('id',id));await addActivity(id,'note',tt?'Follow-up set for '+fmtDT(tt):'Follow-up cleared');toast(tt?'Follow-up '+fmtDT(tt):'Follow-up cleared');rmReload();break}
     case'rmPrio':{$('#rowMenu')?.remove();await R(sb.from('leads').update({priority:v}).eq('id',id));toast(v?'Marked '+v[0].toUpperCase()+v.slice(1):'Priority cleared');rmReload();break}
-    case'lfClear':S.lf={...S.lf,q:'',stage:'',camp:'',agent:'',source:'',prio:'',lang:'',fu:'',from:'',to:''};S.page=0;S.sel.clear();render();break;
-    case'campLeads':S.lf={q:'',stage:'',camp:id,agent:'',source:'',prio:'',fu:''};S.page=0;go('leads');break;
+    case'lfClear':S.lf={...S.lf,q:'',stage:'',camp:'',agent:'',source:'',prio:'',scr:'',lang:'',fu:'',from:'',to:''};S.page=0;S.sel.clear();render();break;
+    case'campLeads':S.lf={q:'',stage:'',camp:id,agent:'',source:'',prio:'',scr:'',fu:''};S.page=0;go('leads');break;
     case'campDial':S.dialSetup.camp=id;S.dialer=null;go('dialer');break;
     case'memberEdit':memberModal(id);break;
     case'memberPass':{const pw=$('#mPass').value;if(pw.length<6)return toast('Use at least 6 characters');t.disabled=true;
