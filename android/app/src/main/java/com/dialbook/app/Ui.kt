@@ -33,6 +33,9 @@ const val WEB_URL = "https://ggfacademy.github.io/dialbook/"
 /** Set after the first update check, so the app asks at most once per start. */
 private var updateChecked = false
 
+/** A downloaded update waiting for "Allow from this source" (Android 8+), installed when the person comes back. */
+private var pendingApk: String? = null
+
 /** Shared look and helpers for every screen. Views are built in code to keep the app small. */
 open class BaseActivity : Activity() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -299,26 +302,96 @@ open class BaseActivity : Activity() {
     }
 
     /** The MSME application form the candidate fills in and prints (web/forms/msme-application.html). */
-    /** Once per app start: if the website has a newer app build, offer it. Installing it over this one keeps the login and data. */
-    fun checkForUpdate() {
-        if (updateChecked || android.os.Build.FINGERPRINT == "robolectric") return
-        updateChecked = true
-        io({
-            val c = java.net.URL(WEB_URL + "download/version.json?t=" + System.currentTimeMillis()).openConnection() as java.net.HttpURLConnection
-            c.connectTimeout = 8000; c.readTimeout = 8000
-            try { org.json.JSONObject(c.inputStream.bufferedReader().readText()).optLong("code") } finally { c.disconnect() }
-        }, { latest ->
-            val mine = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
+    /** Once per app start (or when the person taps Refresh / Check for update): if the website has a newer
+     *  app build, offer it. The update downloads inside the app and Android's installer puts it over this
+     *  one: no browser, no uninstalling, and the login and data stay. */
+    fun checkForUpdate(manual: Boolean = false) {
+        if (android.os.Build.FINGERPRINT == "robolectric") return
+        if (!manual) { if (updateChecked) return; updateChecked = true }
+        io({ latestVersion() }, { latest ->
+            val mine = myVersion()
             if (latest > mine && !isFinishing) android.app.AlertDialog.Builder(this)
                 .setTitle("New version of the app")
-                .setMessage("An update is ready. Tap Update: it downloads, then tap the downloaded file and Install (or Update). No need to uninstall, and you stay logged in.")
-                .setPositiveButton("Update") { _, _ -> openApk() }
+                .setMessage("An update is ready (version 1.$latest). Tap Update: it downloads here, then Android asks \"Do you want to update this app?\" Tap Update there too. No need to uninstall, and you stay logged in.")
+                .setPositiveButton("Update") { _, _ -> downloadUpdate(latest) }
                 .setNegativeButton("Later", null).show()
-        }, { /* offline: try again next start */ })
+            else if (manual) toast("You have the latest version (1.$mine)")
+        }, { if (manual) toast("Could not check for updates. Check your internet and try again.") })
     }
 
+    fun myVersion(): Long = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
+
+    private fun latestVersion(): Long {
+        val c = java.net.URL(WEB_URL + "download/version.json?t=" + System.currentTimeMillis()).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 8000; c.useCaches = false
+        try { return org.json.JSONObject(c.inputStream.bufferedReader().readText()).optLong("code") } finally { c.disconnect() }
+    }
+
+    /** Downloads the new version into the app's own storage, checks it really is newer, then hands it to Android's installer. */
+    fun downloadUpdate(latest: Long) {
+        val msg = text("Downloading the update…", 15f, FG).apply { setPadding(dp(24), dp(12), dp(24), dp(4)) }
+        val dlg = android.app.AlertDialog.Builder(this).setTitle("Updating Dialbook").setView(msg).setCancelable(false).show()
+        val f = java.io.File(java.io.File(cacheDir, "updates").apply { mkdirs() }, "dialbook.apk")
+        io({
+            // a new address each time, so no phone or network cache hands back the old version
+            val c = java.net.URL(WEB_URL + "download/dialbook.apk?v=$latest&t=" + System.currentTimeMillis()).openConnection() as java.net.HttpURLConnection
+            c.useCaches = false; c.setRequestProperty("Cache-Control", "no-cache"); c.connectTimeout = 15000; c.readTimeout = 30000
+            try {
+                val total = c.contentLengthLong
+                c.inputStream.use { inp ->
+                    f.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024); var done = 0L; var last = -1
+                        while (true) {
+                            val n = inp.read(buf); if (n < 0) break
+                            out.write(buf, 0, n); done += n
+                            if (total > 0) {
+                                val pct = (done * 100 / total).toInt()
+                                if (pct != last) { last = pct; runOnUiThread { msg.text = "Downloading the update… $pct%" } }
+                            }
+                        }
+                    }
+                }
+            } finally { c.disconnect() }
+            val got = packageManager.getPackageArchiveInfo(f.path, 0)?.let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) } ?: 0L
+            if (got <= myVersion()) throw Exception("The website is still sending the old version. Try again in 10 minutes.")
+            f
+        }, { file -> if (dlg.isShowing) dlg.dismiss(); installApk(file) }, { e ->
+            if (dlg.isShowing) dlg.dismiss()
+            toast(e.message ?: "The download failed. Check your internet and try again.")
+        })
+    }
+
+    /** Android asks once whether Dialbook may install updates; after that each update is one tap on Update. */
+    fun installApk(f: java.io.File) {
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            pendingApk = f.path
+            android.app.AlertDialog.Builder(this)
+                .setTitle("One-time step")
+                .setMessage("Android needs your OK for Dialbook to install its own updates. On the next screen, switch on \"Allow from this source\", then come back. The update continues by itself.")
+                .setPositiveButton("Continue") { _, _ ->
+                    try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+                    catch (e: Exception) { pendingApk = null; openApk() }
+                }
+                .setNegativeButton("Later") { _, _ -> pendingApk = null }.show()
+            return
+        }
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f)
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) { openApk() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // back from "Allow from this source": carry on with the update
+        val path = pendingApk ?: return
+        if (android.os.Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) { pendingApk = null; installApk(java.io.File(path)) }
+    }
+
+    /** The old way, if the in-app install can't start: download in the browser (a new address each time, so never a cached old copy). */
     fun openApk() {
-        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(WEB_URL + "download/dialbook.apk"))) } catch (e: Exception) { toast("No browser found") }
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(WEB_URL + "download/dialbook.apk?t=" + System.currentTimeMillis()))) } catch (e: Exception) { toast("No browser found") }
     }
 
     /** The course's certificate specimen (Campaigns → Edit) as links on WhatsApp. */

@@ -145,6 +145,14 @@ class MainActivity : BaseActivity() {
             isClickable = true; setOnClickListener { openWeb() }
         }
         top.add(web, 8)
+        // Refresh: reloads the lists and settings, and checks for a new version of the app (installs it in place)
+        val refresh = android.widget.FrameLayout(this).apply {
+            background = rounded(android.graphics.Color.argb(26, 255, 255, 255), GOLD, 20)
+            addView(icon(R.drawable.ic_refresh, GOLD_HI, 18), android.widget.FrameLayout.LayoutParams(dp(18), dp(18), android.view.Gravity.CENTER))
+            contentDescription = "Refresh"
+            isClickable = true; setOnClickListener { refreshApp() }
+        }
+        top.addView(refresh, android.widget.LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(8) })
         h.add(top)
         val target = column(0); h.add(target, 0)
         loadTarget(target)
@@ -168,6 +176,12 @@ class MainActivity : BaseActivity() {
         io({ Api.profile(this) }, { prof -> if (prof == null) pendingScreen() }, { e ->
             if (e is ApiError && e.code == 401) route()
         })
+    }
+
+    /** The header's Refresh button: fresh settings and lists from the CRM, then the update check. */
+    private fun refreshApp() {
+        toast("Refreshing…")
+        io({ Api.loadSettings(this); SyncWorker.runSoon(this, 0) }, { home(); checkForUpdate(true) }, { home(); checkForUpdate(true) })
     }
 
     /** Today's calls, connected calls and conversions against the targets set in Settings → Daily targets. */
@@ -457,6 +471,12 @@ class MainActivity : BaseActivity() {
         rk.add(folder, 6)
         rk.add(button("Save folder", ACCENT, false) { p.extraFolder = folder.text.toString().trim(); toast("Saved") }, 8)
         body.add(rk, 12)
+
+        val up = card()
+        up.add(text("App version 1.${myVersion()}", 16f, FG, true))
+        up.add(text("New versions install over this one: no need to uninstall, and you stay logged in. The Refresh button at the top does this too.", 14f, MUTED), 4)
+        up.add(button("Check for update") { checkForUpdate(true) }, 10)
+        body.add(up, 12)
 
         body.add(button("Review permissions", ACCENT, false) { permsDone = false; permissionsScreen() }, 12)
         body.add(button("Sign out", DANGER, false) { p.logout(); route() }, 10)
