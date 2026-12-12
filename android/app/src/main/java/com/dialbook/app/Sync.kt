@@ -121,7 +121,8 @@ object Recordings {
     private data class Candidate(val uri: Uri?, val file: File?, val name: String, val mime: String, val modified: Long)
 
     fun canRead(ctx: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) return true
+        // (some test setups and odd phones throw here instead of answering; treat that as "no")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (try { Environment.isExternalStorageManager() } catch (e: Exception) { false })) return true
         return if (Build.VERSION.SDK_INT >= 33) ctx.has(Manifest.permission.READ_MEDIA_AUDIO)
         else ctx.has(Manifest.permission.READ_EXTERNAL_STORAGE)
     }

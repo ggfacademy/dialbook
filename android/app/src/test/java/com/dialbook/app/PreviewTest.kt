@@ -128,6 +128,7 @@ class PreviewTest {
         clickText(main.window.decorView, "Follow-ups"); shot(main, "2-follow-ups")
         clickText(main.window.decorView, "To log"); shot(main, "3-to-log")
         clickText(main.window.decorView, "Chat"); shot(main, "7-chat")
+        clickText(main.window.decorView, "Status"); settle(); shot(main, "9-status")
         val app = ApplicationProvider.getApplicationContext<Application>()
         val lead = Robolectric.buildActivity(LeadActivity::class.java, Intent(app, LeadActivity::class.java).putExtra("lead_id", "l1")).setup().get()
         shot(lead, "4-lead")

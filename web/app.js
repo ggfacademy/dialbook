@@ -556,6 +556,41 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
   $('#annCamp').addEventListener('change',e=>{if(!e.target.value)return;const l=$('#annL');
     if(!l.checked){l.checked=true;$('#annFrom').value='2000-01-01';$('#annTo').value=toDateInput(now());$$('[data-act=annRange]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v==='all'?'true':'false'))}
     $('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=$('#annBusy').disabled=false;$('#annLang').value='';$('#annMsg').textContent=''})}
+/* Training calendar → "Download for Interakt": one batch's people as a CSV, to send the announcement as an Interakt campaign
+   with RCS fallback. Interakt offers RCS fallback only for campaigns made in its own dashboard, not for messages Dialpro
+   sends through its API (supabase/interakt-download.sql). Converted, Lost and "do not contact" leads are never in it. */
+async function tbIkModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)return;const i=tbInfo(x),camp=i.camp?.id||null;
+  const get=async w=>{const {data,error}=await sb.rpc('batch_interakt_list',{p_uid:uid,p_who:w,p_camp:camp});
+    if(error)throw /batch_interakt_list/.test(error.message||'')?{message:'Run supabase/interakt-download.sql in Supabase first.'}:error;return data||[]};
+  const [held,announced,program]=await Promise.all([get('held'),get('announced'),camp?get('program'):Promise.resolve([])]);
+  const batch=`${i.city||i.course} ${tbFmt(x.starts,x.ends)}`,L=n=>n.toLocaleString('en-IN');
+  S.ik={x,i,batch,lists:{held,announced,program}};
+  const opts=[['held','People WhatsApp held back from this batch’s announcement','Best for RCS: WhatsApp didn’t deliver to them, so the RCS message can reach them.',held.length],
+    ['announced','Everyone this batch was announced to','Everyone the WhatsApp announcement was queued for.',announced.length],
+    ['program',`${i.camp?esc(i.camp.name):'This program'}: open leads`,i.camp?'Everyone in this program who isn’t Converted or Lost.':'This batch has no program in Campaigns yet.',program.length]];
+  const pick=(opts.find(o=>o[3]>0)||opts[0])[0];
+  modal(`<h2>Download for Interakt</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(tbFmt(x.starts,x.ends))}. A list to upload to Interakt and send as an Interakt campaign with <b>RCS fallback</b>: anyone WhatsApp holds back gets your RCS message instead. Converted, Lost and “do not contact” leads are never included.</p>
+  <div class="field"><span>Who to include</span>${opts.map(([v,t,d,n])=>`<label class="row" style="gap:8px;flex-wrap:nowrap;align-items:flex-start;margin-top:6px"><input type="radio" name="ikWho" value="${v}"${v===pick?' checked':''}${n?'':' disabled'} style="margin-top:3px"><span><b>${t}</b> · ${L(n)} ${n===1?'person':'people'}<br><span class="small muted">${d}</span></span></label>`).join('')}</div>
+  <div id="ikMsg" class="small" style="margin:10px 0"></div>
+  <div class="row"><button class="btn primary" data-act="ikGo"${held.length||announced.length||program.length?'':' disabled'}>${ic('down')}Download the list</button><button class="btn ghost" data-act="closeMd">Close</button></div>
+  <h3 style="margin:18px 0 6px">Then, in Interakt (about 10 minutes)</h3>
+  <ol class="small" style="padding-left:18px;line-height:1.7;margin:0">
+   <li><b>Upload the list:</b> in Interakt open <b>Contacts</b> → <b>Import</b> (upload a CSV) and choose the file. If Interakt asks which column is which, pick <b>Name</b>, <b>Country Code</b> and <b>Phone Number</b>, and import <b>Batch</b> as well.</li>
+   <li><b>New campaign:</b> <b>Campaigns</b> → <b>New campaign</b> → one-time. Choose the batch announcement WhatsApp template and its poster.</li>
+   <li><b>Audience:</b> only people whose <b>Batch</b> is <b>${esc(batch)}</b>. If Interakt lets you upload a CSV right on this step, you can upload the same file here instead.</li>
+   <li><b>RCS:</b> <b>Advanced settings</b> → <b>Fallback channels</b> → on, then pick your approved RCS template. Keep <b>Retries off</b>: Interakt doesn’t allow both together.</li>
+   <li><b>Send:</b> check the number of people matches, then send or schedule it. 10 am works best.</li></ol>
+  <p class="small muted" style="margin-top:8px">The WhatsApp side still shows in each lead’s chat in Dialpro. Interakt charges about ₹0.16–0.20 per RCS message.</p>`);
+  const msg=()=>{const w=$('input[name=ikWho]:checked')?.value,odd=(S.ik.lists[w]||[]).filter(r=>!r.country_code).length;
+    $('#ikMsg').innerHTML=odd?`<span class="prio-warm">${odd} number${odd>1?'s look':' looks'} unusual (not a 10-digit Indian mobile), so ${odd>1?'they have':'it has'} no country code. Check ${odd>1?'them':'it'} in the file, or delete ${odd>1?'those rows':'that row'} before uploading.</span>`:''};
+  msg();$$('input[name=ikWho]').forEach(r=>r.onchange=msg)}
+function ikDownload(){const k=S.ik;if(!k)return;const w=$('input[name=ikWho]:checked')?.value,rows=k.lists[w]||[];if(!rows.length)return toast('Nobody to download for this choice.');
+  const slug=String(k.batch).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  saveCSV(`interakt-${slug}-${w==='held'?'held-back':w==='announced'?'announced':'program-leads'}.csv`,
+    [['Name','Country Code','Phone Number','Batch','Program','Stage','Telecaller','Language','City'],
+     ...rows.map(r=>[r.name,r.country_code,r.phone_number,k.batch,r.program,stage(r.stage)?.name||r.stage,r.telecaller,r.language,r.city])]);
+  toast(`Downloaded ${rows.length.toLocaleString('en-IN')} ${rows.length===1?'person':'people'}. Next: upload the file in Interakt (steps below).`)}
+
 // Try again for those WhatsApp held back ("healthy ecosystem": too many promotional messages from all businesses)
 const annRetryAt=()=>sod(now())+2*DAY+10*36e5;   // in 2 days, 10 am
 function annRetryModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid),st=S.annSt?.[uid];if(!x||!st?.held)return;const i=tbInfo(x),later=annRetryAt(),start=tbDay(x.starts);
@@ -591,10 +626,12 @@ function annRead(){const t=annTpl();if(!t)return null;const per=Math.round(+$('#
     params:['{first_name}',...vals].join('|'),header:$('#annHdr')?.value.trim()||'',per,limit:Math.max(0,Math.round(+$('#annMax').value||0))}}
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,v=t.dataset.v;
-  if(a!=='tbAnn'&&!a.startsWith('ann'))return;
+  if(a!=='tbAnn'&&a!=='tbIk'&&a!=='ikGo'&&!a.startsWith('ann'))return;
   const missing=er=>/batch_announce/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er;
   if(a==='tbAnn')return tbAnnModal(v).catch(er=>fail(er));
   if(a==='annRetry')return annRetryModal(v);
+  if(a==='tbIk')return tbIkModal(v).catch(er=>fail(er));
+  if(a==='ikGo')return ikDownload();
   if(a==='annRetryGo'){t.disabled=true;const at=t.dataset.when==='later'?annRetryAt():null;
     try{const x=await rpc('batch_announce_retry',{p_uid:v,p_at:at?iso(at):null});closeModal();
       toast(x.retried?`${x.retried.toLocaleString('en-IN')} will get the announcement again ${at?'on '+fmtD(at)+' from 10 am':'from now'}`:'No one to try again: everyone has received it or is already waiting');if(S.view==='training')V.training.load()}
@@ -658,7 +695,7 @@ V.training={mount(){
       <div class="small muted">${esc(tbFmt(x.starts,x.ends))} · ${days} day${days>1?'s':''}${i.camp&&cDet(i.camp).timing?' · '+esc(cDet(i.camp).timing):''}</div>
       ${x.location||(i.camp&&cDet(i.camp).venue)?`<div class="small">📍 ${esc(x.location||cDet(i.camp).venue)}</div>`:''}
       <div class="small muted">Google Calendar: “${esc(x.title)}”</div></div>
-      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce or remind</button>`:''}${isMgr()&&e>=t0?(x.poster_url?`<span class="tb-poster"><a href="${esc(x.poster_url)}" target="_blank" rel="noopener"><img src="${esc(x.poster_url)}" alt="Batch poster" loading="lazy"></a><button class="btn sm ghost" data-act="tbPoster" data-v="${esc(x.uid)}">Change poster</button></span>`:`<button class="btn sm" data-act="tbPoster" data-v="${esc(x.uid)}">🖼️ Add batch poster</button>`):''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting${ann[x.uid].held?` · ${ann[x.uid].held.toLocaleString('en-IN')} held back by WhatsApp`:''}</span>`:''}${isMgr()&&e>=t0&&ann[x.uid]?.held?`<button class="btn sm" data-act="annRetry" data-v="${esc(x.uid)}">↻ Try again for ${ann[x.uid].held.toLocaleString('en-IN')} held back</button>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
+      <div class="tb-side">${when}${i.camp?`<button class="btn sm" data-act="campLeads" data-id="${i.camp.id}">${cnt[i.camp.id]??0} open leads</button>`:'<span class="small muted">No campaign yet</span>'}${isMgr()&&a>t0?`<button class="btn sm" data-act="tbAnn" data-v="${esc(x.uid)}">${ic('send')}Announce or remind</button>`:''}${isMgr()&&e>=t0?(x.poster_url?`<span class="tb-poster"><a href="${esc(x.poster_url)}" target="_blank" rel="noopener"><img src="${esc(x.poster_url)}" alt="Batch poster" loading="lazy"></a><button class="btn sm ghost" data-act="tbPoster" data-v="${esc(x.uid)}">Change poster</button></span>`:`<button class="btn sm" data-act="tbPoster" data-v="${esc(x.uid)}">🖼️ Add batch poster</button>`):''}${ann[x.uid]?`<span class="small muted">📣 ${ann[x.uid].sent.toLocaleString('en-IN')} sent · ${ann[x.uid].waiting.toLocaleString('en-IN')} waiting${ann[x.uid].held?` · ${ann[x.uid].held.toLocaleString('en-IN')} held back by WhatsApp`:''}</span>`:''}${isMgr()&&e>=t0&&ann[x.uid]?.held?`<button class="btn sm" data-act="annRetry" data-v="${esc(x.uid)}">↻ Try again for ${ann[x.uid].held.toLocaleString('en-IN')} held back</button>`:''}${isMgr()&&e>=t0?`<button class="btn sm" data-act="tbIk" data-v="${esc(x.uid)}">${ic('down')}Download for Interakt</button>`:''}</div></div>`}).join(''):'<div class="empty"><h3>No upcoming batches</h3><p>Add them to the training Google Calendar; they show up here within 30 minutes.</p></div>';
   // three months at a glance
   const months=[0,1,2].map(k=>{const f=new Date(new Date(t0).getFullYear(),new Date(t0).getMonth()+k,1);const y=f.getFullYear(),m=f.getMonth(),dn=new Date(y,m+1,0).getDate(),lead=(f.getDay()+6)%7;
     let cells='';for(let i=0;i<lead;i++)cells+='<i></i>';
