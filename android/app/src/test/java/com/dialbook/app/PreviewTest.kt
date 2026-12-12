@@ -43,7 +43,7 @@ class PreviewTest {
     private fun at(h: Double) = Fmt.iso(now + (h * 3_600_000).toLong())
 
     private val leads = """[
-      {"id":"l1","name":"Karthik Raja","phone":"+91 97890 44556","city":"Tambaram","stage":"interested","priority":"hot","call_count":2,"next_follow_up_at":"${at(-2.0)}","language":"Tamil","campaign_id":"c1","note":"Wants the weekend batch. Will confirm after talking to family."},
+      {"id":"l1","name":"Karthik Raja","phone":"+91 97890 44556","city":"Tambaram","stage":"interested","priority":"hot","call_count":2,"next_follow_up_at":"${at(-2.0)}","language":"Tamil","campaign_id":"c1","screen_dates":"yes","screen_fee":"discuss","note":"Wants the weekend batch. Will confirm after talking to family."},
       {"id":"l2","name":"Madhavan R","phone":"+91 98401 23456","city":"Chennai","stage":"new","priority":"","call_count":0,"next_follow_up_at":null},
       {"id":"l3","name":"Lakshmi Narayanan","phone":"+91 99620 77889","city":"Chennai","stage":"followup","priority":"warm","call_count":1,"next_follow_up_at":"${at(3.0)}"},
       {"id":"l4","name":"Sravani K","phone":"+91 98100 12345","city":"Vijayawada","stage":"contacted","priority":"","call_count":1,"next_follow_up_at":"${at(26.0)}"},
