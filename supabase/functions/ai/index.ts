@@ -88,7 +88,7 @@ async function placeCalls(admin: Obj, cfg: Obj, key: string, leads: Obj[], reque
       recipient_phone_number: e164(l.phone),
       user_data: {
         lead_id: l.id, lead_name: l.name || "", first_name: (l.name || "").split(" ")[0] || "",
-        city: l.city || "", company_name: cfg.company || "", campaign: c?.name || "", notes: l.note || "", language: l.language || "",
+        city: l.city || "", company_name: cfg.company || "", company: cfg.company || "", campaign: c?.name || "", notes: l.note || "", language: l.language || "",
         course: det.course || c?.name || "", fee: det.fee || "", duration: det.duration || "", timing: det.timing || "",
         dates: det.dates || "", venue: det.venue || "", certificate: det.cert || "", payment: det.payment || "",
       },
