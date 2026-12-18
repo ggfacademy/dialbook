@@ -1,0 +1,64 @@
+-- Trichy programs (18 Dec 2026): Gold Appraisal Training - Trichy (4 half days, MSME CFTI certificate) and
+-- Solar Power Installation Training - Trichy (3 full days), both in Tamil, at the Tiruchirappalli District Chamber
+-- of Commerce. Already applied through the Supabase tools; kept here as the record. Safe to run again.
+
+-- 1. The two programs
+with v as (select 'THE TIRUCHIRAPALLI DISTRICT CHAMBER OF COMMERCE, 167, Madurai Rd, Palakarai, Sangillyandapuram, Tiruchirappalli, Tamil Nadu 620008'::text venue)
+insert into public.campaigns(name, description, script, ai_agent_id, active, language, details)
+select x.name, x.descr, x.script, x.agent, true, 'Tamil', x.det from v, lateral (values
+ ('Gold Appraisal Training - Trichy',
+  'Gold Appraisal training in Trichy: hands-on gold testing, purity identification and valuation, 4 half days, with the MSME Technology Development Centre (CFTI) Government of India certificate.',
+  'Hi {Name}' || chr(10) || 'Good Morning. We are calling from Global Gold Foundation. The purpose of this call is regarding the Central Govt. certified Gold Appraisal Training program in Trichy for which you have shown interest. Is this a right time to explain about this training program?',
+  '8d88ca51-2884-48d0-9018-a5ccc63efce2',   -- the Tamil Gold Appraisal Bolna agent (gets venue, dates, fee… per call)
+  jsonb_build_object('course','Gold Appraisal','fee','Rs. 15,000 including GST','cert','MSME Technology Development Centre (CFTI), Chennai','dates','',
+    'venue', v.venue,'timing','10 am to 1 pm','duration','4 half days',
+    'payment','DD in the name of "Director, MSME TDC Chennai", payable at Chennai, or the payment details we send on WhatsApp','specimen','media/certificate-msme.jpg')),
+ ('Solar Power Installation Training - Trichy',
+  'Solar Power Installation training in Trichy by MSME Technology Development Centre (CFTI), Chennai: install, operate and maintain solar power systems, 3 full days. Government of India certificate, which can be used to apply for MNRE vendor registration.',
+  'Hi {Name}' || chr(10) || 'Good Morning. We are calling from Global Gold Foundation about the Central Govt. certified Solar Power Installation Training program in Trichy for which you have shown interest. Is this a right time to explain about this training program?',
+  '',                                        -- no AI agent yet: AI calls skip Solar leads until one is set
+  jsonb_build_object('course','Solar Power Installation','fee','Rs. 9,000 including GST','cert','MSME Technology Development Centre (CFTI), Chennai','dates','',
+    'venue', v.venue,'timing','','duration','3 full days',
+    'payment','DD in favour of "Director, MSME TDC", payable at Chennai, or the payment details we send on WhatsApp','specimen',''))
+) x(name, descr, script, agent, det)
+where not exists (select 1 from public.campaigns c where c.name = x.name);
+
+-- 2. WhatsApp chat and Meta lead-form keywords (whatsapp-webhook scores them, so "solar … Trichy" → Solar,
+--    "gold … Trichy" → Gold Appraisal Trichy, and "Trichy" alone is left for the "Which city?" question)
+update public.settings s set data = jsonb_set(s.data, '{waKeywords}', coalesce(s.data->'waKeywords','{}'::jsonb)
+  || jsonb_build_object((select id::text from public.campaigns where name = 'Gold Appraisal Training - Trichy'),
+       'Trichy, Tiruchirappalli, Tiruchy, Trichi, திருச்சி, Gold Appraisal Trichy, Gold Appraisal Trichy 2027')
+  || jsonb_build_object((select id::text from public.campaigns where name = 'Solar Power Installation Training - Trichy'),
+       'Solar, சோலார், Solar Power, Solar Installation, Trichy, திருச்சி, Solar Trichy, Solar Power Installation Trichy 2027'), true)
+ where s.id = 1;
+
+-- 3. Training calendar: also read events titled SPI / SOLAR (e.g. "MSME SPI TRY"; Gold Appraisal: "MSME GAC TRY")
+update public.training_cal_config set keywords = keywords || '|SPI|SOLAR' where keywords !~* 'SOLAR';
+
+-- 4. program_sync (welcome-pack.sql): two more rows, so each program's dates follow the Training calendar
+--      ('Gold Appraisal Training - Trichy',      'GAC TRY', 'GAC',         '(TRY|TRICHY)', 'Trichy', 'gac_batch_announce', ''),
+--      ('Solar Power Installation Training - Trichy', '',   '(SPI|SOLAR)', '(TRY|TRICHY)', 'Trichy', '', '')
+--    (applied by replacing the Mysuru row in the live function; "GAC TRY" gets its poster step once a Trichy poster exists)
+
+-- 5. Batch countdown (7, 3, 1 days before) for Trichy Gold Appraisal, like the other GAC cities
+insert into public.batch_countdown(campaign_id, title_match, city, kind)
+select id, '^(?=.*\mMSME\M)(?=.*\mGAC\M)(?=.*\m(TRY|TRICHY)\M)', 'Trichy', 'gac' from public.campaigns where name = 'Gold Appraisal Training - Trichy'
+on conflict (campaign_id) do update set title_match = excluded.title_match;
+--    (+ its "Batch countdown – Trichy" sequence, made the same way as in conversion-boost.sql)
+
+-- 6. ai_backup_pick (ai-backup.sql): one more condition, so the AI backup never calls a lead whose program has no
+--    agent of its own (Solar until its Bolna agent exists, Others):
+--      and (l.campaign_id is null or exists (select 1 from public.campaigns c where c.id = l.campaign_id and coalesce(c.ai_agent_id, '') <> ''))
+
+-- 7. The Skilldevelopmenttraining page's active Solar form → Solar program (its new 2027 form links by its name)
+update public.lead_sources s set config = jsonb_set(s.config, '{forms}', coalesce(s.config->'forms', '{}'::jsonb) || jsonb_build_object('2350907468719256',
+    jsonb_build_object('name', 'MSME Solar Power Installation Training Enquiry 2026-copy', 'language', 'Tamil',
+      'campaign_id', (select id::text from public.campaigns where name = 'Solar Power Installation Training - Trichy'), 'linked_by', 'set for the Solar program')))
+ where s.kind = 'facebook' and s.config->>'page_id' = '323062010894867';
+
+-- 8. Call scripts (Settings → Targets & scripts): "GAC Trichy – Tamil" (the GAC Tamil script with the Trichy venue,
+--    for the Trichy campaign), "Solar – Tamil" (for the Solar campaign), and a Trichy line in "GAC Tamil".
+
+-- 9. WhatsApp follow-ups (auto-enrolled): "GAC TRY" = the GAC CHN follow-ups from day 1 (promo, details with the
+--    Trichy venue, career, few seats, last call); "Solar TRY" = spijul26 welcome (day 0), gac_seats (day 5) and
+--    gac_last_call (day 7) for "the Solar Power Installation training in Trichy".

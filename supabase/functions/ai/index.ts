@@ -79,6 +79,9 @@ async function placeCalls(admin: Obj, cfg: Obj, key: string, leads: Obj[], reque
     // language agent (e.g. Tamil) → the default agent.
     const agentId = c?.ai_agent_id || langAgents[l.language || ""] || ai.agentId;
     const det = (c?.details && typeof c.details === "object") ? c.details : {};
+    // A program without its own AI agent (e.g. Solar, Others) is never called by another program's or a language agent,
+    // which would talk about the wrong course. Set its agent in Campaigns → Edit → AI agent ID.
+    if (c && !String(c.ai_agent_id || "").trim()) { errors.push(`${l.name || l.phone}: ${c.name} has no AI agent yet (Campaigns → Edit → AI agent ID)`); continue; }
     if (!agentId) { errors.push(`${l.name || l.phone}: no AI agent for ${l.language || "this lead"}'s language`); continue; }
     const payload: Obj = {
       agent_id: agentId,

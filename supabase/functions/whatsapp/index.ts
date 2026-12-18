@@ -723,9 +723,11 @@ export function programOptions(camps: Obj[], keywords: Obj = {}): ProgOption[] {
   return camps.filter((c) => c?.id && c?.name).sort((a, b) => String(a.name).localeCompare(String(b.name))).map((c, i) => {
     const name = String(c.name);
     const city = (name.split(/\s[-–]\s/).pop() || name).trim();
-    const course = /audit/i.test(name) ? "Gold Audit & Appraisal" : "Gold Appraisal";
+    const course = /solar/i.test(name) ? "Solar Power Installation" : /audit/i.test(name) ? "Gold Audit & Appraisal" : "Gold Appraisal";
     const lang = String(c.language || "").trim() || (/mumbai/i.test(city) ? "Hindi" : "");
-    const words = [city, ...String(keywords[c.id] || "").split(",")].map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 3);
+    // the course's own words too ("gold", "audit", "solar"), so "Trichy solar" or "2 gold" picks one of two Trichy programs
+    const courseWords = /solar/i.test(name) ? ["solar", "சோலார்"] : /audit/i.test(name) ? ["audit", "gold"] : ["gold", "appraisal"];
+    const words = [city, ...courseWords, ...String(keywords[c.id] || "").split(",")].map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 3);
     return { n: i + 1, id: String(c.id), name, label: `${city} – ${course}${lang ? ` (${lang})` : ""}`, words: [...new Set(words)] };
   });
 }
@@ -772,14 +774,16 @@ async function askProgram(b: Obj): Promise<Obj> {
 /** The "Others" campaign (another city, job seekers…): no welcome messages, never offered in the city question. */
 export const isOthers = (c: Obj) => String(c?.details?.kind || "") === "others" || /^others?$/i.test(String(c?.name || "").trim());
 const TB_CITY: Obj = { chn: "Chennai", chennai: "Chennai", vjw: "Vijayawada", vijayawada: "Vijayawada", hyd: "Hyderabad", hyderabad: "Hyderabad",
-  mum: "Mumbai", mumbai: "Mumbai", mys: "Mysuru", mysuru: "Mysuru", mysore: "Mysuru" };
+  mum: "Mumbai", mumbai: "Mumbai", mys: "Mysuru", mysuru: "Mysuru", mysore: "Mysuru",
+  try: "Trichy", trichy: "Trichy", trichi: "Trichy", tiruchy: "Trichy", tiruchi: "Trichy", tiruchirappalli: "Trichy" };
 /** Does a Training calendar batch ("MSME GAC CHN", "MSME GAA MUMBAI") belong to this program? Same rule as the website's batch cards. */
 export function batchForProgram(title: string, campName: string): boolean {
   const w = String(title || "").toLowerCase().split(/[^a-z]+/).filter(Boolean);
   const city = String(w.map((x) => TB_CITY[x]).find(Boolean) || "");
-  const kind = w.includes("gjsci") ? "gjsci" : (w.includes("gaa") || w.includes("audit")) ? "gaa" : "gac";
+  const kind = (w.includes("spi") || w.includes("solar")) ? "spi" : w.includes("gjsci") ? "gjsci" : (w.includes("gaa") || w.includes("audit")) ? "gaa" : "gac";
   const n = String(campName || "").toLowerCase();
-  return !!city && n.includes(city.toLowerCase().slice(0, 6)) && (kind === "gaa" ? /audit/.test(n) : kind === "gjsci" ? /gjsci/.test(n) : !/audit|gjsci/.test(n));
+  return !!city && n.includes(city.toLowerCase().slice(0, 6)) &&
+    (kind === "spi" ? /solar/.test(n) : kind === "gaa" ? /audit/.test(n) : kind === "gjsci" ? /gjsci/.test(n) : !/audit|gjsci|solar/.test(n));
 }
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "2026-12-21", "2026-12-24" → "21–24 Dec 2026" (as on the Training calendar). */
