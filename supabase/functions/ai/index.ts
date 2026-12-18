@@ -91,6 +91,7 @@ async function placeCalls(admin: Obj, cfg: Obj, key: string, leads: Obj[], reque
         city: l.city || "", company_name: cfg.company || "", company: cfg.company || "", campaign: c?.name || "", notes: l.note || "", language: l.language || "",
         course: det.course || c?.name || "", fee: det.fee || "", duration: det.duration || "", timing: det.timing || "",
         dates: det.dates || "", venue: det.venue || "", certificate: det.cert || "", payment: det.payment || "",
+        agent: det.ai_name || "",   // the AI caller's own name (Campaigns → Edit → Name the AI caller uses)
       },
     };
     if (ai.fromNumber) payload.from_phone_number = ai.fromNumber;
