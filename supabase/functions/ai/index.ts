@@ -138,6 +138,30 @@ Deno.serve(async (req) => {
       return json({ ok: true, ...(await placeCalls(admin, st?.data || {}, key, leads || [], null, true)) });
     }
 
+    /* ---------------- agent_info (read-only look at a Bolna agent's setup, with the cron token) ---------------- */
+    if (body.action === "agent_info") {
+      const admin = createClient(SB_URL, SERVICE);
+      const t = req.headers.get("x-cron-token") || "";
+      const { data: sec } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+      if (!t || !sec?.value?.token || sec.value.token !== t) return json({ error: "Not allowed" }, 401);
+      const key = Deno.env.get("BOLNA_API_KEY");
+      const id = String(body.agent_id || "");
+      if (!key || !/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, reason: "no key or bad agent id" });
+      let r = await fetch(`https://api.bolna.ai/v2/agent/${id}`, { headers: { Authorization: `Bearer ${key}` } });
+      if (r.status === 404) r = await fetch(`https://api.bolna.ai/agent/${id}`, { headers: { Authorization: `Bearer ${key}` } });
+      const j: Obj = await r.json().catch(() => ({}));
+      if (!r.ok) return json({ ok: false, status: r.status, reason: String(j?.message || j?.detail || "").slice(0, 200) });
+      // only what a person sets up in the agent: never keys, tokens or webhook links
+      const hide = (x: unknown) => String(x ?? "").replace(/(token|key|secret|password)=[^&\s"']+/gi, "$1=(hidden)");
+      const prompts: Obj = j.agent_prompts || {};
+      const task = (j.agent_config?.tasks || j.tasks || [])[0] || {};
+      const tc = task.tools_config || {};
+      return json({ ok: true, name: j.agent_name || j.agent_config?.agent_name || "", welcome: hide(j.agent_welcome_message || j.agent_config?.agent_welcome_message || ""),
+        prompt: hide(prompts.task_1?.system_prompt || Object.values(prompts)[0]?.system_prompt || ""),
+        language: tc.transcriber?.language || "", transcriber: tc.transcriber?.provider || "", voice: tc.synthesizer?.provider_config?.voice || "",
+        tts: tc.synthesizer?.provider || "", llm: tc.llm_agent?.llm_config?.model || tc.llm_agent?.model || "", has_webhook: !!(j.webhook_url || j.agent_config?.webhook_url) });
+    }
+
     /* ---------------- test (one call to one lead, with the cron token) ---------------- */
     if (body.action === "test") {
       const admin = createClient(SB_URL, SERVICE);
