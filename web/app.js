@@ -503,18 +503,18 @@ function pfCard(l,by){const fu=ts(l.next_follow_up_at),open=isOpen(l),over=fu&&o
    <div class="kc-foot"><span class="grow">${fu&&open?`<span class="fu ${over?'over':today?'today':''}">${over?'<b>Overdue</b>':today?'<b>Today</b>':''}${esc(today?new Date(fu).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):fmtD(fu))}</span>`:l.last_call_at?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(d?.name||'Called')}</span>`:'<span class="muted">Not called yet</span>'}</span>${isMgr()&&by!=='agent'&&l.assigned_to?`<span title="${esc(nameOf(l.assigned_to))}">${avatar(nameOf(l.assigned_to),'xs')}</span>`:''}${l.language?`<span class="chip-lang">${esc(l.language)}</span>`:''}</div></div>`}
 
 /* TRAINING CALENDAR: batches from the Google Calendar (supabase/training-calendar.sql) */
-const TB_CITY={chn:'Chennai',chennai:'Chennai',vjw:'Vijayawada',vijayawada:'Vijayawada',hyd:'Hyderabad',hyderabad:'Hyderabad',mum:'Mumbai',mumbai:'Mumbai',mys:'Mysuru',mysuru:'Mysuru',mysore:'Mysuru',blr:'Bengaluru',bangalore:'Bengaluru',bengaluru:'Bengaluru',cbe:'Coimbatore',coimbatore:'Coimbatore',madurai:'Madurai',delhi:'Delhi',pune:'Pune',kolkata:'Kolkata'};
+const TB_CITY={chn:'Chennai',chennai:'Chennai',vjw:'Vijayawada',vijayawada:'Vijayawada',hyd:'Hyderabad',hyderabad:'Hyderabad',mum:'Mumbai',mumbai:'Mumbai',mys:'Mysuru',mysuru:'Mysuru',mysore:'Mysuru',blr:'Bengaluru',bangalore:'Bengaluru',bengaluru:'Bengaluru',cbe:'Coimbatore',coimbatore:'Coimbatore',madurai:'Madurai',try:'Trichy',trichy:'Trichy',trichi:'Trichy',tiruchy:'Trichy',tiruchi:'Trichy',tiruchirappalli:'Trichy',delhi:'Delhi',pune:'Pune',kolkata:'Kolkata'};
 function tbInfo(b){const w=String(b.title||'').toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  const city=w.map(x=>TB_CITY[x]).find(Boolean)||'';const kind=w.includes('gjsci')?'gjsci':(w.includes('gaa')||w.includes('audit'))?'gaa':'gac';
-  const course=kind==='gaa'?'Gold Audit and Appraisal':kind==='gjsci'?'Gold Appraisal – GJSCI':'Gold Appraisal (GAC)';
-  const c=S.campaigns.find(c=>{const n=c.name.toLowerCase();return city&&n.includes(city.toLowerCase().slice(0,6))&&(kind==='gaa'?/audit/.test(n):kind==='gjsci'?/gjsci/.test(n):!/audit|gjsci/.test(n))});
-  return {city,kind,course,camp:c,color:kind==='gaa'?'var(--s6)':kind==='gjsci'?'var(--s5)':'var(--s2)'}}
+  const city=w.map(x=>TB_CITY[x]).find(Boolean)||'';const kind=(w.includes('spi')||w.includes('solar'))?'spi':w.includes('gjsci')?'gjsci':(w.includes('gaa')||w.includes('audit'))?'gaa':'gac';
+  const course=kind==='spi'?'Solar Power Installation':kind==='gaa'?'Gold Audit and Appraisal':kind==='gjsci'?'Gold Appraisal – GJSCI':'Gold Appraisal (GAC)';
+  const c=S.campaigns.find(c=>{const n=c.name.toLowerCase();return city&&n.includes(city.toLowerCase().slice(0,6))&&(kind==='spi'?/solar/.test(n):kind==='gaa'?/audit/.test(n):kind==='gjsci'?/gjsci/.test(n):!/audit|gjsci|solar/.test(n))});
+  return {city,kind,course,camp:c,color:kind==='spi'?'var(--s4)':kind==='gaa'?'var(--s6)':kind==='gjsci'?'var(--s5)':'var(--s2)'}}
 const tbDay=d=>new Date(d+'T00:00:00').getTime();
 const tbFmt=(a,b)=>{const A=new Date(tbDay(a)),B=new Date(tbDay(b));const m=x=>x.toLocaleDateString('en-IN',{month:'short'});
   return a===b?`${A.getDate()} ${m(A)} ${A.getFullYear()}`:A.getMonth()===B.getMonth()?`${A.getDate()}–${B.getDate()} ${m(B)} ${B.getFullYear()}`:`${A.getDate()} ${m(A)} – ${B.getDate()} ${m(B)} ${B.getFullYear()}`};
 /* Training calendar → "Announce to old contacts": one approved WhatsApp template, sent through Interakt to the contact list
    (old data) in daily batches. Each number gets one announcement per batch and template (supabase/batch-announce.sql). */
-const TB_LANG={Chennai:'Tamil',Vijayawada:'Telugu',Hyderabad:'Telugu',Mysuru:'Kannada',Mumbai:'Hindi'};
+const TB_LANG={Chennai:'Tamil',Trichy:'Tamil',Vijayawada:'Telugu',Hyderabad:'Telugu',Mysuru:'Kannada',Mumbai:'Hindi'};
 const TPL_LANG={ta:'Tamil',te:'Telugu',en:'English',hi:'Hindi',kn:'Kannada',ml:'Malayalam'};
 const TB_POSTER={Chennai:'msme-gac-chn.png',Vijayawada:'msme-gac-vjw.png',Hyderabad:'msme-gac-hyd.png',Mumbai:'msme-gaa-mumbai.png',Mysuru:'msme-gac-mysuru.png'};
 async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)return;const i=tbInfo(x);
@@ -527,7 +527,8 @@ async function tbAnnModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)ret
   // message. Only templates with one picture at the top: carousel templates (cards) come through the sync without a header and
   // WhatsApp refuses them when Dialpro sends them (error 132012).
   const pre=i.kind==='gaa'?'gaa_':'gac_',nb=t=>/new_batch|batch_announce/i.test(t.name)&&t.name.toLowerCase().startsWith(pre)&&t.header_type==='image';
-  const pick=tpls.find(t=>nb(t)&&t.language===code)||tpls.find(t=>nb(t)&&t.language==='en')||tpls.find(t=>t.name===(i.kind==='gaa'?'gaa_seat':'gac_seats')&&t.language==='en')||tpls[0];
+  // Solar: its own announcement with the batch poster (spiinfomsg: dates, venue, name)
+  const pick=(i.kind==='spi'&&(tpls.find(t=>t.name==='spiinfomsg')||tpls.find(t=>/^spi/i.test(t.name)&&t.header_type==='image')))||tpls.find(t=>nb(t)&&t.language===code)||tpls.find(t=>nb(t)&&t.language==='en')||tpls.find(t=>t.name===(i.kind==='gaa'?'gaa_seat':'gac_seats')&&t.language==='en')||tpls[0];
   S.ann={uid,x,i,venue:String(x.location||(i.camp&&cDet(i.camp).venue)||'').replace(/\s*\n\s*/g,', ').replace(/,\s*,/g,','),dates:tbFmt(x.starts,x.ends)};
   modal(`<h2>Announce or remind on WhatsApp</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) and, if you choose, the leads of a period, in daily batches between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets it once, unless you tick “This is a reminder”. Anyone who replies comes into the Pipeline for a call. Only admins and managers can send this.</p>
   <div id="annForm"><label class="field"><span>WhatsApp template</span><select class="input" id="annTpl">${tpls.map(t=>opt(t.id,`${t.name} (${TPL_LANG[t.language]||t.language})`,pick.id)).join('')}</select></label>
@@ -704,7 +705,7 @@ V.training={mount(){
     return `<div class="tb-month"><b>${esc(f.toLocaleDateString('en-IN',{month:'long',year:'numeric'}))}</b><div class="tb-grid">${['M','T','W','T','F','S','S'].map(x=>`<em>${x}</em>`).join('')}${cells}</div></div>`}).join('');
   vb.innerHTML=bar+`<div class="tb-wrap"><div class="tb-list">${cards}</div><div class="tb-months">${months}<div class="tb-legend small"><span style="--tc:var(--s2)">Gold Appraisal</span><span style="--tc:var(--s6)">Gold Audit</span><span style="--tc:var(--s5)">GJSCI</span></div></div></div>`;
 }};
-function tbLinkModal(){modal(`<h2>Training calendar link</h2><p class="small muted" style="margin-top:-6px">Dialpro reads the training dates from this Google Calendar every 30 minutes. Only events whose title has MSME, GAC, GAA, GJSCI, TRAINING or BATCH are shown; nothing else from the calendar is stored.</p>
+function tbLinkModal(){modal(`<h2>Training calendar link</h2><p class="small muted" style="margin-top:-6px">Dialpro reads the training dates from this Google Calendar every 30 minutes. Only events whose title has MSME, GAC, GAA, GJSCI, SPI, SOLAR, TRAINING or BATCH are shown; nothing else from the calendar is stored.</p>
   <ol class="small" style="padding-left:18px;line-height:1.7"><li>Open <b>Google Calendar</b> on a computer (the account that owns the training calendar, e.g. sathishgold24@gmail.com).</li><li>⚙ <b>Settings</b> → on the left, click the calendar's name → <b>Integrate calendar</b>.</li><li>Copy <b>Secret address in iCal format</b> (ends with <i>.ics</i>) and paste it here.</li></ol>
   <label class="field"><span>Secret address in iCal format</span><input class="input mono" id="tbUrl" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" autocomplete="off"></label>
   <p class="small muted">Keep this link private: anyone with it can see that calendar. It is stored where no Dialpro login can read it.</p>

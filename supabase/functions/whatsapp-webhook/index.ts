@@ -6,6 +6,10 @@
 //
 // Understands: Meta WhatsApp Cloud API, Twilio, the Evolution API gateway (own WhatsApp by QR),
 // Interakt (detected from its payload), and any other provider for which you set the "incoming message" field paths.
+//
+// Outside office hours a customer's message can be answered by the AI assistant (the "support-agent" function)
+// instead of the away message: see agentReply below. Messages that answer or trigger an automatic question
+// (which city, batch dates, fee) and pictures or files still get the away message, as before.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
@@ -62,9 +66,18 @@ async function campaignByKeywords(lead: Obj, text: string) {
   const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
   const map = (st?.data?.waKeywords || {}) as Record<string, string>;
   const t = text.toLowerCase();
+  // Every program whose keywords appear, scored by how many of its keywords appear: "solar class in Trichy" → Solar
+  // (solar + trichy) over Gold Appraisal Trichy (trichy). A tie ("Trichy" alone) links nothing, so the city question asks.
+  const hits: { cid: string; kw: string; n: number }[] = [];
   for (const [cid, list] of Object.entries(map)) {
-    const kw = String(list || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => x.length >= 3).find((x) => t.includes(x));
-    if (!kw) continue;
+    const kws = String(list || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => x.length >= 3 && t.includes(x));
+    if (kws.length) hits.push({ cid, kw: kws.sort((a, b) => b.length - a.length)[0], n: new Set(kws).size });
+  }
+  hits.sort((a, b) => b.n - a.n);
+  for (const [i, h] of hits.entries()) {
+    if (i > 0 && h.n < hits[0].n) break;
+    if (hits.filter((x) => x.n === h.n).length > 1) return;   // two programs match equally well: let the city question ask
+    const cid = h.cid, kw = h.kw;
     const { data: c } = await admin.from("campaigns").select("id,name,active").eq("id", cid).maybeSingle();
     if (!c || c.active === false) continue;
     await admin.from("leads").update({ campaign_id: c.id }).eq("id", lead.id).is("campaign_id", null);
@@ -81,8 +94,10 @@ export function pickProgramReply(text: string, opts: Obj[]): Obj | null {
   if (!t || !Array.isArray(opts) || !opts.length) return null;
   const num = t.match(/^\s*(\d{1,2})(?!\d)/);
   if (num) { const o = opts.find((x) => Number(x.n) === Number(num[1])); if (o) return o; }
-  const found = opts.filter((o) => (o.words || []).some((w: string) => w && t.includes(String(w).toLowerCase())));
-  return found.length === 1 ? found[0] : null;
+  // the option with the most of its words in the reply ("Trichy solar" → Solar, not Gold Appraisal Trichy); a tie picks none
+  const scored = opts.map((o) => ({ o, n: new Set((o.words || []).filter((w: string) => w && t.includes(String(w).toLowerCase()))).size }))
+    .filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
+  return scored.length && !(scored[1] && scored[1].n === scored[0].n) ? scored[0].o : null;
 }
 async function programFromReply(lead: Obj, text: string): Promise<boolean> {
   if (!lead || lead.campaign_id || !String(text || "").trim()) return false;
@@ -166,19 +181,21 @@ async function askScreen(acc: Obj, lead: Obj) {
   console.log("ask_screen:", j?.sent ? `sent ${j.step}` : j?.skipped || j?.error || "not sent");
 }
 
-/** Still no program after the ad and keywords: ask once which city's training they want (the "whatsapp" function sends it). */
-async function askProgram(acc: Obj, lead: Obj) {
-  if (!lead || lead.campaign_id) return;
+/** Still no program after the ad and keywords: ask once which city's training they want (the "whatsapp" function sends it).
+ *  True when the question was sent. */
+async function askProgram(acc: Obj, lead: Obj): Promise<boolean> {
+  if (!lead || lead.campaign_id) return false;
   const { count } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).not("data->ask_program", "is", null);
-  if (count) return;
+  if (count) return false;
   const { data: tk } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
-  if (!tk?.value?.token) { console.error("ask_program: no scheduler token (nurture.sql)"); return; }
+  if (!tk?.value?.token) { console.error("ask_program: no scheduler token (nurture.sql)"); return false; }
   const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/whatsapp`, {
     method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.value.token },
     body: JSON.stringify({ action: "ask_program", lead_id: lead.id, account_id: acc.id }),
   });
   const j = await r.json().catch(() => ({}));
   console.log("ask_program:", j?.sent ? "sent" : j?.skipped || j?.error || "not sent");
+  return j?.sent === true;
 }
 
 /** Finds the lead for a phone number, or creates one when that is allowed. */
@@ -225,7 +242,7 @@ async function storeIncoming(acc: Obj, m: Incoming) {
     body: m.body || "", media_type: m.media || null, status: m.fromMe ? "sent" : "received",
     provider_id: m.id || null, created_at: m.at || new Date().toISOString(), auto_answer: !!screen,
   };
-  const { error } = await admin.from("wa_messages").insert(row);
+  const { data: saved, error } = await admin.from("wa_messages").insert(row).select("id").single();
   if (error && !String(error.message).includes("duplicate")) console.error(error.message);
   if (!error) await admin.from("leads").update({ updated_at: new Date().toISOString() }).eq("id", lead.id);
   if (!error && !m.fromMe) {
@@ -233,16 +250,41 @@ async function storeIncoming(acc: Obj, m: Incoming) {
     if (m.ad) await admin.rpc("wa_ctwa_save", { p_lead: lead.id, p_clid: m.ad.ctwa_clid, p_ad: m.ad.ad_id, p_at: m.at || new Date().toISOString() })
       .then(({ error: e }) => { if (e) console.error("wa_ctwa_save", e.message); });
     if (m.hint && !lead.campaign_id) await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: `Came from an ad · ${m.hint.slice(0, 500)}` });
+    // An automatic question was answered or asked: the away message as before, never the AI assistant
+    let automated = !!screen;
     if (screen) {
       await saveScreenAnswer(lead, screen.step, screen.value, m.body || "").catch((e) => console.error("screen answer", e));
       await askScreen(acc, lead).catch((e) => console.error("ask_screen", e));
     }
-    if (acc.provider !== "qr" && await programFromReply(lead, m.body || "").catch((e) => { console.error("program reply", e); return false; }))
+    if (acc.provider !== "qr" && await programFromReply(lead, m.body || "").catch((e) => { console.error("program reply", e); return false; })) {
+      automated = true;
       await askScreen(acc, lead).catch((e) => console.error("ask_screen", e));
+    }
     await campaignByKeywords(lead, `${m.body || ""} ${m.hint || ""}`).catch((e) => console.error("keywords", e));
-    if (acc.provider !== "qr") await askProgram(acc, lead).catch((e) => console.error("ask_program", e));
-    if (acc.provider !== "qr") await awayReply(acc, lead.id).catch((e) => console.error("away", e));
+    if (acc.provider !== "qr" && await askProgram(acc, lead).catch((e) => { console.error("ask_program", e); return false; })) automated = true;
+    if (acc.provider !== "qr") {
+      const agent = !automated && !m.media && saved?.id
+        ? await agentReply(acc, lead.id, saved.id).catch((e) => { console.error("agent", e); return false; })
+        : false;
+      if (!agent) await awayReply(acc, lead.id).catch((e) => console.error("away", e));
+    }
   }
+}
+
+/** The AI assistant ("support-agent" function) decides at once whether it answers this message: its settings
+ *  (support_agent_config: whatsapp_mode off | test | on), office hours, and whether the team is replying. When it
+ *  answers, it does so a few seconds later, and no away message is sent. If it can't be reached: the away message. */
+async function agentReply(acc: Obj, leadId: string, messageId: string): Promise<boolean> {
+  const { data: tk } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+  if (!tk?.value?.token) return false;
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/support-agent`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.value.token },
+    body: JSON.stringify({ action: "whatsapp", lead_id: leadId, account_id: acc.id, message_id: messageId }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const j = await r.json().catch(() => ({}));
+  console.log("agent:", j?.handled ? "answering" : j?.skipped || j?.error || `status ${r.status}`);
+  return j?.handled === true;
 }
 
 /** Settings → WhatsApp → Away message: when it is on, the "whatsapp" function decides (office hours, holidays,
