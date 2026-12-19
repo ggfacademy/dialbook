@@ -95,3 +95,25 @@ begin
   end if;
 end $$;
 select public.program_sync();
+
+-- 11. (19 Dec 2026) Solar Trichy payment QR. Already applied.
+--     Template payment_spi_try (UTILITY, image header web/media/qr-trichyspi-payment.png, Rs. 9,000) was submitted
+--     to Meta (id 1882841399421349) and approved the same day; Interakt lists it.
+--     Body: "Hi {{1}}, thank you for choosing the *Solar Power Installation* training (MSME TDC, Govt of India) – Trichy batch.
+--            💰 Fee: Rs. 9,000 (including GST) / Pay by scanning the QR code above, or by DD in the name of
+--            "Director, MSME TDC Chennai". / Cash is not accepted. After paying, please send the payment screenshot here to confirm your seat."
+insert into public.nurture_sequences (name, active, cities, address, language, account_id, auto_enroll, campaign_id, include_won, end_followup, include_lost, stop_on_reply, steps)
+select 'Payment - SPI TRY', true, '', '', '', 'c369c5bb-85d9-42bb-b130-d0f8c39923c0', false, null, false, true, false, true,
+       jsonb_build_array(jsonb_build_object('day', 0, 'params', '{first_name}', 'header_url', 'https://ggfacademy.github.io/dialbook/media/qr-trichyspi-payment.png',
+         'template_id', (select id::text from public.wa_templates where name = 'payment_spi_try' limit 1)))
+where not exists (select 1 from public.nurture_sequences where name = 'Payment - SPI TRY');
+-- Payment pending → Payment - SPI TRY for the Solar program
+update public.settings set data = jsonb_set(data, '{autoMsg,campStages,5b3f90fc-6751-4215-b5e8-6ab4c24f3193}',
+  coalesce(data->'autoMsg'->'campStages'->'5b3f90fc-6751-4215-b5e8-6ab4c24f3193', '{}'::jsonb)
+  || jsonb_build_object('negotiation', (select id::text from public.nurture_sequences where name = 'Payment - SPI TRY')), true)
+ where id = 1;
+-- New Solar leads: the payment QR on day 0, right after the spijul26 welcome
+update public.nurture_sequences set steps = jsonb_build_array(steps->0,
+    jsonb_build_object('day', 0, 'params', '{first_name}', 'header_url', 'https://ggfacademy.github.io/dialbook/media/qr-trichyspi-payment.png',
+      'template_id', (select id::text from public.wa_templates where name = 'payment_spi_try' limit 1))) || (steps - 0)
+ where name = 'Solar TRY' and not steps @> jsonb_build_array(jsonb_build_object('template_id', (select id::text from public.wa_templates where name = 'payment_spi_try' limit 1)));
