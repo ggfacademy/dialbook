@@ -11,6 +11,8 @@
 --           on an iPhone (no Dialpro phone app) aren't blocked when they update their leads on the website.
 -- With a limit: first group under the limit → backup under the limit → first group (everyone is full, keep sharing).
 -- Without one: the backup only takes over when the whole first group is paused or inactive.
+-- "If no rule matches → share among all telecallers" leaves out anyone listed in assignment.fallbackSkip
+-- (e.g. Chamu takes Telugu leads only; a WhatsApp lead whose program isn't known yet isn't given to her).
 -- People take turns within each group. agent_covers() still counts only the first group, so a Tamil WhatsApp lead
 -- that landed on a backup person before its program was known is moved to the first group (program-routing.sql).
 -- Safe to run again.
@@ -74,7 +76,8 @@ begin
     return cands[((pos - 1) % array_length(cands,1)) + 1];
   end loop;
   if coalesce(a->>'fallback','all') = 'all' then
-    select array_agg(id order by created_at) into cands from public.profiles where active and role = 'telecaller' and id::text <> all(paused);
+    select array_agg(id order by created_at) into cands from public.profiles where active and role = 'telecaller' and id::text <> all(paused)
+       and id::text not in (select jsonb_array_elements_text(coalesce(a->'fallbackSkip','[]'::jsonb)));
     if cands is null then return null; end if;
     insert into public.assign_state(key, n) values ('fallback', 1)
       on conflict (key) do update set n = public.assign_state.n + 1 returning n into pos;
@@ -96,3 +99,7 @@ update public.settings s set data = jsonb_set(s.data, '{assignment,rules}', (
     else r end order by o)
   from jsonb_array_elements(s.data->'assignment'->'rules') with ordinality e(r, o)))
 where s.id = 1;
+
+-- Chamu (Telugu, English) takes Telugu leads only: she isn't in the shared fallback (19 Dec 2026, owner's request).
+update public.settings set data = jsonb_set(data, '{assignment,fallbackSkip}', '["0fa5cea5-4b68-4071-ab59-95e2cddec689"]'::jsonb, true)
+ where id = 1;
