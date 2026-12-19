@@ -831,7 +831,7 @@ function callsQuery(){
 }
 V.reports={mount(){const r=S.rep;
   const ranges=[['d0','Today'],['d1','Yesterday'],['d7','Last 7 days'],['m0','This month'],['m1','Last month'],['m3','Last 3 months'],['y0','This year']];
-  const tabs=[['ov','Overview','chart'],['conv','Conversions & lost','flag'],['speed','Speed to lead','clock'],['work','Working time & transfers','team'],['log','Call log','phone']];const cur=S.repTab||'ov';
+  const tabs=[['ov','Overview','chart'],['conv','Conversions & lost','flag'],['speed','Speed to lead','clock'],['work','Working time & transfers','team'],['log','Call log','phone'],['recv','Leads received','leads']];const cur=S.repTab||'ov';
   return head('Reports','How the team is calling and converting, for any period.',`<button class="btn" data-act="repDl">${ic('down')}Download</button>`)+
   `<div class="card rep-filters"><div class="row" style="gap:6px">${ranges.map(([k,l])=>`<button class="chip-toggle" data-act="rRange" data-v="${k}" aria-pressed="${r.preset===k}">${l}</button>`).join('')}</div>
    <div class="row" style="margin-top:12px;gap:12px;align-items:flex-end"><label class="field" style="flex:0 1 160px"><span>From</span><input class="input" type="date" id="rFrom" value="${toDateInput(r.from)}"></label><label class="field" style="flex:0 1 160px"><span>To</span><input class="input" type="date" id="rTo" value="${toDateInput(r.to)}"></label>
@@ -861,6 +861,7 @@ V.reports={mount(){const r=S.rep;
   <div class="card" data-tab="conv"><h2>Conversions by program</h2><p class="small muted">Program is the lead's campaign. Create one campaign per program in Campaigns and put leads in it.</p>${convTable(cv.prog,'Program')}</div>
   <div class="card" data-tab="conv" id="rLost"><h2>Lost reasons</h2><p class="small muted">Loading…</p></div>
   <div class="card" data-tab="speed" id="rSpeed"><h2>Speed to lead</h2><p class="small muted">Loading…</p></div>
+  <div data-tab="recv" id="rRecv"><div class="card"><h2>Leads received</h2><p class="small muted">Loading…</p></div></div>
   <div class="card" data-tab="work"><h2>Working time</h2><p class="small muted">Per caller per day, from their phone-app and logged calls (all campaigns). Idle time is the time between the end of one call and the start of the next; a gap of 15 minutes or more counts as a break.</p><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Caller</th><th class="r">First call</th><th class="r">Last call ended</th><th class="r">Calls</th><th class="r">Talk time</th><th class="r">Idle time</th><th class="r">Idle %</th><th class="r hide-sm">Longest gap</th><th class="r hide-sm">Breaks</th></tr></thead><tbody>
   ${work.slice(0,150).map(d=>`<tr><td class="small">${esc(fmtD(d.day))}</td><td><b>${esc(nameOf(d.agent))}</b></td><td class="r num">${esc(fmtTm(d.first))}</td><td class="r num">${esc(fmtTm(d.last))}</td><td class="r num">${d.calls}</td><td class="r num">${dur(d.talk)}</td><td class="r num">${dur(d.idle)}</td><td class="r num">${pct(d.span?d.idle/d.span:0)}</td><td class="r num hide-sm">${dur(d.longest)}</td><td class="r num hide-sm">${d.breaks}</td></tr>`).join('')||'<tr><td colspan="10" class="muted">No calls in this range.</td></tr>'}</tbody></table></div>${work.length>150?'<p class="small muted">Showing the latest 150 rows. Download the Working time CSV for all of them.</p>':''}</div>
   ${isMgr()?'<div class="card" data-tab="work" id="rTransfers"><h2>Lead transfers</h2><p class="small muted">Loading…</p></div>':''}
@@ -869,7 +870,63 @@ V.reports={mount(){const r=S.rep;
   loadSpeed(from,to,isMgr()?(r.agent||null):S.me.id).catch(e=>{const b=$('#rSpeed');if(b)b.innerHTML='<h2>Speed to lead</h2><p class="small muted">'+(/speed_to_lead|function/i.test(e.message)?'Run supabase/conversion.sql in Supabase to see this report.':esc(e.message))+'</p>'});
   loadLost(from,to,isMgr()?(r.agent||null):S.me.id,r.camp||null).catch(e=>{const b=$('#rLost');if(b)b.innerHTML='<h2>Lost reasons</h2><p class="small muted">'+(/lost_reasons|function/i.test(e.message)?'Run supabase/sales-tools.sql in Supabase to see this report.':esc(e.message))+'</p>'});
   if(isMgr())loadTransfers(from,to).catch(e=>{const b=$('#rTransfers');if(b)b.innerHTML='<h2>Lead transfers</h2><p class="small muted">'+esc(e.message)+'</p>'});
-}};
+  if((S.repTab||'ov')==='recv')V.reports.recv();
+},recv(){loadRecv().catch(e=>{const b=$('#rRecv');if(b)b.innerHTML='<div class="card"><h2>Leads received</h2><p class="small muted">'+esc(e.message)+'</p></div>'})}};
+/* Leads received: every lead that came in during the period (new, or an older lead who enquired again), by executive.
+   Counts leads, not calls, so it answers "how many Chennai leads came in since the 8th and what happened to them". */
+const recvKey=()=>{const r=S.rep;return [r.from,r.to,isMgr()?(r.agent||''):S.me.id,r.camp||''].join('|')};
+async function recvData(){
+  const r=S.rep,key=recvKey();if(S.repRecv?.key===key)return S.repRecv;
+  const from=r.from,to=r.to+DAY,a=iso(from),b=iso(to),agent=isMgr()?(r.agent||null):S.me.id;
+  const rows=await allRows(()=>{let q=sb.from('leads').select('id,name,phone,city,language,source,source_detail,assigned_to,campaign_id,stage,priority,call_count,last_call_at,last_outcome,next_follow_up_at,lost_reason,created_at,last_enquiry_at')
+    .not('contact_only','is',true).or(`and(created_at.gte.${a},created_at.lt.${b}),and(last_enquiry_at.gte.${a},last_enquiry_at.lt.${b})`).order('created_at').order('id');
+    if(agent)q=q.eq('assigned_to',agent);if(r.camp)q=q.eq('campaign_id',r.camp);return q});
+  const pay=id=>id==='negotiation'||/pay/i.test(stage(id)?.name||'');
+  const list=rows.map(l=>{const c=+new Date(l.created_at),isNew=c>=from&&c<to;
+    const won=l.stage==='won',lost=l.stage==='lost',intr=!won&&!lost&&(l.stage==='interested'||pay(l.stage));
+    return {...l,isNew,recv:isNew?l.created_at:l.last_enquiry_at,who:nameOf(l.assigned_to),won,lost,intr,
+      uncalled:!(l.call_count>0)&&!won&&!lost,follow:!won&&!lost&&!intr,hot:l.priority==='hot'}})
+    .sort((x,y)=>x.who.localeCompare(y.who)||new Date(x.recv)-new Date(y.recv));
+  const tally=(keyOf)=>{const m=new Map();for(const l of list){const k=keyOf(l);const t=m.get(k)||{k,n:0,uncalled:0,follow:0,intr:0,won:0,lost:0,hot:0};
+    t.n++;if(l.uncalled)t.uncalled++;if(l.follow)t.follow++;if(l.intr)t.intr++;if(l.won)t.won++;if(l.lost)t.lost++;if(l.hot)t.hot++;m.set(k,t)}
+    return [...m.values()].sort((x,y)=>y.n-x.n||String(x.k).localeCompare(String(y.k)))};
+  const tot=tally(()=>'all')[0]||{n:0,uncalled:0,follow:0,intr:0,won:0,lost:0,hot:0};
+  S.repRecv={key,from,to,list,tot,news:list.filter(l=>l.isNew).length,byWho:tally(l=>l.who),bySrc:tally(l=>srcLabel(l)||'Not set'),
+    byProg:tally(l=>camp(l.campaign_id)?.name||'No program'),byDay:tally(l=>toDateInput(l.recv))};
+  return S.repRecv}
+async function loadRecv(){
+  const d=await recvData();const b=$('#rRecv');if(!b||d.key!==recvKey())return;const r=S.rep,t=d.tot;
+  const per=`${fmtD(d.from)}${d.to-d.from>DAY?' – '+fmtD(d.to-DAY):''}`;
+  const cr=x=>x.n?pct(x.won/x.n):'0%';
+  const row=(lab,x,bold)=>`<tr${bold?' style="font-weight:700"':''}><td>${bold?lab:`<b>${esc(lab)}</b>`}</td><td class="r num">${x.n}</td><td class="r num">${x.n-x.uncalled}</td><td class="r num ${x.uncalled?'prio-hot':''}">${x.uncalled}</td><td class="r num hide-sm">${x.follow}</td><td class="r num hide-sm">${x.intr}</td><td class="r num"><b style="color:${x.won?'var(--call)':'inherit'}">${x.won}</b></td><td class="r num">${x.lost}</td><td class="r num hide-sm hide-md">${x.hot}</td><td class="r num">${cr(x)}</td></tr>`;
+  const thead=first=>`<thead><tr><th>${first}</th><th class="r">Leads</th><th class="r">Called or spoken to</th><th class="r">Not called yet</th><th class="r hide-sm">Following up</th><th class="r hide-sm">Interested / payment pending</th><th class="r">Converted</th><th class="r">Lost</th><th class="r hide-sm hide-md">Hot</th><th class="r">Conversion</th></tr></thead>`;
+  const small=(title,rows,first)=>`<div class="card"><h2>${title}</h2><div class="tbl-wrap"><table><thead><tr><th>${first}</th><th class="r">Leads</th><th class="r">Not called yet</th><th class="r">Converted</th><th class="r">Lost</th></tr></thead><tbody>
+    ${rows.map(x=>`<tr><td>${esc(first==='Day'?fmtD(new Date(x.k+'T00:00').getTime()):x.k)}</td><td class="r num">${x.n}</td><td class="r num ${x.uncalled?'prio-hot':''}">${x.uncalled}</td><td class="r num">${x.won}</td><td class="r num">${x.lost}</td></tr>`).join('')}</tbody></table></div></div>`;
+  const waiting=d.list.filter(l=>l.uncalled).sort((x,y)=>new Date(x.recv)-new Date(y.recv));
+  const days=d.byDay.slice().sort((x,y)=>x.k.localeCompare(y.k));
+  b.innerHTML=`<div style="display:flex;flex-direction:column;gap:16px">
+  <p class="small muted" style="margin:0">${esc(per)}${r.agent&&isMgr()?' · '+esc(nameOf(r.agent)):''}${r.camp?' · '+esc(camp(r.camp)?.name||''):' · all programs'} · leads that came in during these dates: new enquiries, and older leads who enquired again. Download gives the full list, grouped by executive.</p>
+  <div class="kpis" style="margin:0">
+    <div class="kpi"><div class="lbl">Leads received</div><div class="val">${t.n}</div><div class="sub">${d.news} new · ${t.n-d.news} enquired again</div></div>
+    <div class="kpi"><div class="lbl">Called or spoken to</div><div class="val">${t.n-t.uncalled}</div><div class="sub">${t.n?pct((t.n-t.uncalled)/t.n):'0%'} of leads</div></div>
+    <div class="kpi"><div class="lbl">Not called yet</div><div class="val" style="color:${t.uncalled?'var(--hot,#c0392b)':'inherit'}">${t.uncalled}</div><div class="sub">still open, no call logged</div></div>
+    <div class="kpi"><div class="lbl">Interested / payment pending</div><div class="val">${t.intr}</div><div class="sub">${t.follow} still following up</div></div>
+    <div class="kpi" style="--k:var(--call)"><div class="lbl">Converted</div><div class="val" style="color:var(--call)">${t.won}</div><div class="sub">${cr(t)} of leads received</div></div>
+    <div class="kpi"><div class="lbl">Lost</div><div class="val">${t.lost}</div><div class="sub">${t.n?pct(t.lost/t.n):'0%'} of leads received</div></div></div>
+  <div class="card"><h2>By executive</h2><p class="small muted" style="margin-top:-6px">Who each lead is assigned to now. Following up, Interested / payment pending, Converted and Lost add up to Leads. Not called yet = still open with no call logged (someone who rang in and paid counts as spoken to).</p>
+    <div class="tbl-wrap"><table>${thead('Executive')}<tbody>${d.byWho.map(x=>row(x.k,x)).join('')||'<tr><td colspan="10" class="muted">No leads came in during these dates.</td></tr>'}${d.byWho.length>1?row('Total',t,true):''}</tbody></table></div></div>
+  ${waiting.length?`<div class="card"><h2>Not called yet (${waiting.length})</h2><p class="small muted" style="margin-top:-6px">Oldest first. Tap a lead to open it.</p><div class="tbl-wrap"><table><thead><tr><th>Received</th><th>Lead</th><th>Executive</th><th class="hide-sm">Program</th><th class="hide-sm">Source</th></tr></thead><tbody>
+    ${waiting.slice(0,100).map(l=>`<tr class="click" data-act="lead" data-id="${l.id}"><td class="small">${esc(fmtDT(l.recv))}</td><td><b>${esc(l.name||'')}</b><div class="lead-phone">${esc(l.phone||'')}</div></td><td>${esc(l.who)}</td><td class="hide-sm small">${esc(camp(l.campaign_id)?.name||'No program')}</td><td class="hide-sm small">${esc(srcLabel(l))}</td></tr>`).join('')}</tbody></table></div></div>`:''}
+  <div class="dash-grid">${small('By source',d.bySrc,'Source')}${r.camp?small('By day',days,'Day'):small('By program',d.byProg,'Program')}</div>
+  ${r.camp?'':small('By day',days,'Day')}</div>`}
+async function exportRecv(kind){
+  const d=await recvData(),dp=id=>S.cfg.dispositions.find(x=>x.id===id)?.name||id||'';
+  const nm=`leads-received-${toDateInput(d.from)}-to-${toDateInput(d.to-DAY)}${S.rep.camp?'-'+(camp(S.rep.camp)?.name||'').replace(/[^\w]+/g,'-'):''}`;
+  if(kind==='sum')return saveCSV(nm+'-by-executive.csv',[['Executive','Leads received','Called or spoken to','Not called yet','Following up','Interested / payment pending','Converted','Lost','Hot','Conversion %'],
+    ...[...d.byWho,{...d.tot,k:'Total'}].map(x=>[x.k,x.n,x.n-x.uncalled,x.uncalled,x.follow,x.intr,x.won,x.lost,x.hot,x.n?Math.round(x.won/x.n*100):0])]);
+  saveCSV(nm+'.csv',[['Executive','Received','New or repeat','Name','Phone','City','Language','Source','Program','Stage','Priority','Calls so far','Last call','Last call result','Next follow-up','Lost reason'],
+    ...d.list.map(l=>[l.who,fmtDT(l.recv),l.isNew?'New':'Enquired again',l.name||'',l.phone||'',l.city||'',l.language||'',srcLabel(l),camp(l.campaign_id)?.name||'',stage(l.stage)?.name||l.stage||'',
+      l.priority||'',l.call_count||0,fmtDT(l.last_call_at),l.call_count>0?dp(l.last_outcome):(l.uncalled?'Not called yet':'No call logged'),fmtDT(l.next_follow_up_at),l.lost_reason||''])])}
 async function loadSpeed(from,to,agent){
   const rows=await rpc('speed_to_lead',{p_from:iso(from),p_to:iso(to),p_agent:agent});const b=$('#rSpeed');if(!b)return;
   const mins=m=>m==null?'—':m<60?Math.round(m)+' min':m<1440?(m/60).toFixed(1)+' h':(m/1440).toFixed(1)+' days';
@@ -1591,7 +1648,7 @@ document.addEventListener('click',async e=>{
     case'certCopy':{const l=S.lead;if(!l)break;copyText(certMsg(l));addActivity(l.id,'msg','Certificate sample (copied)',{channel:'whatsapp'}).catch(()=>{});break}
     case'sfLog':{const l=S.lead;if(!l)break;const c=($('#sfChild')?.value||'').trim();addActivity(l.id,'msg',formName(l)+' application form link'+(c?' · candidate: '+c+(sfRel()==='child'?' (son/daughter)':' (friend/relative)'):''),{channel:'whatsapp',candidate:c||undefined}).catch(()=>{});break}
     case'sfCopy':{const l=S.lead;if(!l)break;const c=($('#sfChild')?.value||'').trim();copyText(formMsg(l,formLink(l,c),c));addActivity(l.id,'msg',formName(l)+' application form link (copied)'+(c?' · candidate: '+c+(sfRel()==='child'?' (son/daughter)':' (friend/relative)'):''),{channel:'whatsapp',candidate:c||undefined}).catch(()=>{});break}
-    case'repTab':{S.repTab=v;const b=$('.rep-body');if(b)b.dataset.cur=v;$$('.set-tabs [data-act=repTab]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));break}
+    case'repTab':{S.repTab=v;const b=$('.rep-body');if(b)b.dataset.cur=v;$$('.set-tabs [data-act=repTab]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));if(v==='recv')V.reports.recv();break}
     case'rRange':{const d=new Date(),y=d.getFullYear(),m=d.getMonth();let a,b=d;
       if(v==='d0')a=d;else if(v==='d1'){a=new Date(y,m,d.getDate()-1);b=a}else if(v==='d7')a=new Date(y,m,d.getDate()-6);else if(v==='y0')a=new Date(y,0,1);
       else{a=new Date(y,m-(v==='m1'?1:v==='m3'?2:0),1);if(v==='m1')b=new Date(y,m,0)}
@@ -1600,7 +1657,9 @@ document.addEventListener('click',async e=>{
       <button class="li btn" style="justify-content:flex-start" data-act="expCalls">${ic('phone')}Call log (every call)</button>
       <button class="li btn" style="justify-content:flex-start" data-act="expAgents">${ic('team')}Caller summary</button>
       <button class="li btn" style="justify-content:flex-start" data-act="expWork">${ic('clock')}Working time</button>
-      <button class="li btn" style="justify-content:flex-start" data-act="expConv">${ic('flag')}Conversions</button></div>`);break;
+      <button class="li btn" style="justify-content:flex-start" data-act="expConv">${ic('flag')}Conversions</button>
+      <button class="li btn" style="justify-content:flex-start" data-act="expRecvSum">${ic('leads')}Leads received – by executive</button>
+      <button class="li btn" style="justify-content:flex-start" data-act="expRecv">${ic('leads')}Leads received – every lead</button></div>`);break;
     case'tcShare':{if(!S.lead)break;S.tc.share={id:S.lead.id,name:S.lead.name||S.lead.phone};closeDrawer();go('chat');break}
     case'tcPick':S.tc.ch=v;$('#tcWrap')?.classList.add('wa-open');tcList();tcThread();break;
     case'tcBack':$('#tcWrap')?.classList.remove('wa-open');break;
@@ -1636,6 +1695,8 @@ document.addEventListener('click',async e=>{
     case'expAgents':exportAgents();break;
     case'expWork':exportWork();break;
     case'expConv':exportConv();break;
+    case'expRecv':closeModal();exportRecv('list').catch(e=>toast(e.message,'err'));break;
+    case'expRecvSum':closeModal();exportRecv('sum').catch(e=>toast(e.message,'err'));break;
     case'addLead':leadModal();break;
     case'editLead':leadModal(S.openLead);break;
     case'pg':S.page=Math.max(0,S.page+(+v));S.sel.clear();V.leads.load().catch(fail);window.scrollTo(0,0);break;
