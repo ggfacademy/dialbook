@@ -62,3 +62,36 @@ update public.lead_sources s set config = jsonb_set(s.config, '{forms}', coalesc
 -- 9. WhatsApp follow-ups (auto-enrolled): "GAC TRY" = the GAC CHN follow-ups from day 1 (promo, details with the
 --    Trichy venue, career, few seats, last call); "Solar TRY" = spijul26 welcome (day 0), gac_seats (day 5) and
 --    gac_last_call (day 7) for "the Solar Power Installation training in Trichy".
+
+-- 10. (19 Dec 2026) Trichy Gold Appraisal pamphlet and payment QR, the same as Chennai. Already applied.
+--     Files: web/media/msme-gac-try.png (pamphlet), web/media/qr-trichy-payment.png (QR);
+--     the poster uploaded on the MSME GAC TRICHY batch in Training calendar wins over the pamphlet file.
+insert into public.nurture_sequences (name, active, cities, address, language, account_id, auto_enroll, campaign_id, include_won, end_followup, include_lost, stop_on_reply, steps)
+select 'Details - TRY', true, '', (select address from public.nurture_sequences where name = 'GAC TRY'), '', 'c369c5bb-85d9-42bb-b130-d0f8c39923c0', false, null, false, false, false, true,
+       jsonb_build_array(jsonb_build_object('day', 0, 'params', '{first_name}|{address}', 'template_id', (select id::text from public.wa_templates where name = 'gac_details' limit 1)))
+where not exists (select 1 from public.nurture_sequences where name = 'Details - TRY');
+insert into public.nurture_sequences (name, active, cities, address, language, account_id, auto_enroll, campaign_id, include_won, end_followup, include_lost, stop_on_reply, steps)
+select 'Payment - TRY', true, '', '', '', 'c369c5bb-85d9-42bb-b130-d0f8c39923c0', false, null, false, true, false, true,
+       jsonb_build_array(jsonb_build_object('day', 0, 'params', '{first_name}|the Gold Appraisal Training in Trichy',
+         'header_url', 'https://ggfacademy.github.io/dialbook/media/qr-trichy-payment.png', 'template_id', (select id::text from public.wa_templates where name = 'payment_details' limit 1)))
+where not exists (select 1 from public.nurture_sequences where name = 'Payment - TRY');
+-- Interested → Details - TRY, Payment pending → Payment - TRY (Settings → WhatsApp follow-ups → Per program)
+update public.settings set data = jsonb_set(data, '{autoMsg,campStages,359899db-b2e9-49f9-868f-ea759f97044f}',
+  jsonb_build_object('interested', (select id::text from public.nurture_sequences where name = 'Details - TRY'),
+                     'negotiation', (select id::text from public.nurture_sequences where name = 'Payment - TRY')), true)
+ where id = 1;
+-- New Trichy leads: day 0 welcome with the pamphlet (gac_batch_announce; program_sync fills dates, venue and poster)
+-- and day 0 payment QR, before the day 1–7 follow-ups.
+update public.nurture_sequences set steps = jsonb_build_array(
+    jsonb_build_object('day', 0, 'params', '{first_name}', 'header_url', '', 'template_id', (select id::text from public.wa_templates where name = 'gac_batch_announce' and status ~* 'approved' order by (language = 'en') desc limit 1)),
+    jsonb_build_object('day', 0, 'params', '{first_name}|the Gold Appraisal Training in Trichy', 'header_url', 'https://ggfacademy.github.io/dialbook/media/qr-trichy-payment.png',
+      'template_id', (select id::text from public.wa_templates where name = 'payment_details' limit 1))) || steps
+ where name = 'GAC TRY' and steps->0->>'template_id' is distinct from (select id::text from public.wa_templates where name = 'gac_batch_announce' and status ~* 'approved' order by (language = 'en') desc limit 1);
+-- program_sync's Trichy row now falls back to 'msme-gac-try.png' instead of no poster.
+do $$ declare d text := pg_get_functiondef('public.program_sync'::regproc);
+begin
+  if position($q$'Trichy', 'gac_batch_announce', '')$q$ in d) > 0 then
+    execute replace(d, $q$'Trichy', 'gac_batch_announce', '')$q$, $q$'Trichy', 'gac_batch_announce', 'msme-gac-try.png')$q$);
+  end if;
+end $$;
+select public.program_sync();
