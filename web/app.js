@@ -220,15 +220,38 @@ function targetsCard(rows,agent){
 /* The rings in the dashboard banner: today's calls, connected calls and conversions against the target */
 function heroRings(rows,agent,ls){const b=$('#hRings');if(!b)return;
   const pick=agent?rows.filter(r=>r.agent===agent):rows;const sum=k=>pick.reduce((a,r)=>a+(+r[k]||0),0),goal=k=>pick.reduce((a,r)=>a+(+(r.target||{})[k]||0),0);
-  const C=2*Math.PI*36;
-  const ring=(lbl,v,g,col)=>{const p=g?Math.min(1,v/g):(v?1:0);return `<div class="ring"><div class="ring-box"><svg viewBox="0 0 84 84" aria-hidden="true"><circle class="t" cx="42" cy="42" r="36"/><circle class="v" cx="42" cy="42" r="36" stroke-dasharray="${C.toFixed(1)}" style="stroke:${g&&v>=g?'var(--ring-ok)':col};--c:${C.toFixed(1)};stroke-dashoffset:${(C*(1-p)).toFixed(1)}"/></svg><div class="n"><span data-count="${v}">${v}</span>${g?`<small>of ${g}</small>`:''}</div></div><span class="lbl">${lbl}</span></div>`};
-  const due=(ls.overdue||0)+(ls.today||0);
-  b.innerHTML=(pick.length?ring('Calls today',sum('calls'),goal('calls'),'var(--ring-a)')+ring('Connected',sum('connected'),goal('connected'),'var(--ring-b)')+ring('Converted',sum('converted'),goal('converted'),'var(--ring-ok)'):'')+
-    `<div class="hero-stats"><div class="hs" style="--c:var(--s4)"><span class="hs-ico">${ic('clock')}</span><div><b data-count="${due}">${due}</b><span>Follow-ups due</span></div></div><div class="hs" style="--c:var(--s5)"><span class="hs-ico">${ic('phone')}</span><div><b data-count="${ls.fresh||0}">${ls.fresh||0}</b><span>Never called</span></div></div></div>`;countUp(b)}
+  const due=(ls.overdue||0)+(ls.today||0),c=sum('calls'),cg=goal('calls'),k=sum('connected'),kg=goal('connected'),v=sum('converted'),vg=goal('converted');
+  const of=(n,g)=>`of ${g.toLocaleString('en-IN')} target · ${Math.round(n/g*100)}%`;
+  const tile=(cls,lbl,n,sub,act)=>{const tag=act?'button':'div';return `<${tag} class="tile ${cls}"${act?` type="button" ${act}`:''}><span class="l">${lbl}</span><b class="v num" data-count="${n}">${(+n).toLocaleString('en-IN')}</b><span class="s">${sub}</span></${tag}>`};
+  b.innerHTML=tile('t-blue','Calls today',c,cg?of(c,cg):'no target set')+tile('t-blue2','Connected today',k,kg?of(k,kg):`${c?Math.round(k/c*100):0}% of calls`)+tile('t-green','Converted today',v,vg?of(v,vg):`${v===1?'lead':'leads'} won today`)+
+    tile('t-orange','Follow-ups due',due,`${(ls.overdue||0).toLocaleString('en-IN')} overdue`,'data-act="nav" data-v="followups"')+tile('t-maroon','Never called',ls.fresh||0,'new leads waiting','data-act="dashFresh"');countUp(b)}
+/* Line chart: calls and connected calls per day (or per hour for Today) */
+function lineChart(b){
+  const W=640,H=220,L=36,B=26,T=12,R_=12;const mx=niceMax(Math.max(1,...b.map(x=>x.a+x.b)));
+  const iw=W-L-R_,ih=H-T-B,n=b.length,step=n>1?iw/(n-1):0;const tk=mx%4===0?4:5;
+  let g='';for(let k=0;k<=tk;k++){const v=mx*k/tk,y=T+ih-ih*k/tk;g+=`<line x1="${L}" x2="${W-R_}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/><text x="${L-6}" y="${y+3}" text-anchor="end">${Math.round(v)}</text>`}
+  const X=i=>n>1?L+i*step:L+iw/2,Y=v=>T+ih-ih*v/mx,base=T+ih;
+  const path=vals=>{const p=vals.map((v,i)=>[X(i),Y(v)]);if(p.length<2)return `M${p[0][0]} ${p[0][1]}h1`;let d=`M${p[0][0].toFixed(1)} ${p[0][1].toFixed(1)}`;
+    for(let i=0;i<p.length-1;i++){const p0=p[i-1]||p[i],p1=p[i],p2=p[i+1],p3=p[i+2]||p2;
+      d+=` C${(p1[0]+(p2[0]-p0[0])/6).toFixed(1)} ${Math.min(base,p1[1]+(p2[1]-p0[1])/6).toFixed(1)} ${(p2[0]-(p3[0]-p1[0])/6).toFixed(1)} ${Math.min(base,p2[1]-(p3[1]-p1[1])/6).toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`}return d};
+  const tot=b.map(x=>x.a+x.b),con=b.map(x=>x.a);
+  g+=`<path class="ln" d="${path(tot)}" fill="none" stroke="var(--c-blue)" stroke-width="2.5" stroke-linecap="round"/><path class="ln" d="${path(con)}" fill="none" stroke="var(--c-green)" stroke-width="2.5" stroke-linecap="round"/>`;
+  const every=Math.ceil(n/10);
+  b.forEach((x,i)=>{g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(tot[i]).toFixed(1)}" r="3.5" fill="var(--surface)" stroke="var(--c-blue)" stroke-width="2"><title>${esc(x.label)}: ${tot[i]} calls, ${con[i]} connected</title></circle>`;
+    if(i%every===0)g+=`<text x="${X(i).toFixed(1)}" y="${H-6}" text-anchor="${i===0?'start':i===n-1?'end':'middle'}">${esc(x.label)}</text>`});
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Calls and connected calls over time">${g}</svg><div class="legend"><span><i style="background:var(--c-blue)"></i>Calls</span><span><i style="background:var(--c-green)"></i>Connected</span></div></div>`}
+/* A coloured mark for a lead source (its app's colour) or a campaign */
+const srcIco=s=>{s=String(s||'').toUpperCase();
+  if(/INTERAKT|WHATSAPP/.test(s))return['#128c4a',ic('msg')];if(/FACEBOOK|\bFB\b/.test(s))return['#1877f2',ic('fb')];if(/INSTAGRAM/.test(s))return['#c13584','<b>IG</b>'];
+  if(/GOOGLE/.test(s))return['#4285f4',ic('gads')];if(/CHATGPT|OPENAI/.test(s))return['#10a37f','<b>AI</b>'];if(/CHAT/.test(s))return['#0e7c7b',ic('msg')];
+  if(/WEB/.test(s))return['#566174',ic('globe')];if(/CALL|PHONE/.test(s))return['#566174',ic('phone')];if(/PAPER/.test(s))return['#6b2a1f','<b>N</b>'];
+  if(/NOT SET|NO CAMPAIGN/.test(s))return['#a0a9b4','<b>?</b>'];return['#8a94a6',`<b>${esc(s[0]||'?')}</b>`]};
+const campIco=(i,label)=>/^No campaign$/.test(label)?['#a0a9b4','<b>?</b>']:[['#1d63d8','#2e8b3a','#f26b1d','#6b2a1f','#0e7c7b','#7a4fc4','#b8860b','#566174'][i%8],`<b>${esc((String(label).split(/\s[–-]\s/).pop()||label)[0]||'?')}</b>`];
+const titleCase=x=>String(x||'').toLowerCase().replace(/(^|[\s(/–-])([a-z])/g,(m,a,b)=>a+b.toUpperCase()).replace(/\bChatgpt\b/g,'ChatGPT').replace(/\bAi\b/g,'AI').replace(/\b(Msme|Gjsci|Gac|Gaa)\b/g,m=>m.toUpperCase());
 /* Numbers count up from 0 when a card appears */
 function countUp(root){if(matchMedia('(prefers-reduced-motion: reduce)').matches||!$('#main.anim'))return;
   (root||document).querySelectorAll('[data-count]').forEach(el=>{const end=+el.dataset.count||0;if(end<2)return;const t0=performance.now(),D=900;
-    const step=t=>{const k=Math.min(1,(t-t0)/D),e=1-Math.pow(1-k,3);el.textContent=Math.round(end*e);if(k<1)requestAnimationFrame(step)};el.textContent='0';requestAnimationFrame(step)})}
+    const step=t=>{const k=Math.min(1,(t-t0)/D),e=1-Math.pow(1-k,3);el.textContent=Math.round(end*e).toLocaleString('en-IN');if(k<1)requestAnimationFrame(step)};el.textContent='0';requestAnimationFrame(step)})}
 
 /* Dashboard "Leads received" card: its own period (Today, Yesterday, … or any dates) and By source / By campaign */
 const LR_P=[['','Dashboard period'],['d0','Today'],['d1','Yesterday'],['d7','Last 7 days'],['d30','Last 30 days'],['m0','This month'],['m1','Last month'],['c','Choose dates…']];
@@ -254,25 +277,23 @@ function lrShow(d){const c=$('#lrCard');if(!c)return;S.lr.data=d;const L=S.lr,ca
   const by={},key={};for(const l of d.rows){const k=camp_?(camp(l.campaign_id)?.name||'No campaign'):(srcLabel(l).toUpperCase()||'Source not set');by[k]=(by[k]||0)+1;
     if(!(k in key))key[k]=camp_?(l.campaign_id&&camp(l.campaign_id)?l.campaign_id:'_none'):((l.source||'').trim()?l.source:'_none')}
   // one colour per line, in order, so the donut's slices are easy to tell apart
-  const pal=['#5b8def','#3fbf6f','#f5944d','#9b4bf2','#22b3a0','#ef6b8f','#f2b84b','#7b8794'];
-  const col=(k,i)=>k==='No campaign'||k==='Source not set'?'#c3cbd3':pal[i%pal.length];
   const tot=d.rows.length||1;
-  const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([label,v],i)=>({label,v,share:Math.round(v/tot*100),color:col(label,i),...(key[label]!=null?{act:'lrOpen',key:(camp_?'c:':'s:')+key[label]}:{})}));
+  const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([label,v],i)=>({label,v,share:Math.round(v/tot*100),ico:camp_?campIco(i,label):srcIco(label),...(key[label]!=null?{act:'lrOpen',key:(camp_?'c:':'s:')+key[label]}:{})}));
+  const mx=Math.max(1,...rows.map(r=>r.v)),show=x=>camp_?x:/INTERAKT/.test(x)?'WhatsApp (Interakt)':titleCase(x);
   const dates=L.p==='c'?`<label class="field" style="flex:0 1 150px"><span>From</span><input class="input" type="date" id="lrFrom" value="${toDateInput(L.from??sod(now()))}" max="${toDateInput(now())}"></label><label class="field" style="flex:0 1 150px"><span>To</span><input class="input" type="date" id="lrTo" value="${toDateInput(L.to??sod(now()))}" max="${toDateInput(now())}"></label>`:'';
-  c.innerHTML=`<div class="row" style="align-items:stretch;gap:24px;flex-wrap:wrap"><div class="lr-total"><div class="row" style="gap:8px"><span class="dash-ico">${ic('leads')}</span><h2 style="margin:0">Leads received</h2></div>${donut(rows,d.rows.length)}<div class="small muted">${esc(d.label)}${d.agent?' · assigned to '+esc(nameOf(d.agent)):''}</div><button class="btn sm" data-act="lrOpen" data-v="" style="margin-top:10px" title="Open these leads in Leads">Open these leads</button></div>
-    <div class="hbar-wide" style="flex:1;min-width:260px"><div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px">
-      <label class="field" style="flex:0 1 180px"><span>Period</span><select class="input" id="lrP">${LR_P.map(([v,l])=>opt(v,l,L.p)).join('')}</select></label>${dates}
-      <span class="spacer"></span><div class="row" style="gap:4px"><button class="chip-toggle" data-act="lrBy" data-v="src" aria-pressed="${!camp_}">By source</button><button class="chip-toggle" data-act="lrBy" data-v="camp" aria-pressed="${camp_}">By campaign</button></div></div>
-    ${rows.length?hbars(rows)+'<p class="small muted" style="margin:6px 0 0">Click a line to see those leads.</p>':'<p class="muted small">No new leads in this period.</p>'}</div></div>`;countUp(c)}
+  c.innerHTML=`${cardH('leads','Leads received',`${esc(d.label)}${d.agent?' · assigned to '+esc(nameOf(d.agent)):''}`,`<b class="lr-n num" data-count="${d.rows.length}">${d.rows.length.toLocaleString('en-IN')}</b>`)}
+    <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin:2px 0 8px"><label class="field" style="flex:1 1 150px"><span>Period</span><select class="input" id="lrP">${LR_P.map(([v,l])=>opt(v,l,L.p)).join('')}</select></label>${dates}
+      <div class="row" style="gap:4px"><button class="chip-toggle" data-act="lrBy" data-v="src" aria-pressed="${!camp_}">By source</button><button class="chip-toggle" data-act="lrBy" data-v="camp" aria-pressed="${camp_}">By campaign</button></div></div>
+    ${rows.length?`<div class="src-list">${rows.map(r=>{const tag=r.act?'button':'div';return `<${tag} class="src-row"${r.act?` type="button" data-act="lrOpen" data-v="${esc(r.key)}" title="Show these ${r.v} leads"`:''}><span class="src-ic" style="background:${r.ico[0]}">${r.ico[1]}</span><span class="src-mid"><span class="src-name">${esc(show(r.label))}</span><span class="src-bar"><i style="width:${Math.max(2,r.v/mx*100)}%;background:${r.ico[0]}"></i></span></span><b class="num">${r.v.toLocaleString('en-IN')}</b><span class="small muted num">${r.share}%</span></${tag}>`}).join('')}</div>
+      <button class="btn sm" data-act="lrOpen" data-v="" style="margin-top:10px" title="Open these leads in Leads">Open these leads</button>`:'<p class="muted small">No new leads in this period.</p>'}`;countUp(c)}
 
 /* HOME */
 V.home={mount(){
-  const hr=new Date().getHours();const greet=hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
   const chips=[['0','Today'],['7','7 days'],['30','30 days']].map(([v,l])=>`<button class="chip-toggle" data-act="range" data-v="${v}" aria-pressed="${S.range===v}">${l}</button>`).join('');
-  return `<section class="hero"><div class="grow"><h1>${greet}, ${esc((S.me.name||'there').split(' ')[0])}</h1><div class="sub">${esc(new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'}))}</div>
-    <div class="acts"><button class="btn gold lg" data-act="nav" data-v="dialer">${ic('phone')}Start calling</button><button class="btn" data-act="nav" data-v="followups">${ic('clock')}Follow-ups</button><button class="btn hide-sm" data-act="nav" data-v="leads">${ic('leads')}Leads</button></div>
-    <div class="row" style="margin-top:14px">${chips}${isMgr()?`<select class="input" id="hAgent" aria-label="Caller">${agentOpts(S.hAgent,'Whole team')}</select>`:''}</div></div>
-    <div id="hRings" class="rings"></div></section><div id="vb">${loadingHTML}</div>`;
+  const who=isMgr()?(S.hAgent?nameOf(S.hAgent):'Whole team'):(S.me.name||'');
+  return `<div class="dash-top"><div class="grow" style="min-width:0"><h1>Dashboard</h1><div class="sub">${esc(new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'}))} · ${esc(who)}</div></div>
+    <div class="dash-ctl">${chips}${isMgr()?`<select class="input" id="hAgent" aria-label="Caller">${agentOpts(S.hAgent,'Whole team')}</select>`:''}<button class="btn hide-sm" data-act="nav" data-v="leads">${ic('leads')}Leads</button><button class="btn" data-act="nav" data-v="followups">${ic('clock')}Follow-ups</button><button class="btn go" data-act="nav" data-v="dialer">${ic('phone')}Start calling</button></div></div>
+    <div id="hRings" class="tiles5"></div><div id="vb">${loadingHTML}</div>`;
 },async load(){
   const rv=S.rv;const to=endToday(),from=S.range==='0'?sod(now()):sod(now())-(+S.range-1)*DAY;
   const agent=isMgr()?(S.hAgent||null):S.me.id;
@@ -283,44 +304,40 @@ V.home={mount(){
     (()=>{let q=sb.from('leads').select('*').not('stage','in','(won,lost)').not('next_follow_up_at','is',null).lt('next_follow_up_at',iso(now()+7*DAY)).order('next_follow_up_at').limit(6);if(agent)q=q.eq('assigned_to',agent);return R(q)})(),
     sb.rpc('today_progress',{p_tz:TZ,p_all:isMgr()}).then(r=>r.data||[],()=>[])]);
   if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;
-  const t=st.totals||{};heroRings(tp,agent,ls);let html=agent?'':targetsCard(tp,null);
-  html+=`<div class="card" id="lrCard" style="margin-bottom:16px">${loadingHTML}</div>`;
+  const t=st.totals||{};heroRings(tp,agent,ls);let html='';
   if(!ls.total&&isMgr())html+=`<div class="card" style="margin-bottom:16px"><h2>Get your calling team started</h2><div class="grid3">
     <div><b>1. Invite your team</b><p class="muted small">Send them this website's link. They create an account and you approve them in Team.</p><button class="btn" data-act="nav" data-v="team">${ic('team')}Open Team</button></div>
     <div><b>2. Import leads</b><p class="muted small">Upload an Excel or CSV file and share the leads out to callers automatically.</p><button class="btn primary" data-act="import">${ic('up')}Import leads</button></div>
     <div><b>3. Install the phone app</b><p class="muted small">It logs every call and uploads recordings on its own. Get the connection code in Settings.</p><button class="btn" data-act="nav" data-v="settings">${ic('phone')}Phone app setup</button></div></div></div>`;
-  const fuDue=(ls.overdue||0)+(ls.today||0);
-  html+=`<div class="kpis kpis-dash">
-    ${kpiTile('phone','var(--s2)','Calls',t.n||0,`${t.auto||0} auto-logged · ${t.ai||0} by AI`)}
-    ${kpiTile('send','var(--s6)','Connected',t.conn||0,`<b>${pct(t.n?t.conn/t.n:0)}</b> connect rate`)}
-    ${kpiTile('clock','var(--s5)','Talk time',null,`avg ${dur(t.conn?t.talk/t.conn:0)} per call`,dur(t.talk).replace(/ \d+s$/,''))}
-    ${kpiTile('spark','var(--s4)','Interested',t.intr||0,`${t.recorded||0} calls recorded`)}
-    ${kpiTile('flag','var(--s3)','Converted',t.conv||0,`<b>${t.conn?pct(t.conv/t.conn):'0%'}</b> of connected`)}
-    ${kpiTile('clock','var(--danger)','Follow-ups due',fuDue,`<b>${ls.overdue||0}</b> overdue · tap to open`,null,ls.overdue?'alert':'','followups')}
-    ${kpiTile('leads','var(--s7)','Not contacted yet',ls.fresh||0,`open leads never called · tap to open`,null,'','@dashFresh')}</div>`;
-  const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--s3)':'var(--s4)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--s8)'}].filter(r=>r.v).sort((a,b)=>b.v-a.v);
-  const srows=S.cfg.stages.map(s=>({id:s.id,label:s.name,v:ls.stages?.[s.id]?.n||0,color:stageColor(s.id)}));
-  html+=`<div class="card dash-card" style="--c:var(--s2);margin-bottom:16px">${cardH('cols','Lead pipeline',`${(ls.total||0).toLocaleString('en-IN')} leads · ${inr(ls.stages?.won?.value)} won value · ${ls.fresh||0} never called`,`<button class="btn sm" data-act="nav" data-v="pipeline">Open pipeline</button>`)}${pipeTiles(srows,ls.total||0)}</div>
-  <div class="dash-grid"><div class="card dash-card" style="--c:var(--s3)">${cardH('chart',S.range==='0'?'Calls by hour':'Calls per day')}${barChart(buckets(st,from,to))}</div>
-    <div class="card dash-card" style="--c:var(--s4)">${cardH('phone','Call outcomes')}${hbars(drows)}</div>
-`;
-  const fuCard=`<div class="card dash-card" style="--c:var(--danger)">${cardH('clock','Next follow-ups','',`<button class="btn sm" data-act="nav" data-v="followups">See all</button>`)}${fuMini(fu.data)}</div>`;
+  const per=S.range==='0'?'Today':S.range==='7'?'Last 7 days':'Last 30 days';
+  const ss=(l,n,sub,txt)=>`<div class="ss"><span class="l">${l}</span><b class="num"${n!=null?` data-count="${n}"`:''}>${n!=null?(+n).toLocaleString('en-IN'):esc(txt)}</b><span class="s">${sub}</span></div>`;
+  html+=`<div class="card stat-strip"><div class="ss-h"><b>${per}</b><span class="small muted">${agent?esc(nameOf(agent)):'Whole team'}</span></div>
+    ${ss('Calls',t.n||0,`${t.auto||0} by phone app · ${t.ai||0} by AI`)}${ss('Connected',t.conn||0,`${pct(t.n?t.conn/t.n:0)} of calls`)}${ss('Talk time',null,`avg ${dur(t.conn?t.talk/t.conn:0)} a call`,dur(t.talk).replace(/ \d+s$/,''))}${ss('Interested',t.intr||0,`${t.conn?pct(t.intr/t.conn):'0%'} of connected`)}${ss('Converted',t.conv||0,`${t.conn?pct(t.conv/t.conn):'0%'} of connected`)}</div>`;
+  const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--c-green)':'var(--c-orange)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--c-grey)'}].filter(r=>r.v).sort((a,b)=>b.v-a.v);
+  const srows=S.cfg.stages.map(s=>({id:s.id,label:s.name,v:ls.stages?.[s.id]?.n||0}));
+  html+=`<div class="card dash-card" style="margin-bottom:16px">${cardH('cols','Lead pipeline',`${(ls.total||0).toLocaleString('en-IN')} leads · ${inr(ls.stages?.won?.value)} won · ${(ls.fresh||0).toLocaleString('en-IN')} never called`,`<button class="btn sm" data-act="nav" data-v="pipeline">Open pipeline</button>`)}${pipeArrows(srows)}</div>
+  <div class="dash-grid"><div class="card dash-card">${cardH('chart',S.range==='0'?'Calls by hour':'Calls per day',per)}${lineChart(buckets(st,from,to))}</div><div class="card dash-card">${cardH('phone','Call outcomes',per)}${hbars(drows)}</div></div>`;
+  if(!agent)html+=targetsCard(tp,null);
+  const fuCard=`<div class="card dash-card">${cardH('clock','Next follow-ups','Overdue first',`<button class="btn sm" data-act="nav" data-v="followups">See all</button>`)}${fuMini(fu.data)}</div>`;
+  html+=`<div class="dash-grid">${fuCard}<div class="card dash-card" id="lrCard">${loadingHTML}</div></div>`;
+  let lbHtml='';
   if(isMgr()&&!S.hAgent){
     const rows=[...agents().map(m=>({name:m.name,sub:m.role,s:st.by_agent?.[m.id]||{}})),...(st.by_agent?.ai?[{name:'AI agent',sub:'voice AI',s:st.by_agent.ai}]:[])].sort((a,b)=>(b.s.n||0)-(a.s.n||0));
     const top=Math.max(1,...rows.map(r=>r.s.n||0));
-    html+=`<div class="card dash-card" style="--c:var(--accent)">${cardH('team','Team leaderboard','Ranked by calls in this period')}<div class="lb">${rows.map(({name,sub,s:x},i)=>`<div class="lb-row"><span class="lb-rank r${i+1}">${i+1}</span>${avatar(name)}<div class="grow" style="min-width:0"><div class="lb-name"><b>${esc(name)}</b> <span class="small muted">${esc(sub)}</span></div><div class="lb-bar"><span style="width:${(x.n||0)/top*100}%"></span></div></div>
+    lbHtml=`<div class="card dash-card" style="margin-top:16px">${cardH('team','Team leaderboard','Ranked by calls in this period')}<div class="lb">${rows.map(({name,sub,s:x},i)=>`<div class="lb-row"><span class="lb-rank r${i+1}">${i+1}</span>${avatar(name)}<div class="grow" style="min-width:0"><div class="lb-name"><b>${esc(name)}</b> <span class="small muted">${esc(sub)}</span></div><div class="lb-bar"><span style="width:${(x.n||0)/top*100}%"></span></div></div>
       <div class="lb-stats"><span><b>${x.n||0}</b>calls</span><span><b>${pct(x.n?x.conn/x.n:0)}</b>connect</span><span class="hide-sm"><b>${dur(x.talk).replace(/ \d+s$/,'')}</b>talk</span><span class="hide-sm"><b>${x.intr||0}</b>interested</span><span><b style="color:var(--call)">${x.conv||0}</b>converted</span></div></div>`).join('')||'<p class="muted small">No calls yet.</p>'}</div></div>`;
   }
-  html+=fuCard;
-  vb.innerHTML=html+'</div>';countUp(vb);lrP.then(d=>{if(rv===S.rv)lrShow(d)}).catch(()=>{const c=$('#lrCard');if(c)c.innerHTML='<p class="muted small">Could not load the leads received.</p>'});
+  html+=lbHtml;
+  vb.innerHTML=html;countUp(vb);lrP.then(d=>{if(rv===S.rv)lrShow(d)}).catch(()=>{const c=$('#lrCard');if(c)c.innerHTML='<p class="muted small">Could not load the leads received.</p>'});
 }};
 /* Dashboard pieces: card header with icon, KPI tile, pipeline stage tiles, compact follow-up rows */
 function cardH(icon,title,sub,right){return `<div class="dash-h"><span class="dash-ico">${ic(icon)}</span><div class="grow" style="min-width:0"><h2>${esc(title)}</h2>${sub?`<div class="small muted">${sub}</div>`:''}</div>${right||''}</div>`}
 function kpiTile(icon,col,lbl,n,sub,txt,cls,nav){const tag=nav?'button':'div';   // nav: a page, or "@action"
   return `<${tag} class="kpi ${cls||''}${nav?' kpi-btn':''}" style="--k:${col}"${nav?(nav[0]==='@'?` type="button" data-act="${nav.slice(1)}"`:` type="button" data-act="nav" data-v="${nav}"`):''}><div class="kpi-top"><span class="lbl">${esc(lbl)}</span><span class="kpi-ico">${ic(icon)}</span></div><div class="val"${n!=null?` data-count="${n}"`:''}>${n!=null?n:esc(txt)}</div><div class="sub">${sub}</div></${tag}>`}
+function pipeArrows(rows){return `<div class="stage-arrows big">${rows.map(r=>`<button type="button" class="sa ${r.id==='won'?'won':r.id==='lost'?'lost':'done'}" data-act="dashStage" data-v="${esc(r.id)}" title="Open ${esc(r.label)} leads"><b class="num" data-count="${r.v}">${r.v.toLocaleString('en-IN')}</b><small>${esc(r.label)}</small></button>`).join('')}</div>`}
 function pipeTiles(rows,total){return `<div class="pipe-tiles">${rows.map(r=>`<button type="button" class="pipe-tile" style="--c:${r.color}" data-act="dashStage" data-v="${esc(r.id)}" title="Open ${esc(r.label)} leads"><span class="small">${esc(r.label)}</span><b class="num" data-count="${r.v}">${r.v.toLocaleString('en-IN')}</b><span class="pipe-pct"><i style="width:${total?Math.max(2,r.v/total*100):0}%"></i></span><span class="small muted">${total?Math.round(r.v/total*100):0}%</span></button>`).join('')}</div>`}
 function fuMini(list){if(!list||!list.length)return '<p class="muted small">Nothing scheduled.</p>';
-  return `<div class="fu-mini">${list.map(l=>{const f=ts(l.next_follow_up_at),late=f<now();return `<div class="fu-mini-row${late?' late':''}"><button type="button" class="fu-mini-main" data-act="lead" data-id="${l.id}">${avatar(l.name)}<span class="grow" style="min-width:0"><span class="lead-name">${esc(l.name||'Unnamed')} ${prioLabel(l.priority)}</span><span class="small ${late?'prio-hot':'muted'}">${late?'Overdue · ':''}${esc(fmtDT(f))}</span></span></button><a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a></div>`}).join('')}</div>`}
+  return `<div class="fu-mini">${list.map(l=>{const f=ts(l.next_follow_up_at),late=f<now();return `<div class="fu-mini-row${late?' late':''}"><button type="button" class="fu-mini-main" data-act="lead" data-id="${l.id}">${avatar(l.name)}<span class="grow" style="min-width:0"><span class="lead-name">${esc(l.name||'Unnamed')} ${prioLabel(l.priority)}</span><span class="small muted fu-prog">${esc(camp(l.campaign_id)?.name||'No program yet')}</span><span class="small fu-when-sm ${late?'prio-hot':'muted'}">${late?'Overdue · ':''}${esc(fmtDT(f))}</span></span><span class="small fu-when ${late?'prio-hot':'muted'}">${late?'Overdue · ':''}${esc(fmtDT(f))}</span></button><a class="btn sm go" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}<span class="hide-sm">Call</span></a></div>`}).join('')}</div>`}
 function fuList(list,compact){
   if(!list||!list.length)return '<p class="muted small">Nothing scheduled.</p>';
   return `<div class="list">${list.map(l=>{const f=ts(l.next_follow_up_at),late=f<now();return `<div class="li">${avatar(l.name)}<div class="grow"><div class="lead-name">${esc(l.name||'Unnamed')} ${prioLabel(l.priority)}</div><div class="lead-phone">${esc(l.phone)}${!compact&&isMgr()?' · '+esc(nameOf(l.assigned_to)):''}</div>${!compact&&l.last_outcome?`<div class="small muted">Last: ${esc(dispo(l.last_outcome)?.name||l.last_outcome)}</div>`:''}</div>
@@ -1236,27 +1253,61 @@ const progMissing=o=>{const d=dispo(o.outcome);if(!o.askProg||!d?.connected||d.s
 async function saveProg(leadId,o){if(o.camp&&o.camp!=='_unsure')await rpc('set_lead_program',{p_lead:leadId,p_campaign:o.camp})}
 
 function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
-  $('#dw').innerHTML=`<div class="overlay" data-act="closeDw"></div><div class="drawer" role="dialog" aria-modal="true" aria-label="Lead details">
-    <button class="btn sm ghost x" data-act="closeDw" aria-label="Close">${ic('x')}</button><div id="dwHead">${loadingHTML}</div><div id="dwScript"></div>
+  $('#dw').innerHTML=`<div class="overlay" data-act="closeDw"></div><div class="drawer dw-wide" role="dialog" aria-modal="true" aria-label="Lead details">
+    <button class="btn sm ghost x" data-act="closeDw" aria-label="Close">${ic('x')}</button><div id="dwHead">${loadingHTML}</div>
+    <div class="dw-cols"><aside class="dw-left"><div id="dwProf"></div><div id="dwBatch"></div></aside><div class="dw-right"><div id="dwTiles"></div><div id="dwSig"></div><div id="dwScript"></div>
     <div class="card" style="margin-top:14px"><h2>Log a call</h2><p class="small muted" style="margin-top:-6px">Calls made with the phone app are logged on their own. Use this for calls from other phones.</p>${outcomeForm('dw')}<div class="row" style="margin-top:12px"><button class="btn primary" data-act="saveCall" data-p="dw">Save call</button></div></div>
     <div class="card" style="margin-top:14px"><h2>Details</h2><div id="dwInfo"></div></div>
     <div id="dwNu"></div>
     <div class="card" style="margin-top:14px"><h2>Activity</h2><div class="row" style="margin:10px 0 14px;align-items:flex-start"><textarea class="input" id="dwNoteAdd" rows="2" placeholder="Add a note" style="flex:1;min-height:44px"></textarea><button class="btn" data-act="addNote">Add note</button></div><div id="dwTl"></div></div>
     <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">AI assistant</h2><span class="spacer"></span><button class="btn sm" data-act="aiAssist">${ic('spark')}Suggest next step</button></div><div id="aiOut" class="small muted" style="margin-top:8px">Reads this lead's calls, transcripts and notes and suggests what to do next, with a ready-to-send message.</div></div>
-    <div class="row" style="margin-top:14px"><button class="btn sm" data-act="leadTransfer">${ic('team')}Transfer to a colleague</button><button class="btn sm" data-act="tcShare">${ic('msg')}Share in team chat</button><button class="btn sm" data-act="sendForm">${ic('up')}Send application form</button><button class="btn sm" data-act="sendCert">🎓 Send certificate sample</button><span class="spacer"></span>${isMgr()?`<button class="btn sm danger" data-act="leadDel">Delete lead</button>`:''}</div></div>`;
+    <div class="row" style="margin-top:14px"><button class="btn sm" data-act="leadTransfer">${ic('team')}Transfer to a colleague</button><button class="btn sm" data-act="tcShare">${ic('msg')}Share in team chat</button><button class="btn sm" data-act="sendForm">${ic('up')}Send application form</button><button class="btn sm" data-act="sendCert">${ic('send')}Send certificate sample</button><span class="spacer"></span>${isMgr()?`<button class="btn sm danger" data-act="leadDel">Delete lead</button>`:''}</div></div></div></div>`;
   loadDrawer().catch(fail);
 }
 function closeDrawer(){tStop('dw');S.openLead=null;S.lead=null;$('#dw').innerHTML=''}
 async function loadDrawer(){
   const id=S.openLead;if(!id)return;
-  const [lr,cr,ar,air]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5)]);
+  const [lr,cr,ar,air,wr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5),
+    sb.from('wa_messages').select('body,created_at').eq('lead_id',id).eq('direction','in').order('created_at',{ascending:false}).limit(40).then(r=>r,()=>({data:[]}))]);
   if(S.openLead!==id)return;
   if(lr.error)throw lr.error;const l=lr.data;if(!l){closeDrawer();toast('This lead is not available to you.');return}
   S.lead=l;nuLeadBox(l).catch(()=>{});progAsk('dw',l);scrAsk('dw',l);
-  const aiBtn=aiReady()&&(isMgr()||l.assigned_to===S.me.id)&&!l.dnd?`<button class="btn" data-act="aiOne">${ic('spark')}AI call</button>`:'';
-  $('#dwHead').innerHTML=`<div style="padding-right:44px"><h1>${esc(l.name||'Unnamed')}</h1><div class="row" style="margin-top:6px">${stagePill(l.stage)}${prioLabel(l.priority)}${scrChips(l)}${l.campaign_id?`<span class="tag">${esc(camp(l.campaign_id)?.name||'')}</span>`:''}${l.dnd?'<span class="tag">Do not contact</span>':''}${l.contact_only?'<span class="tag">Contact list</span>':''}</div>${l.stage==='lost'&&l.lost_reason?`<div class="small muted" style="margin-top:6px">Lost: ${esc(l.lost_reason)}</div>`:''}</div>
-    <div class="dial-phone" style="margin-top:12px;font-size:1.3rem">${esc(l.phone)}</div>
-    <div class="row" style="margin-top:10px"><a class="btn call" href="tel:${esc(normPhone(l.phone))}" data-act="dial" data-p="dw">${ic('phone')}Call</a><button class="btn" data-act="wa">${ic('msg')}WhatsApp / SMS</button><button class="btn" data-act="copy" data-v="${esc(l.phone)}">${ic('copy')}Copy</button><button class="btn" data-act="editLead">${ic('edit')}Edit</button>${aiBtn}</div>`;
+  const aiOk=aiReady()&&(isMgr()||l.assigned_to===S.me.id)&&!l.dnd;
+  const prog=camp(l.campaign_id),det=cDet(prog),lost=l.stage==='lost';
+  const order=S.cfg.stages.filter(x=>x.id!=='lost'),ci=order.findIndex(x=>x.id===l.stage);
+  const tg=(t,c)=>`<span class="tg ${c||''}">${t}</span>`;
+  $('#dwHead').innerHTML=`<div class="dw-title"><h1>${esc(l.name||'Unnamed')}</h1>${prog?`<span class="dw-prog">· ${esc(prog.name)}</span>`:''}</div>
+    <div class="dw-tags">${l.priority?tg('● '+esc(l.priority[0].toUpperCase()+l.priority.slice(1)),'tg-'+esc(l.priority)):''}${srcLabel(l)?tg(esc(titleCase(srcLabel(l)))):''}${l.language?tg(esc(l.language)):''}${l.city?tg(esc(l.city)):''}${scrChips(l)}${(l.tags||[]).map(x=>tg(esc(x))).join('')}${l.dnd?tg('Do not contact','tg-hot'):''}${l.contact_only?tg('Contact list'):''}</div>
+    <div class="sa-row"><div class="stage-arrows" role="group" aria-label="Stage">${order.map((x,i)=>`<button type="button" class="sa ${lost?'next':i<ci?'done':i===ci?'cur':'next'}" data-act="dwStage" data-v="${esc(x.id)}" aria-pressed="${!lost&&i===ci}" title="${i===ci&&!lost?'Current stage':'Move to '+esc(x.name)}">${esc(x.name)}</button>`).join('')}</div><button type="button" class="sa-lost${lost?' on':''}" data-act="dwStage" data-v="lost" title="${lost?'This lead is lost':'Mark this lead lost'}">${lost?'Lost':'Mark lost'}</button></div>
+    ${lost&&l.lost_reason?`<div class="small muted" style="margin-top:6px">Lost: ${esc(l.lost_reason)}</div>`:''}`;
+  const enq=l.last_enquiry_at||l.created_at,days=Math.max(0,Math.floor((now()-ts(enq))/DAY));
+  const fuAt=l.next_follow_up_at?ts(l.next_follow_up_at):0,fuLate=fuAt&&fuAt<now()&&!['won','lost'].includes(l.stage);
+  const pf=(k,v)=>`<div class="pf"><span class="l">${k}</span><span class="v">${v}</span></div>`;
+  $('#dwProf').innerHTML=`<div class="card prof"><div class="prof-top">${avatar(l.name,'lg')}<div style="min-width:0"><h2>${esc(l.name||'Unnamed')}</h2><div class="small muted">Enquired ${esc(fmtDT(enq))}</div><div class="small muted">${esc(titleCase(srcLabel(l))||'Source not set')}</div></div></div>
+    <div class="prof-acts"><a class="pa pa-call" href="tel:${esc(normPhone(l.phone))}" data-act="dial" data-p="dw">${ic('phone')}<span>Call</span></a><button class="pa pa-wa" data-act="wa">${ic('msg')}<span>WhatsApp</span></button><button class="pa pa-edit" data-act="editLead">${ic('edit')}<span>Edit</span></button>${aiOk?`<button class="pa pa-ai" data-act="aiOne">${ic('spark')}<span>AI call</span></button>`:`<button class="pa pa-form" data-act="sendForm">${ic('up')}<span>Form</span></button>`}</div>
+    ${pf('Phone',`<span class="num dial-phone">${esc(l.phone)}</span><button class="btn sm ghost" data-act="copy" data-v="${esc(l.phone)}" aria-label="Copy the number">${ic('copy')}</button>`)}
+    ${l.alt_phone?pf('Alternate phone',`<span class="num">${esc(l.alt_phone)}</span>`):''}
+    ${pf('City · Language',esc([l.city,l.language].filter(Boolean).join(' · '))||'<span class="muted">Not set</span>')}
+    ${pf('Program',prog?`<span class="lnk">${esc(prog.name)}</span>`:'<span class="muted">No program yet</span>')}
+    ${pf('Telecaller',esc(nameOf(l.assigned_to)))}
+    ${pf('Next follow-up',l.next_follow_up_at?`<span class="${fuLate?'prio-hot':''}">${fuLate?'Overdue · ':''}${esc(fmtDT(l.next_follow_up_at))}</span>`:'<span class="muted">Not set</span>')}</div>`;
+  {const cl=certLinks(l),img=cl.find(u=>/\.(jpe?g|png|webp|gif)(\?|$)/i.test(u));
+   $('#dwBatch').innerHTML=prog&&(det.dates||det.fee||det.course)?`<div class="card batch"><h3>Batch to offer</h3>${img?`<img src="${esc(img)}" alt="Certificate specimen" loading="lazy">`:''}
+    <div class="b-t">${esc(det.course||prog.name)}${det.dates?' · '+esc(det.dates):''}</div>
+    <div class="small muted">${esc([det.duration,det.timing,det.fee].filter(Boolean).join(' · '))}</div>${det.cert?`<div class="small muted">Certificate: ${esc(det.cert)}</div>`:''}${det.venue?`<div class="small muted">Venue: ${esc(det.venue)}</div>`:''}
+    <div class="b-f">${scrChips(l)||'<span class="small muted">Dates and fee not asked yet</span>'}</div>
+    <div class="row" style="margin-top:10px;gap:6px"><button class="btn sm" data-act="sendCert">${ic('send')}Send certificate</button><button class="btn sm" data-act="sendForm">${ic('up')}Send form</button></div></div>`:''}
+  {const talk=cr.data.reduce((a,c)=>a+(c.connected?(+c.duration||0):0),0);
+   const fuTxt=!fuAt?'Not set':fuLate?(()=>{const d=Math.floor((now()-fuAt)/DAY);return d?`${d} day${d>1?'s':''} late`:'Overdue'})():rel(l.next_follow_up_at);
+   $('#dwTiles').innerHTML=`<div class="tiles4"><div class="tile t-blue"><span class="l">Days since enquiry</span><b class="v num">${days<1?'Today':days}</b></div><div class="tile t-blue2"><span class="l">Calls made</span><b class="v num">${l.call_count||0}</b></div><div class="tile t-green"><span class="l">Talk time</span><b class="v num">${dur(talk)}</b></div><div class="tile ${fuLate?'t-orange':'t-slate'}"><span class="l">Next follow-up</span><b class="v">${esc(fuTxt)}</b></div></div>`}
+  {const SD={yes:['ok','Yes'],next:['mid','Next batch'],no:['no','No']},SF={yes:['ok','Yes'],discuss:['mid','Wants to discuss'],no:['no','No']};
+   const taps=(wr.data||[]).filter(m=>/^(interested|not interested|reserve my seat|send payment link|call me( back)?|course details|stop)$/i.test(String(m.body||'').trim())).slice(0,3);
+   const lastC=cr.data.find(c=>c.outcome)||cr.data[0];
+   const chipOf=(map,v)=>map[v]?`<span class="chip-scr ${map[v][0]}">${map[v][1]}</span>`:'<span class="small muted">Not asked yet</span>';
+   $('#dwSig').innerHTML=`<div class="card sig"><h3><span class="sig-ic">${ic('target')}</span>Interest signals</h3><div class="sig-g">
+     <div><div class="l">Can attend the dates</div>${chipOf(SD,l.screen_dates)}<div class="l" style="margin-top:10px">Fee${det.fee?' · '+esc(det.fee):''}</div>${chipOf(SF,l.screen_fee)}${l.screen_use?`<div class="l" style="margin-top:10px">Will use the training for</div><div>${esc(l.screen_use)}</div>`:''}</div>
+     <div><div class="l">Tapped on WhatsApp</div>${taps.length?taps.map(m=>`<div class="sig-tap">${ic('flag')}<span>${esc(String(m.body).trim())} · ${esc(fmtD(m.created_at))}</span></div>`).join(''):'<span class="small muted">No buttons tapped yet</span>'}</div>
+     <div><div class="l">Last call${lastC?` · ${esc(fmtDT(lastC.started_at))} · ${dur(lastC.duration)} · ${esc(callerOf(lastC))}`:''}</div>${lastC?`<div><b>${esc(dispo(lastC.outcome)?.name||'Outcome not logged')}</b>${lastC.note?`<div class="small" style="white-space:pre-wrap;margin-top:2px">${esc(lastC.note)}</div>`:''}</div>`:'<span class="small muted">Not called yet</span>'}</div></div></div>`}
   if(/^incoming call$/i.test(l.source||''))$('#dwHead').insertAdjacentHTML('beforeend',`<div class="card" style="margin-top:12px;padding:10px 12px"><div class="row"><span class="small grow">Added after a phone call. Personal call, not a customer?</span><button class="btn sm" data-act="markPersonal">This is a personal number</button></div></div>`);
   {const sc=scriptFor(l),b=$('#dwScript');if(b)b.innerHTML=sc?`<details class="card" style="margin-top:14px" ${S.scriptOpen?'open':''} data-act="scriptTog"><summary><b>Call script</b> <span class="small muted">· ${esc(sc.title)}</span></summary><div class="script" style="margin-top:8px">${esc(fillTpl(sc.body,l))}</div></details>`:''}
   const f=(k,v)=>`<div><div class="small muted">${k}</div><div>${v||'<span class="muted">—</span>'}</div></div>`;
@@ -1544,7 +1595,7 @@ function renderNav(){
   const btn=([v,l,i])=>`<button class="nav-btn" data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${l}</span>${badge(v)}</button>`;
   $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(btn).join('')}<div class="nav-group">Manage</div>${NAV.filter(n=>!DAILY.includes(n[0])).map(btn).join('')}`;
   $('#tabNav').innerHTML=TABS.map(v=>{const[,l,i]=NAV.find(n=>n[0]===v);return `<button data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${v==='dialer'?'Call':v==='followups'?'Follow-ups':l}</span>${badge(v)}</button>`}).join('')+`<button data-act="moreNav"${TABS.includes(S.view)?'':' aria-current="page"'}>${ic('more')}<span>More</span>${S.tcUnread?`<span class="badge" style="background:var(--s2)">${S.tcUnread>99?'99+':S.tcUnread}</span>`:''}</button>`;
-  $('#brandName').textContent=S.cfg.company||'Dialbook';$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm')}<span>${esc(S.me.name||'')}</span>`:'';$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);
+  $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm')}<span>${esc(S.me.name||'')}</span>`:'';$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);
 }
 let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();if(v.load)v.load().catch(fail)}
 function go(v,o={}){if(v!=='settings'){S.sd=null;S.sdirty=false}if(v!=='leads')S.sel.clear();S.view=v;render();window.scrollTo(0,0);
@@ -1699,6 +1750,7 @@ document.addEventListener('click',async e=>{
     case'expRecvSum':closeModal();exportRecv('sum').catch(e=>toast(e.message,'err'));break;
     case'addLead':leadModal();break;
     case'editLead':leadModal(S.openLead);break;
+    case'dwStage':{const l=S.lead;if(!l||v===l.stage)break;const r=await changeStage(l,v);if(r!==false)toast('Saved');loadDrawer();break}
     case'pg':S.page=Math.max(0,S.page+(+v));S.sel.clear();V.leads.load().catch(fail);window.scrollTo(0,0);break;
     case'bkClear':S.sel.clear();V.leads.load();break;
     case'bkDel':arm(t,async()=>{const ids=[...S.sel];for(const c of chunk(ids,200))await R(sb.from('leads').delete().in('id',c));S.sel.clear();toast(ids.length+' leads deleted');V.leads.load()},`Delete ${S.sel.size}? Click again`);break;
