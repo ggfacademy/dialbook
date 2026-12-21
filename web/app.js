@@ -836,8 +836,27 @@ async function convData(from,to,agent,campId){
 }
 function convTable(rows,first){return `<div class="tbl-wrap"><table><thead><tr><th>${first}</th><th>Caller</th><th class="r">Leads called</th><th class="r">Converted</th><th class="r">Conversion %</th><th class="r">Value</th></tr></thead><tbody>
   ${rows.map(r=>`<tr><td>${esc(r.label)}</td><td><b>${esc(nameOf(r.agent))}</b></td><td class="r num">${r.called}</td><td class="r num">${r.won}</td><td class="r num">${r.called?pct(r.won/r.called):'—'}</td><td class="r num">${r.value?inr(r.value):'—'}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">No calls or conversions in this range.</td></tr>'}</tbody></table></div>`}
-function exportConv(){const c=S.repConv;if(!c)return;const line=(kind,r)=>[kind,r.label,nameOf(r.agent),r.called,r.won,r.called?Math.round(r.won/r.called*100):'',r.value||0];
-  saveCSV(`conversions-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.csv`,[['By','Month / program','Caller','Leads called','Converted','Conversion %','Value (₹)'],...c.month.map(r=>line('Month',r)),...c.prog.map(r=>line('Program',r))])}
+// Conversions by program as a grid: one row per caller, one column per program (converted leads), then
+// Grand total, Leads called and Conversion %, with a Grand Total row. Program columns use the short names.
+function convPivot(prog){
+  const rank=x=>{const t=String(shortProg(x));return x==='No program'?9:/^GAC /.test(t)?0:/^GAA /.test(t)?1:/^SPI /.test(t)?2:/^GJSCI /.test(t)?3:5};
+  const progs=[...new Set(prog.map(r=>r.label))].sort((a,b)=>rank(a)-rank(b)||String(shortProg(a)).localeCompare(String(shortProg(b))));
+  const by={};for(const r of prog){const x=by[r.agent]||(by[r.agent]={agent:r.agent,won:{},called:0,value:0});x.won[r.label]=(x.won[r.label]||0)+r.won;x.called+=r.called;x.value+=r.value||0}
+  const rows=Object.values(by).map(x=>({...x,name:nameOf(x.agent),tot:progs.reduce((a,p)=>a+(x.won[p]||0),0)})).sort((a,b)=>a.name.localeCompare(b.name));
+  const col=progs.map(p=>rows.reduce((a,r)=>a+(r.won[p]||0),0)),all=col.reduce((a,b)=>a+b,0),called=rows.reduce((a,r)=>a+r.called,0);
+  return {progs,rows,col,all,called,value:rows.reduce((a,r)=>a+r.value,0)}}
+function convPivotTable(prog){const P=convPivot(prog);if(!P.rows.length)return '<p class="muted small">No calls or conversions in this range.</p>';
+  const th=P.progs.map(p=>`<th class="r" title="${esc(p)}">${esc(shortProg(p))}</th>`).join('');
+  const pc=(w,c)=>c?pct(w/c):'—';
+  return `<div class="tbl-wrap"><table class="conv-pivot"><thead><tr><th>Name</th>${th}<th class="r">Grand total</th><th class="r">Leads called</th><th class="r">Conversion %</th></tr></thead><tbody>
+  ${P.rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td>${P.progs.map(p=>`<td class="r num">${r.won[p]||0}</td>`).join('')}<td class="r num"><b>${r.tot}</b></td><td class="r num">${r.called}</td><td class="r num">${pc(r.tot,r.called)}</td></tr>`).join('')}
+  <tr class="tot"><td><b>Grand total</b></td>${P.col.map(v=>`<td class="r num"><b>${v}</b></td>`).join('')}<td class="r num"><b>${P.all}</b></td><td class="r num"><b>${P.called}</b></td><td class="r num"><b>${pc(P.all,P.called)}</b></td></tr></tbody></table></div>`}
+function exportConv(){const c=S.repConv;if(!c)return;const P=convPivot(c.prog),pc=(w,n)=>n?{v:w/n,fmt:'0%'}:'';
+  const grid=[['Name',...P.progs.map(shortProg),'Grand Total','Leads called','Conversion %'],
+    ...P.rows.map(r=>[r.name,...P.progs.map(p=>r.won[p]||0),r.tot,r.called,pc(r.tot,r.called)]),
+    ['Grand Total',...P.col,P.all,P.called,pc(P.all,P.called)]];
+  const month=[['Month','Caller','Leads called','Converted','Conversion %','Value (₹)'],...c.month.map(r=>[r.label,nameOf(r.agent),r.called,r.won,pc(r.won,r.called),r.value||0])];
+  saveXLSX(`conversions-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.xlsx`,[{name:'By program',rows:grid,sl:false,total:P.rows.length>0},{name:'By month',rows:month}])}
 
 /* REPORTS */
 function callsQuery(){
@@ -875,7 +894,7 @@ V.reports={mount(){const r=S.rep;
   <div class="card" data-tab="ov"><h2>Caller leaderboard</h2><p class="small muted" style="margin-top:-6px">Ranked by conversions, then calls.</p><div class="tbl-wrap"><table><thead><tr><th style="width:36px">#</th><th>Caller</th><th style="min-width:180px">Calls</th><th class="r">Connected</th><th class="r hide-sm">Talk time</th><th class="r hide-sm hide-md">Avg call</th><th class="r">Interested</th><th class="r">Converted</th><th class="r hide-sm hide-md">Follow-ups</th></tr></thead><tbody>
   ${ranked.map(({name,s},i)=>`<tr><td class="num">${i<3&&(s.n||s.conv)?['🥇','🥈','🥉'][i]:i+1}</td><td><div class="lead-cell">${avatar(name,'sm')}<b>${esc(name)}</b></div></td><td><div class="tgt"><div class="tgt-bar"><i style="width:${Math.round((s.n||0)/mx*100)}%;background:var(--accent)"></i></div><span class="num small">${s.n||0}</span></div></td><td class="r num">${s.conn||0} <span class="small muted">${pct(s.n?s.conn/s.n:0)}</span></td><td class="r num hide-sm">${dur(s.talk)}</td><td class="r num hide-sm hide-md">${dur(s.conn?s.talk/s.conn:0)}</td><td class="r num">${s.intr||0}</td><td class="r num"><b style="color:${s.conv?'var(--call)':'inherit'}">${s.conv||0}</b></td><td class="r num hide-sm hide-md">${s.fus||0}</td></tr>`).join('')||'<tr><td colspan="9" class="muted">No callers.</td></tr>'}</tbody></table></div></div>
   <div class="card" data-tab="conv"><h2>Conversions by month</h2><p class="small muted">A conversion is a lead moved to “Won” (by a call outcome such as Converted / Sale, or by hand), credited to the person who moved it. Conversion % = converted leads ÷ different leads that person called. Value is the leads' deal value.</p>${convTable(cv.month,'Month')}</div>
-  <div class="card" data-tab="conv"><h2>Conversions by program</h2><p class="small muted">Program is the lead's campaign. Create one campaign per program in Campaigns and put leads in it.</p>${convTable(cv.prog,'Program')}</div>
+  <div class="card" data-tab="conv"><h2>Conversions by program</h2><p class="small muted">Converted leads per caller and program (program is the lead's campaign). Leads called and Conversion % are over all programs.</p>${convPivotTable(cv.prog)}</div>
   <div class="card" data-tab="conv" id="rLost"><h2>Lost reasons</h2><p class="small muted">Loading…</p></div>
   <div class="card" data-tab="speed" id="rSpeed"><h2>Speed to lead</h2><p class="small muted">Loading…</p></div>
   <div data-tab="recv" id="rRecv"><div class="card"><h2>Leads received</h2><p class="small muted">Loading…</p></div></div>
@@ -1578,40 +1597,52 @@ const csvCell=v=>{v=v==null?'':String(v);return /[",\n\r]/.test(v)?'"'+v.replace
 function saveCSVRaw(name,rows){const csv='﻿'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 // Reports download as formatted Excel (navy header with filters, banded rows, Sl No, phone numbers kept as text).
 // Files meant for importing elsewhere (e.g. Interakt) use saveCSVRaw.
-const XL={navy:'FF1F2D4F',band:'FFF2F4F8',line:'FFD5DBE5',white:'FFFFFFFF'};
+const XL={navy:'FF1F2D4F',band:'FFF2F4F8',line:'FFD5DBE5',white:'FFFFFFFF',total:'FFDCE6F2'};
 // Downloads show programs short: "Gold Appraisal Training - Chennai" → "GAC Chennai", "Gold Audit and Appraisal – Mysuru" → "GAA Mysuru",
 // "Solar Power Installation Training - Trichy" → "SPI Trichy", "GJSCI GAC - Chennai" → "GJSCI GAC Chennai". Other text is left as it is.
 function shortProg(v){const s=String(v??''),m=s.match(/^(.+?)\s+[-–—]\s+(.+)$/);if(!m)return v;const c=m[1].trim(),city=m[2].trim();
   const k=/^gold\s+appraisal(\s+training)?$/i.test(c)?'GAC':/^gold\s+audit\s+(and|&)\s+appraisal(\s+training)?$/i.test(c)?'GAA':/^solar\s+power\s+installation(\s+training)?$/i.test(c)?'SPI':/^gjsci\s+gac$/i.test(c)?'GJSCI GAC':'';
   return k?k+' '+city:v}
 function xlSheetName(name){const t=String(name).replace(/\.(csv|xlsx)$/i,'').replace(/-\d{4}-\d{2}-\d{2}.*$/,'').replace(/[-_]+/g,' ').replace(/[\[\]:*?\/\\]/g,' ').trim()||'Report';return (t[0].toUpperCase()+t.slice(1)).slice(0,31)}
-async function saveXLSX(name,rows){
-  if(!rows||!rows.length)return;
-  let X;try{X=await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js','ExcelJS')}catch(e){toast('Could not load the Excel maker, so this downloads as a plain CSV file.');return saveCSVRaw(name.replace(/\.xlsx$/i,'.csv'),rows)}
+// saveXLSX(name, rows) makes one sheet; saveXLSX(name, [{name, rows, sl, total}, …]) makes several.
+// rows[0] is the header row. A cell may be {v:0.25, fmt:'0%'} to set its number format.
+// sl:false leaves out the Sl No column; total:true styles the last row as a Grand Total.
+async function saveXLSX(name,sheets){
+  if(!sheets||!sheets.length)return;
+  if(Array.isArray(sheets[0]))sheets=[{name:xlSheetName(name),rows:sheets}];
+  let X;try{X=await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js','ExcelJS')}
+  catch(e){toast('Could not load the Excel maker, so this downloads as a plain CSV file.');return saveCSVRaw(name.replace(/\.xlsx$/i,'.csv'),sheets[0].rows.map(r=>r.map(v=>v&&typeof v==='object'?v.v:v)))}
   try{
-    const [head,...body]=rows,sl=!/^(#|s\.?\s*no\.?|sl\.?\s*no\.?)$/i.test(String(head[0]??'').trim());
-    const H=sl?['Sl No',...head]:head.slice(),pc=H.map(h=>/program|campaign/i.test(String(h))&&!/^ad/i.test(String(h)));
-    const B=body.map((r,i)=>(sl?[i+1,...r]:r).map((v,c)=>v==null?'':pc[c]&&typeof v==='string'?shortProg(v):v));
-    const n=H.length,wb=new X.Workbook();wb.creator=S.cfg?.company||'Dialpro';wb.created=new Date();
-    const ws=wb.addWorksheet(xlSheetName(name),{views:[{state:'frozen',xSplit:Math.min(n,sl?2:1),ySplit:1}],
-      pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}}});
-    ws.addRow(H);B.forEach(r=>ws.addRow(r));
-    const len=v=>Math.max(0,...String(v??'').split('\n').map(x=>x.length)),edge={style:'thin',color:{argb:XL.line}},box={top:edge,left:edge,bottom:edge,right:edge};
-    const wrapCol=[],boldCol=1+(k=>k<0?H.findIndex(h=>/^(lead|executive|caller)$/i.test(String(h).trim())):k)(H.findIndex(h=>/^name$/i.test(String(h).trim())));
-    for(let c=1;c<=n;c++){let m=0;for(const r of B){const l=len(r[c-1]);if(l>m)m=l}
-      const w=Math.min(Math.max(m,Math.min(len(H[c-1]),14),4)+3,48);ws.getColumn(c).width=w;wrapCol[c]=m+3>48}
-    const hr=ws.getRow(1);hr.height=32;
-    for(let c=1;c<=n;c++){const cell=hr.getCell(c);cell.font={name:'Calibri',size:11,bold:true,color:{argb:XL.white}};
-      cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.navy}};cell.alignment={vertical:'middle',horizontal:'left',wrapText:true};cell.border=box}
-    for(let r=2;r<=B.length+1;r++){const row=ws.getRow(r),band=r%2===1;
-      for(let c=1;c<=n;c++){const cell=row.getCell(c),v=cell.value;cell.font={name:'Calibri',size:11,bold:c===boldCol};cell.border=box;
-        if(band)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.band}};
-        cell.alignment={vertical:'top',wrapText:!!wrapCol[c],horizontal:typeof v==='number'?'right':'left'};
-        if(typeof v==='number')cell.numFmt=Number.isInteger(v)?(sl&&c===1?'0':'#,##0'):'#,##0.00'}}
-    ws.autoFilter={from:{row:1,column:1},to:{row:1,column:n}};
+    const wb=new X.Workbook();wb.creator=S.cfg?.company||'Dialpro';wb.created=new Date();
+    for(const sh of sheets)if(sh.rows&&sh.rows.length)xlSheet(wb,sh);
     const buf=await wb.xlsx.writeBuffer(),a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
   }catch(e){fail(e)}
+}
+function xlSheet(wb,{name,rows,sl,total}){
+  const [head,...body]=rows;sl=sl!==false&&!/^(#|s\.?\s*no\.?|sl\.?\s*no\.?)$/i.test(String(head[0]??'').trim());
+  const H=sl?['Sl No',...head]:head.slice(),pc=H.map(h=>/program|campaign/i.test(String(h))&&!/^ad/i.test(String(h)));
+  const last=body.length-1,B=body.map((r,i)=>(sl?[total&&i===last?'':i+1,...r]:r).map((v,c)=>v==null?'':pc[c]&&typeof v==='string'?shortProg(v):v));
+  const n=H.length;
+  const ws=wb.addWorksheet(String(name||'Report').replace(/[\[\]:*?\/\\]/g,' ').slice(0,31),{views:[{state:'frozen',xSplit:Math.min(n,sl?2:1),ySplit:1}],
+    pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}}});
+  const val=v=>v&&typeof v==='object'&&'v' in v?v.v:v,show=v=>v&&typeof v==='object'&&'v' in v?(/%/.test(v.fmt||'')?Math.round(v.v*100)+'%':String(v.v)):v;
+  ws.addRow(H);B.forEach(r=>ws.addRow(r.map(val)));
+  const len=v=>Math.max(0,...String(show(v)??'').split('\n').map(x=>x.length)),edge={style:'thin',color:{argb:XL.line}},box={top:edge,left:edge,bottom:edge,right:edge};
+  const wrapCol=[],boldCol=1+(k=>k<0?H.findIndex(h=>/^(lead|executive|caller)$/i.test(String(h).trim())):k)(H.findIndex(h=>/^name$/i.test(String(h).trim())));
+  for(let c=1;c<=n;c++){let m=0;for(const r of B){const l=len(r[c-1]);if(l>m)m=l}
+    const w=Math.min(Math.max(m,Math.min(len(H[c-1]),14),4)+3,48);ws.getColumn(c).width=w;wrapCol[c]=m+3>48}
+  const hr=ws.getRow(1);hr.height=32;
+  for(let c=1;c<=n;c++){const cell=hr.getCell(c);cell.font={name:'Calibri',size:11,bold:true,color:{argb:XL.white}};
+    cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.navy}};cell.alignment={vertical:'middle',horizontal:c>1&&B.length&&typeof val(B[0][c-1])==='number'&&!(sl&&c===1)?'right':'left',wrapText:true};cell.border=box}
+  for(let r=2;r<=B.length+1;r++){const row=ws.getRow(r),band=r%2===1,isTot=total&&r===B.length+1;
+    for(let c=1;c<=n;c++){const cell=row.getCell(c),raw=B[r-2][c-1],v=cell.value;cell.font={name:'Calibri',size:11,bold:isTot||c===boldCol};
+      cell.border=isTot?{...box,top:{style:'medium',color:{argb:XL.navy}}}:box;
+      if(isTot)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.total}};else if(band)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.band}};
+      cell.alignment={vertical:'top',wrapText:!!wrapCol[c],horizontal:typeof v==='number'?'right':'left'};
+      if(raw&&typeof raw==='object'&&raw.fmt)cell.numFmt=raw.fmt;
+      else if(typeof v==='number')cell.numFmt=Number.isInteger(v)?(sl&&c===1?'0':'#,##0'):'#,##0.00'}}
+  ws.autoFilter={from:{row:1,column:1},to:{row:Math.max(1,B.length+(total?0:1)),column:n}};
 }
 function saveCSV(name,rows){return saveXLSX(String(name).replace(/\.csv$/i,'.xlsx'),rows)}
 async function fetchAll(mk,onProg){const out=[];for(let p=0;;p++){const {data}=await R(mk().range(p*1000,p*1000+999));out.push(...data);onProg&&onProg(out.length);if(data.length<1000)break}return out}
