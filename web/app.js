@@ -1597,7 +1597,7 @@ const csvCell=v=>{v=v==null?'':String(v);return /[",\n\r]/.test(v)?'"'+v.replace
 function saveCSVRaw(name,rows){const csv='﻿'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 // Reports download as formatted Excel (navy header with filters, banded rows, Sl No, phone numbers kept as text).
 // Files meant for importing elsewhere (e.g. Interakt) use saveCSVRaw.
-const XL={navy:'FF1F2D4F',band:'FFF2F4F8',line:'FFD5DBE5',white:'FFFFFFFF',total:'FFDCE6F2',font:'Poppins'};
+const XL={navy:'FF1F2D4F',band:'FFF2F4F8',line:'FFD5DBE5',white:'FFFFFFFF',total:'FFDCE6F2',font:'Poppins',size:10};
 // Downloads show programs short: "Gold Appraisal Training - Chennai" → "GAC Chennai", "Gold Audit and Appraisal – Mysuru" → "GAA Mysuru",
 // "Solar Power Installation Training - Trichy" → "SPI Trichy", "GJSCI GAC - Chennai" → "GJSCI GAC Chennai". Other text is left as it is.
 function shortProg(v){const s=String(v??''),m=s.match(/^(.+?)\s+[-–—]\s+(.+)$/);if(!m)return v;const c=m[1].trim(),city=m[2].trim();
@@ -1631,12 +1631,12 @@ function xlSheet(wb,{name,rows,sl,total}){
   const len=v=>Math.max(0,...String(show(v)??'').split('\n').map(x=>x.length)),edge={style:'thin',color:{argb:XL.line}},box={top:edge,left:edge,bottom:edge,right:edge};
   const wrapCol=[],boldCol=1+(k=>k<0?H.findIndex(h=>/^(lead|executive|caller)$/i.test(String(h).trim())):k)(H.findIndex(h=>/^name$/i.test(String(h).trim())));
   for(let c=1;c<=n;c++){let m=0;for(const r of B){const l=len(r[c-1]);if(l>m)m=l}
-    const w=Math.min(Math.round((Math.max(m,Math.min(len(H[c-1]),14),4)+3)*1.15),55);ws.getColumn(c).width=w;wrapCol[c]=m+3>48}   // Poppins is wider than Calibri
+    const w=Math.min(Math.round((Math.max(m,Math.min(len(H[c-1]),14),4)+3)*1.05),52);ws.getColumn(c).width=w;wrapCol[c]=m+3>48}   // Poppins 10 is a little wider than Excel's default font
   const hr=ws.getRow(1);hr.height=32;
-  for(let c=1;c<=n;c++){const cell=hr.getCell(c);cell.font={name:XL.font,size:11,bold:true,color:{argb:XL.white}};
+  for(let c=1;c<=n;c++){const cell=hr.getCell(c);cell.font={name:XL.font,size:XL.size,bold:true,color:{argb:XL.white}};
     cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.navy}};cell.alignment={vertical:'middle',horizontal:c>1&&B.length&&typeof val(B[0][c-1])==='number'&&!(sl&&c===1)?'right':'left',wrapText:true};cell.border=box}
   for(let r=2;r<=B.length+1;r++){const row=ws.getRow(r),band=r%2===1,isTot=total&&r===B.length+1;
-    for(let c=1;c<=n;c++){const cell=row.getCell(c),raw=B[r-2][c-1],v=cell.value;cell.font={name:XL.font,size:11,bold:isTot||c===boldCol};
+    for(let c=1;c<=n;c++){const cell=row.getCell(c),raw=B[r-2][c-1],v=cell.value;cell.font={name:XL.font,size:XL.size,bold:isTot||c===boldCol};
       cell.border=isTot?{...box,top:{style:'medium',color:{argb:XL.navy}}}:box;
       if(isTot)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.total}};else if(band)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.band}};
       cell.alignment={vertical:'top',wrapText:!!wrapCol[c],horizontal:typeof v==='number'?'right':'left'};
