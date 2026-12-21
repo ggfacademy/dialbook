@@ -135,3 +135,24 @@ update public.nurture_sequences set steps =
 where name = 'Solar TRY'
   and steps->0->>'template_id' = (select id::text from public.wa_templates where name = 'spijul26' limit 1)
   and steps->1->>'template_id' = (select id::text from public.wa_templates where name = 'payment_spi_try' limit 1);
+
+-- 13. (21 Dec 2026) Utility welcomes. Already applied.
+--     Submitted two image-header welcomes as UTILITY so WhatsApp's marketing limit doesn't drop them:
+--       spi_enquiry_details (Meta id 1184398014125388) – Meta approved it as UTILITY.
+--       gac_enquiry_details (Meta id 1607377071452081) – Meta approved it but reclassified it as MARKETING,
+--         so it is NOT used; the Gold Appraisal welcomes stay on gac_batch_announce.
+--     Solar TRY day 0 is now spi_enquiry_details (Solar poster header kept), replacing spiinfomsg.
+update public.nurture_sequences
+   set steps = jsonb_set(jsonb_set(steps, '{0,template_id}', to_jsonb((select id::text from public.wa_templates where name = 'spi_enquiry_details' limit 1))),
+                         '{0,params}', '"{first_name}|{dates}|{venue}"')
+ where name = 'Solar TRY'
+   and steps->0->>'template_id' = (select id::text from public.wa_templates where name = 'spiinfomsg' limit 1);
+
+-- 14. (21 Dec 2026) Mysuru venue changed. Already applied.
+update public.campaigns set details = details || jsonb_build_object('venue', 'The President, Bangalore Nilgiri Road, near Hardinge Circle, Mysuru – 570010')
+ where name = 'Gold Audit and Appraisal – Mysuru';
+update public.nurture_sequences set address = 'The President, Bangalore Nilgiri Road, near Hardinge Circle, Mysuru – 570010'
+ where name = 'Gold Audit – Mysuru';
+select public.program_sync();   -- refreshes the Mysuru welcome's venue
+--     The 30 open Mysuru leads that got the 19 Dec RCS card with the old Hotel Golden Castle address got a
+--     "⚠ Venue changed (21 Dec)" line at the top of their note and a timeline note, for the telecallers.
