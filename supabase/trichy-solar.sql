@@ -117,3 +117,21 @@ update public.nurture_sequences set steps = jsonb_build_array(steps->0,
     jsonb_build_object('day', 0, 'params', '{first_name}', 'header_url', 'https://ggfacademy.github.io/dialbook/media/qr-trichyspi-payment.png',
       'template_id', (select id::text from public.wa_templates where name = 'payment_spi_try' limit 1))) || (steps - 0)
  where name = 'Solar TRY' and not steps @> jsonb_build_array(jsonb_build_object('template_id', (select id::text from public.wa_templates where name = 'payment_spi_try' limit 1)));
+
+-- 12. (21 Dec 2026) Solar welcome with the Solar poster. Already applied.
+--     spijul26 has no image slot, so the day-0 welcome is now spiinfomsg (approved, image header: dates, venue, fee,
+--     certificate) with the poster uploaded on the MSME SPI TRICHY batch; then the payment QR; spijul26 moves to day 1.
+--     Solar TRY = spiinfomsg (day 0) → payment_spi_try (day 0) → spijul26 (day 1) → gac_seats (day 5) → gac_last_call (day 7).
+with t as (select id::text spiinfo from public.wa_templates where name = 'spiinfomsg' and status ~* 'approved' limit 1),
+     s as (select steps from public.nurture_sequences where name = 'Solar TRY')
+update public.nurture_sequences set steps =
+  jsonb_build_array(
+    jsonb_build_object('day', 0, 'params', '{dates}|{venue}|{first_name}',
+      'header_url', (select poster_url from public.training_batches where title = 'MSME SPI TRICHY' and poster_url ~ '^https://' limit 1),
+      'template_id', (select spiinfo from t)),
+    (select steps->1 from s),
+    jsonb_set((select steps->0 from s), '{day}', '1'::jsonb))
+  || ((select steps from s) - 0 - 0)
+where name = 'Solar TRY'
+  and steps->0->>'template_id' = (select id::text from public.wa_templates where name = 'spijul26' limit 1)
+  and steps->1->>'template_id' = (select id::text from public.wa_templates where name = 'payment_spi_try' limit 1);
