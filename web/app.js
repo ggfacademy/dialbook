@@ -284,7 +284,7 @@ function lrShow(d){const c=$('#lrCard');if(!c)return;S.lr.data=d;const L=S.lr,ca
   c.innerHTML=`${cardH('leads','Leads received',`${esc(d.label)}${d.agent?' · assigned to '+esc(nameOf(d.agent)):''}`,`<b class="lr-n num" data-count="${d.rows.length}">${d.rows.length.toLocaleString('en-IN')}</b>`)}
     <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin:2px 0 8px"><label class="field" style="flex:1 1 150px"><span>Period</span><select class="input" id="lrP">${LR_P.map(([v,l])=>opt(v,l,L.p)).join('')}</select></label>${dates}
       <div class="row" style="gap:4px"><button class="chip-toggle" data-act="lrBy" data-v="src" aria-pressed="${!camp_}">By source</button><button class="chip-toggle" data-act="lrBy" data-v="camp" aria-pressed="${camp_}">By campaign</button></div></div>
-    ${rows.length?`<div class="src-list">${rows.map(r=>{const tag=r.act?'button':'div';return `<${tag} class="src-row"${r.act?` type="button" data-act="lrOpen" data-v="${esc(r.key)}" title="Show these ${r.v} leads"`:''}><span class="src-ic" style="background:${r.ico[0]}">${r.ico[1]}</span><span class="src-mid"><span class="src-name">${esc(show(r.label))}</span><span class="src-bar"><i style="width:${Math.max(2,r.v/mx*100)}%;background:${r.ico[0]}"></i></span></span><b class="num">${r.v.toLocaleString('en-IN')}</b><span class="small muted num">${r.share}%</span></${tag}>`}).join('')}</div>
+    ${rows.length?`<div class="lr-list">${rows.map(r=>{const tag=r.act?'button':'div';return `<${tag} class="lr-row"${r.act?` type="button" data-act="lrOpen" data-v="${esc(r.key)}" title="Show these ${r.v} leads"`:''}><span class="lr-ic" style="background:${r.ico[0]}">${r.ico[1]}</span><span class="lr-mid"><span class="lr-name">${esc(show(r.label))}</span><span class="lr-bar"><i style="width:${Math.max(2,r.v/mx*100)}%;background:${r.ico[0]}"></i></span></span><b class="num">${r.v.toLocaleString('en-IN')}</b><span class="small muted num">${r.share}%</span></${tag}>`}).join('')}</div>
       <button class="btn sm" data-act="lrOpen" data-v="" style="margin-top:10px" title="Open these leads in Leads">Open these leads</button>`:'<p class="muted small">No new leads in this period.</p>'}`;countUp(c)}
 
 /* HOME */
@@ -604,7 +604,7 @@ async function tbIkModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)retu
   msg();$$('input[name=ikWho]').forEach(r=>r.onchange=msg)}
 function ikDownload(){const k=S.ik;if(!k)return;const w=$('input[name=ikWho]:checked')?.value,rows=k.lists[w]||[];if(!rows.length)return toast('Nobody to download for this choice.');
   const slug=String(k.batch).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
-  saveCSV(`interakt-${slug}-${w==='held'?'held-back':w==='announced'?'announced':'program-leads'}.csv`,
+  saveCSVRaw(`interakt-${slug}-${w==='held'?'held-back':w==='announced'?'announced':'program-leads'}.csv`,
     [['Name','Country Code','Phone Number','Batch','Program','Stage','Telecaller','Language','City'],
      ...rows.map(r=>[r.name,r.country_code,r.phone_number,k.batch,r.program,stage(r.stage)?.name||r.stage,r.telecaller,r.language,r.city])]);
   toast(`Downloaded ${rows.length.toLocaleString('en-IN')} ${rows.length===1?'person':'people'}. Next: upload the file in Interakt (steps below).`)}
@@ -1575,7 +1575,39 @@ async function runImport(btn){
   }catch(e){btn.disabled=false;btn.textContent='Import leads';fail(e)}
 }
 const csvCell=v=>{v=v==null?'':String(v);return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-function saveCSV(name,rows){const csv='﻿'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+function saveCSVRaw(name,rows){const csv='﻿'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+// Reports download as formatted Excel (navy header with filters, banded rows, Sl No, phone numbers kept as text).
+// Files meant for importing elsewhere (e.g. Interakt) use saveCSVRaw.
+const XL={navy:'FF1F2D4F',band:'FFF2F4F8',line:'FFD5DBE5',white:'FFFFFFFF'};
+function xlSheetName(name){const t=String(name).replace(/\.(csv|xlsx)$/i,'').replace(/-\d{4}-\d{2}-\d{2}.*$/,'').replace(/[-_]+/g,' ').replace(/[\[\]:*?\/\\]/g,' ').trim()||'Report';return (t[0].toUpperCase()+t.slice(1)).slice(0,31)}
+async function saveXLSX(name,rows){
+  if(!rows||!rows.length)return;
+  let X;try{X=await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js','ExcelJS')}catch(e){toast('Could not load the Excel maker, so this downloads as a plain CSV file.');return saveCSVRaw(name.replace(/\.xlsx$/i,'.csv'),rows)}
+  try{
+    const [head,...body]=rows,sl=!/^(#|s\.?\s*no\.?|sl\.?\s*no\.?)$/i.test(String(head[0]??'').trim());
+    const H=sl?['Sl No',...head]:head.slice(),B=body.map((r,i)=>(sl?[i+1,...r]:r).map(v=>v==null?'':v));
+    const n=H.length,wb=new X.Workbook();wb.creator=S.cfg?.company||'Dialpro';wb.created=new Date();
+    const ws=wb.addWorksheet(xlSheetName(name),{views:[{state:'frozen',xSplit:Math.min(n,sl?2:1),ySplit:1}],
+      pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}}});
+    ws.addRow(H);B.forEach(r=>ws.addRow(r));
+    const len=v=>Math.max(0,...String(v??'').split('\n').map(x=>x.length)),edge={style:'thin',color:{argb:XL.line}},box={top:edge,left:edge,bottom:edge,right:edge};
+    const wrapCol=[],boldCol=1+(k=>k<0?H.findIndex(h=>/^(lead|executive|caller)$/i.test(String(h).trim())):k)(H.findIndex(h=>/^name$/i.test(String(h).trim())));
+    for(let c=1;c<=n;c++){let m=0;for(const r of B){const l=len(r[c-1]);if(l>m)m=l}
+      const w=Math.min(Math.max(m,Math.min(len(H[c-1]),14),4)+3,48);ws.getColumn(c).width=w;wrapCol[c]=m+3>48}
+    const hr=ws.getRow(1);hr.height=32;
+    for(let c=1;c<=n;c++){const cell=hr.getCell(c);cell.font={name:'Calibri',size:11,bold:true,color:{argb:XL.white}};
+      cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.navy}};cell.alignment={vertical:'middle',horizontal:'left',wrapText:true};cell.border=box}
+    for(let r=2;r<=B.length+1;r++){const row=ws.getRow(r),band=r%2===1;
+      for(let c=1;c<=n;c++){const cell=row.getCell(c),v=cell.value;cell.font={name:'Calibri',size:11,bold:c===boldCol};cell.border=box;
+        if(band)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:XL.band}};
+        cell.alignment={vertical:'top',wrapText:!!wrapCol[c],horizontal:typeof v==='number'?'right':'left'};
+        if(typeof v==='number')cell.numFmt=Number.isInteger(v)?(sl&&c===1?'0':'#,##0'):'#,##0.00'}}
+    ws.autoFilter={from:{row:1,column:1},to:{row:1,column:n}};
+    const buf=await wb.xlsx.writeBuffer(),a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
+  }catch(e){fail(e)}
+}
+function saveCSV(name,rows){return saveXLSX(String(name).replace(/\.csv$/i,'.xlsx'),rows)}
 async function fetchAll(mk,onProg){const out=[];for(let p=0;;p++){const {data}=await R(mk().range(p*1000,p*1000+999));out.push(...data);onProg&&onProg(out.length);if(data.length<1000)break}return out}
 async function exportLeads(){toast('Preparing export…');try{
   const ls=await fetchAll(()=>leadQuery('*').order('created_at'));
