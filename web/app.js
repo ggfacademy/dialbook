@@ -1579,13 +1579,19 @@ function saveCSVRaw(name,rows){const csv='﻿'+rows.map(r=>r.map(csvCell).join('
 // Reports download as formatted Excel (navy header with filters, banded rows, Sl No, phone numbers kept as text).
 // Files meant for importing elsewhere (e.g. Interakt) use saveCSVRaw.
 const XL={navy:'FF1F2D4F',band:'FFF2F4F8',line:'FFD5DBE5',white:'FFFFFFFF'};
+// Downloads show programs short: "Gold Appraisal Training - Chennai" → "GAC Chennai", "Gold Audit and Appraisal – Mysuru" → "GAA Mysuru",
+// "Solar Power Installation Training - Trichy" → "SPI Trichy", "GJSCI GAC - Chennai" → "GJSCI GAC Chennai". Other text is left as it is.
+function shortProg(v){const s=String(v??''),m=s.match(/^(.+?)\s+[-–—]\s+(.+)$/);if(!m)return v;const c=m[1].trim(),city=m[2].trim();
+  const k=/^gold\s+appraisal(\s+training)?$/i.test(c)?'GAC':/^gold\s+audit\s+(and|&)\s+appraisal(\s+training)?$/i.test(c)?'GAA':/^solar\s+power\s+installation(\s+training)?$/i.test(c)?'SPI':/^gjsci\s+gac$/i.test(c)?'GJSCI GAC':'';
+  return k?k+' '+city:v}
 function xlSheetName(name){const t=String(name).replace(/\.(csv|xlsx)$/i,'').replace(/-\d{4}-\d{2}-\d{2}.*$/,'').replace(/[-_]+/g,' ').replace(/[\[\]:*?\/\\]/g,' ').trim()||'Report';return (t[0].toUpperCase()+t.slice(1)).slice(0,31)}
 async function saveXLSX(name,rows){
   if(!rows||!rows.length)return;
   let X;try{X=await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js','ExcelJS')}catch(e){toast('Could not load the Excel maker, so this downloads as a plain CSV file.');return saveCSVRaw(name.replace(/\.xlsx$/i,'.csv'),rows)}
   try{
     const [head,...body]=rows,sl=!/^(#|s\.?\s*no\.?|sl\.?\s*no\.?)$/i.test(String(head[0]??'').trim());
-    const H=sl?['Sl No',...head]:head.slice(),B=body.map((r,i)=>(sl?[i+1,...r]:r).map(v=>v==null?'':v));
+    const H=sl?['Sl No',...head]:head.slice(),pc=H.map(h=>/program|campaign/i.test(String(h))&&!/^ad/i.test(String(h)));
+    const B=body.map((r,i)=>(sl?[i+1,...r]:r).map((v,c)=>v==null?'':pc[c]&&typeof v==='string'?shortProg(v):v));
     const n=H.length,wb=new X.Workbook();wb.creator=S.cfg?.company||'Dialpro';wb.created=new Date();
     const ws=wb.addWorksheet(xlSheetName(name),{views:[{state:'frozen',xSplit:Math.min(n,sl?2:1),ySplit:1}],
       pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}}});
