@@ -440,7 +440,7 @@ V.leads={mount(){const f=S.lf;
     const fuCls=!fu||!open?'':fu<now()?'over':fu<endToday()?'today':'';
     const tags=(l.tags||[]).filter(t=>t!=='Instagram'),ig=(l.tags||[]).includes('Instagram');
     return `<tr class="click" data-act="lead" data-id="${l.id}">${isMgr()?`<td class="sel-td"><input type="checkbox" class="selOne" data-id="${l.id}" aria-label="Select ${esc(l.name)}" ${S.sel.has(l.id)?'checked':''}></td>`:''}
-   <td class="lead-td"><div class="lead-cell">${avatar(l.name)}<div><div class="lead-name"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${l.dnd?'<span class="prio-chip hot">Do not contact</span>':''}</div>
+   <td class="lead-td"><div class="lead-cell">${avatar(l.name)}<div><div class="lead-name"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${l.dnd?'<span class="prio-chip hot">Do not contact</span>':''}</div>
      <div class="lead-phone">${esc(l.phone)}${l.city?`<span class="lead-city"> · ${esc(l.city)}</span>`:''}</div>
      ${l.language||tags.length||ig||l.contact_only?`<div class="lead-tags">${l.language?`<span class="chip-lang">${esc(l.language)}</span>`:''}${l.contact_only?'<span class="chip-form">Contact list</span>':''}${tags.slice(0,2).map(t=>`<span class="chip-form" title="${esc(t)}">${esc(t)}</span>`).join('')}${ig?'<span class="chip-ig">Instagram</span>':''}</div>`:''}${l.screen_dates||l.screen_fee?`<div class="lead-scr" title="Their form answers">${scrChips(l)}</div>`:''}</div></div></td>
    <td class="st-td">${stagePill(l.stage)}</td><td class="hide-sm came-td">${cameIn(l)}</td>${isMgr()?`<td class="hide-sm"><span class="assignee">${l.assigned_to?avatar(nameOf(l.assigned_to),'xs'):''}<span>${l.assigned_to?esc(nameOf(l.assigned_to)):'<span class="muted">Unassigned</span>'}</span></span></td>`:''}<td class="hide-sm camp-td"><span title="${esc(camp(l.campaign_id)?.name||'')}">${camp(l.campaign_id)?esc(camp(l.campaign_id).name):'<span class="muted">—</span>'}</span></td>
@@ -482,7 +482,7 @@ function fuRow(l,tab){const f=ts(l.next_follow_up_at),d=dispo(l.last_outcome),la
   return `<div class="fu-row${late?' late':''}" data-act="lead" data-id="${l.id}">
    <div class="fu-when"><b>${esc(new Date(f).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))}</b><span>${late?esc(lateBy):esc(sod(f)===sod(now())?'Today':new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>${late&&sod(f)!==sod(now())?`<span class="fu-date">${esc(new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>`:''}</div>
    ${avatar(l.name)}
-   <div class="fu-main"><div class="lead-name"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${stagePill(l.stage)}</div>
+   <div class="fu-main"><div class="lead-name"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${stagePill(l.stage)}</div>
      <div class="fu-sub"><span class="lead-phone">${esc(l.phone)}</span>${c?`<span><span class="fu-dot">· </span>${esc(c.name)}</span>`:''}${l.language?`<span class="chip-lang">${esc(l.language)}</span>`:''}</div>
      <div class="fu-sub">${l.last_call_at?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(d?.name||'Called')}</span><span class="muted">${esc(rel(l.last_call_at))} · ${l.call_count||0} call${l.call_count===1?'':'s'}</span>`:'<span class="muted">Not called yet</span>'}</div></div>
    ${isMgr()&&l.assigned_to?`<span class="fu-agent hide-sm">${avatar(nameOf(l.assigned_to),'xs')}<span>${esc(nameOf(l.assigned_to))}</span></span>`:''}
@@ -1302,6 +1302,28 @@ const progMissing=o=>{const d=dispo(o.outcome);if(!o.askProg||!d?.connected||d.s
   if(o.camp==='_unsure'&&HOT_STAGES.includes(d.stage))return `“Not sure yet” isn’t enough for ${d.name}: pick the program they want`;return ''};
 async function saveProg(leadId,o){if(o.camp&&o.camp!=='_unsure')await rpc('set_lead_program',{p_lead:leadId,p_campaign:o.camp})}
 
+// A number that came in more than once: "3× enquired" chip in the lists, and the Enquiry and call history card on the lead page.
+const enqChip=l=>l&&l.enquiry_count>0?`<span class="prio-chip enq" title="This number enquired ${l.enquiry_count+1} times">${l.enquiry_count+1}× enquired</span>`:'';
+function histCard(l,enq,calls,enqTotal){
+  const again=enq.filter(a=>a.kind==='enquiry'),created=enq.filter(a=>a.kind==='created').pop();
+  const times=Math.max((l.enquiry_count||0),enqTotal||again.length)+1;
+  const via=a=>{const d=a.data||{};return String(d.source||String(a.text||'').replace(/^Enquired again via\s*/i,'').split(/[:\n(]/)[0]).trim()};
+  const det=a=>{const d=a.data||{},x=d.extra||{};const v=[d.detail,x.form,x.course,x.program,x.campaign,x.campaign_name,x.ad_name,x.city].filter(v=>v&&typeof v!=='object').map(String);
+    return [...new Set(v)].join(' · ')};
+  const rows=[...again.map(a=>({at:a.created_at,via:via(a),det:det(a)})),{at:l.created_at,via:created?.text||srcLabel(l)||'',det:'First enquiry',first:true}].sort((x,y)=>ts(y.at)-ts(x.at));
+  const more=Math.max(0,times-rows.length);
+  const callRows=(calls||[]).map(c=>{const d=dispo(c.outcome);return `<tr><td class="small">${esc(fmtDT(c.started_at))}</td><td>${esc(c.source==='ai'?'AI agent':nameOf(c.agent_id)||'')}</td>
+    <td class="small hide-sm">${c.direction==='incoming'?'Incoming':c.direction==='missed'?'Missed':c.direction==='rejected'?'Rejected':'Outgoing'}</td><td class="small">${esc(d?.name||(c.outcome?c.outcome:'Not logged'))}</td><td class="r num">${c.duration?dur(c.duration):'—'}</td></tr>`}).join('');
+  const talk=(calls||[]).reduce((a,c)=>a+(+c.duration||0),0);
+  return `<div class="card" style="margin-top:14px"><h2>Enquiry and call history</h2>
+    <p class="small muted" style="margin-top:-6px">${times>1?`This number has enquired <b>${times} times</b>. Each time it came in again, Dialpro kept this one lead instead of making a duplicate.`:'This number has enquired once.'}</p>
+    <h3 style="margin:10px 0 6px;font-size:.9rem">Enquiries (${times})</h3>
+    <div class="tbl-wrap hist-scroll"><table><thead><tr><th>When</th><th>Came in via</th><th class="hide-sm">Details</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td class="small">${esc(fmtDT(r.at))}</td><td>${r.first?'<b>':''}${esc(r.via||'—')}${r.first?'</b>':''}</td><td class="small muted hide-sm">${esc(r.det||'')}</td></tr>`).join('')}
+    ${more?`<tr><td colspan="3" class="small muted">…and ${more} more earlier</td></tr>`:''}</tbody></table></div>
+    <h3 style="margin:14px 0 6px;font-size:.9rem">Calls (${Math.max(l.call_count||0,(calls||[]).length)}${talk?` · ${dur(talk)} talk time`:''})</h3>
+    ${callRows?`<div class="tbl-wrap hist-scroll"><table><thead><tr><th>When</th><th>Caller</th><th class="hide-sm">Type</th><th>Outcome</th><th class="r">Duration</th></tr></thead><tbody>${callRows}</tbody></table></div>`:'<p class="small muted">No calls yet.</p>'}
+  </div>`}
 function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
   $('#dw').innerHTML=`<div class="overlay" data-act="closeDw"></div><div class="drawer dw-wide" role="dialog" aria-modal="true" aria-label="Lead details">
     <button class="btn sm ghost x" data-act="closeDw" aria-label="Close">${ic('x')}</button><div id="dwHead">${loadingHTML}</div>
@@ -1309,7 +1331,8 @@ function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
     <div class="card" style="margin-top:14px"><h2>Log a call</h2><p class="small muted" style="margin-top:-6px">Calls made with the phone app are logged on their own. Use this for calls from other phones.</p>${outcomeForm('dw')}<div class="row" style="margin-top:12px"><button class="btn primary" data-act="saveCall" data-p="dw">Save call</button></div></div>
     <div class="card" style="margin-top:14px"><h2>Details</h2><div id="dwInfo"></div></div>
     <div id="dwNu"></div>
-    <div class="card" style="margin-top:14px"><h2>Activity</h2><div class="row" style="margin:10px 0 14px;align-items:flex-start"><textarea class="input" id="dwNoteAdd" rows="2" placeholder="Add a note" style="flex:1;min-height:44px"></textarea><button class="btn" data-act="addNote">Add note</button></div><div id="dwTl"></div></div>
+    <div id="dwHist"></div>
+     <div class="card" style="margin-top:14px"><h2>Activity</h2><div class="row" style="margin:10px 0 14px;align-items:flex-start"><textarea class="input" id="dwNoteAdd" rows="2" placeholder="Add a note" style="flex:1;min-height:44px"></textarea><button class="btn" data-act="addNote">Add note</button></div><div id="dwTl"></div></div>
     <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">AI assistant</h2><span class="spacer"></span><button class="btn sm" data-act="aiAssist">${ic('spark')}Suggest next step</button></div><div id="aiOut" class="small muted" style="margin-top:8px">Reads this lead's calls, transcripts and notes and suggests what to do next, with a ready-to-send message.</div></div>
     <div class="row" style="margin-top:14px"><button class="btn sm" data-act="leadTransfer">${ic('team')}Transfer to a colleague</button><button class="btn sm" data-act="tcShare">${ic('msg')}Share in team chat</button><button class="btn sm" data-act="sendForm">${ic('up')}Send application form</button><button class="btn sm" data-act="sendCert">${ic('send')}Send certificate sample</button><span class="spacer"></span>${isMgr()?`<button class="btn sm danger" data-act="leadDel">Delete lead</button>`:''}</div></div></div></div>`;
   loadDrawer().catch(fail);
@@ -1317,8 +1340,9 @@ function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
 function closeDrawer(){tStop('dw');S.openLead=null;S.lead=null;$('#dw').innerHTML=''}
 async function loadDrawer(){
   const id=S.openLead;if(!id)return;
-  const [lr,cr,ar,air,wr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5),
-    sb.from('wa_messages').select('body,created_at').eq('lead_id',id).eq('direction','in').order('created_at',{ascending:false}).limit(40).then(r=>r,()=>({data:[]}))]);
+  const [lr,cr,ar,air,wr,er]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5),
+    sb.from('wa_messages').select('body,created_at').eq('lead_id',id).eq('direction','in').order('created_at',{ascending:false}).limit(40).then(r=>r,()=>({data:[]})),
+    sb.from('activities').select('kind,text,data,created_at',{count:'exact'}).eq('lead_id',id).in('kind',['enquiry','created']).order('created_at',{ascending:false}).limit(200).then(r=>r,()=>({data:[],count:0}))]);
   if(S.openLead!==id)return;
   if(lr.error)throw lr.error;const l=lr.data;if(!l){closeDrawer();toast('This lead is not available to you.');return}
   S.lead=l;nuLeadBox(l).catch(()=>{});progAsk('dw',l);scrAsk('dw',l);
@@ -1375,6 +1399,7 @@ async function loadDrawer(){
     <label class="row" style="margin-top:12px"><input type="checkbox" data-lset="dnd" ${l.dnd?'checked':''}> Do not contact: the customer asked us to stop (blocks calls, AI calls, WhatsApp and nurture)</label>
     ${l.note?`<div style="margin-top:12px"><div class="small muted">Notes</div><div style="white-space:pre-wrap">${esc(l.note)}</div></div>`:''}`;
   const items=[...cr.data.map(c=>({at:ts(c.started_at),c})),...ar.data.map(a=>({at:ts(a.created_at),a})),...air.data.map(x=>({at:ts(x.created_at),x}))].sort((a,b)=>b.at-a.at);
+  {const h=$('#dwHist');if(h)h.innerHTML=histCard(l,er.data||[],cr.data||[],Math.max(0,(er.count||0)-(er.data||[]).filter(a=>a.kind==='created').length));}
   $('#dwTl').innerHTML=items.length?`<div class="timeline">${items.map(it=>{
     if(it.c){const c=it.c,d=dispo(c.outcome);const canLog=!c.outcome&&(isMgr()||c.agent_id===S.me.id);
       return `<div class="tl ${c.connected?'call-ok':'call-no'}"><b>${c.direction==='incoming'?'Incoming':c.direction==='missed'?'Missed':c.direction==='rejected'?'Rejected':'Call'} · ${esc(d?.name||(c.outcome||'Outcome not logged'))}</b> <span class="num small">${dur(c.duration)}</span> ${srcBadge(c.source)}
