@@ -415,14 +415,13 @@ window.addEventListener('scroll',()=>$('#rowMenu')?.remove(),{passive:true});
 const splitPref=()=>{try{return localStorage.getItem('dp_leadview')!=='table'}catch(e){return true}};
 const splitOn=()=>S.view==='leads'&&innerWidth>=1100&&splitPref();
 const paneEmpty=()=>`<div class="empty pane-empty"><div class="em-ic">${ic('leads')}</div><h3>Pick a lead</h3><p>Choose a lead on the left to see everything about it here.</p></div>`;
-function liLead(l){const fu=ts(l.next_follow_up_at),open=isOpen(l),fuCls=!fu||!open?'':fu<now()?'over':fu<endToday()?'today':'',d=dispo(l.last_outcome),pn=camp(l.campaign_id)?.name;
-  const t=ts(l.last_enquiry_at||l.created_at),fresh=!l.call_count&&open&&!l.dnd&&!l.contact_only;
-  return `<div class="li-lead${l.id===S.openLead?' on':''}" data-act="lead" data-id="${l.id}" tabindex="0" role="button" aria-label="${esc(l.name||'Lead')}">
-   ${isMgr()?`<label class="li-sel" aria-label="Select ${esc(l.name)}"><input type="checkbox" class="selOne" data-id="${l.id}" ${S.sel.has(l.id)?'checked':''}></label>`:''}${avatar(l.name)}
+function liLead(l){const fu=ts(l.next_follow_up_at),open=isOpen(l),fuCls=!fu||!open?'':fu<now()?'over':fu<endToday()?'today':'',pn=camp(l.campaign_id)?.name;
+  // Kept short on purpose, like the Option D sample: who, program and executive, and when to follow up. Everything else is on the lead page beside it.
+  return `<div class="li-lead${l.id===S.openLead?' on':''}${S.sel.has(l.id)?' picked':''}" data-act="lead" data-id="${l.id}" tabindex="0" role="button" aria-label="${esc(l.name||'Lead')}">
+   <div class="li-pick">${avatar(l.name)}${isMgr()?`<label class="li-sel" title="Select" aria-label="Select ${esc(l.name)}"><input type="checkbox" class="selOne" data-id="${l.id}" ${S.sel.has(l.id)?'checked':''}></label>`:''}</div>
    <div class="li-main"><div class="li-top"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${l.dnd?'<span class="prio-chip hot">Do not contact</span>':''}</div>
-    <div class="li-sub">${stagePill(l.stage)}<span class="li-prog${pn?'':' none'}" title="${esc(pn||'')}">${pn?esc(shortProg(pn)):'No program'}</span>${isMgr()?`<span class="li-who">${l.assigned_to?esc(nameOf(l.assigned_to)):'Unassigned'}</span>`:''}</div>
-    <div class="li-sub2"><span class="lead-phone">${esc(l.phone)}</span>${l.last_call_at?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(d?.name||(l.last_outcome?l.last_outcome:'Outcome not logged'))}</span><span class="muted">${rel(l.last_call_at)}</span>`:fresh&&t&&now()-t>30*6e4?'<b class="ci late">Not called</b>':fresh?'<b class="ci new">New</b>':'<span class="muted">Not called yet</span>'}</div></div>
-   <div class="li-right">${fu&&open?`${fuCls?`<b class="li-fu ${fuCls}">${fuCls==='over'?'Overdue':'Today'}</b>`:''}<div class="li-fud ${fuCls}">${esc(fuCls==='today'?new Date(fu).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):fmtD(fu))}</div>`:'<div class="li-fud muted">No follow-up</div>'}<div class="li-calls">${l.call_count||0} call${l.call_count===1?'':'s'}</div></div></div>`}
+    <div class="li-sub"><span class="li-prog${pn?'':' none'}" title="${esc(pn||'')}">${pn?esc(shortProg(pn)):'No program'}</span>${isMgr()?`<span class="li-who">${l.assigned_to?esc(nameOf(l.assigned_to)):'Unassigned'}</span>`:''}</div></div>
+   <div class="li-right">${fu&&open?`${fuCls?`<span class="li-fu ${fuCls}">${fuCls==='over'?'Overdue':'Today'}</span>`:''}<div class="li-fud">${esc(fmtD(fu))}</div>`:'<div class="li-fud muted">No follow-up</div>'}</div></div>`}
 V.leads={mount(){const f=S.lf;
   return head('Leads','<span id="lcount">&nbsp;</span>',`<button class="btn only-wide" data-act="leadView" title="${splitPref()?'Show leads as a full-width table':'Show a lead list with the chosen lead beside it'}">${splitPref()?'Table view':'Split view'}</button><button class="btn" data-act="import">${ic('up')}Import</button><button class="btn" data-act="exportLeads">${ic('down')}Export</button><button class="btn primary" data-act="addLead">${ic('plus')}Add lead</button>`)+
   `<div class="toolbar flt${S.fltOpen?' open':''}${S.moreF?' more':''}"><input class="input" id="lq" type="search" placeholder="Search name, phone, city, course, notes" value="${esc(f.q)}" aria-label="Search leads"><button class="btn flt-btn" data-act="fltTog" aria-expanded="${!!S.fltOpen}">Filters${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length?` (${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length})`:''}</button>
@@ -1309,12 +1308,16 @@ function setDecor(){
 function modal(html){histMark('md');$('#md').innerHTML=`<div class="overlay modal-ov" data-act="closeMd"></div><div class="modal" role="dialog" aria-modal="true"><button class="btn sm ghost x" data-act="closeMd" aria-label="Close">${ic('x')}</button>${html}</div>`;setTimeout(()=>$('#md .modal input:not([type=checkbox]),#md .modal select')?.focus(),30)}
 function closeModal(){$('#md').innerHTML='';if(S.lostRes){const f=S.lostRes;S.lostRes=null;f(null)}if(S.progRes){const f=S.progRes;S.progRes=null;f(null)}}
 function fuTime(v){const d=new Date();const at11=n=>{d.setDate(d.getDate()+n);d.setHours(11,0,0,0);return d.getTime()};return v==='1h'?now()+36e5:v==='3h'?now()+3*36e5:v==='tmr'?at11(1):v==='2d'?at11(2):v==='7d'?at11(7):null}
-function outcomeForm(p,noTimer,lead){return `<div class="field"><span>Call outcome</span><div class="dispo-grid">${S.cfg.dispositions.map(d=>`<button type="button" class="dispo" data-act="pick" data-p="${p}" data-v="${d.id}" aria-pressed="false">${esc(d.name)}<small>${d.connected?'Connected':'Not connected'}${d.stage?' · to '+esc(stage(d.stage)?.name||''):''}</small></button>`).join('')}</div></div>
+function outcomeForm(p,noTimer,lead){const ds=S.cfg.dispositions;
+  const btn=d=>{const sn=d.stage?stage(d.stage)?.name||'':'';return `<button type="button" class="dispo" data-act="pick" data-p="${p}" data-v="${d.id}" aria-pressed="false" title="${d.connected?'Connected':'Not connected'}${sn?' · moves the lead to '+esc(sn):''}"${sn?` style="--sc:${stageColor(d.stage)}"`:''}><i></i>${esc(d.name)}</button>`};
+  // Grouped by the Connected setting of each outcome (Settings > Call outcomes), which is also what the reports count as a connected call.
+  const grp=(t,cls,list)=>list.length?`<div class="dispo-grp ${cls}"><div class="dispo-h">${t}</div><div class="dispo-grid">${list.map(btn).join('')}</div></div>`:'';
+  return `<div class="dispo-field" role="group" aria-label="Call outcome">${grp('Connected','ok',ds.filter(d=>d.connected))}${grp('Not connected','no',ds.filter(d=>!d.connected))}<div class="dispo-hint" id="${p}Hint">Pick what happened on the call. The dot shows the stage the lead moves to.</div></div>
 <div id="${p}Prog">${needProg(lead)?progAskHTML(p):''}</div>
 <div id="${p}Scr" hidden>${scrAskHTML(p,lead)}</div>
-<div class="grid2" style="margin-top:12px">${noTimer?'':`<div class="field"><span>Call duration (mm:ss)</span><div class="row"><input class="input mono" id="${p}Dur" value="00:00" style="width:90px" aria-label="Call duration"><button type="button" class="btn sm" data-act="timer" data-p="${p}" id="${p}TBtn">Start timer</button></div></div>`}
-<div class="field"><span>Next follow-up</span><input class="input" type="datetime-local" id="${p}Fu" aria-label="Next follow-up"><div class="row" style="gap:2px">${[['1h','1 hr'],['3h','3 hrs'],['tmr','Tomorrow'],['2d','2 days'],['7d','1 week'],['none','None']].map(([v,l])=>`<button type="button" class="btn sm ghost" data-act="fuq" data-p="${p}" data-v="${v}">${l}</button>`).join('')}</div></div></div>
-<div class="field" style="margin-top:12px"><span>Notes</span><textarea class="input" id="${p}Note" placeholder="What did they say? Budget, timeline, objections"></textarea></div>`}
+<div class="call-extra">${noTimer?'':`<div class="ce-grp"><span class="ce-l">Duration</span><input class="input mono" id="${p}Dur" value="00:00" aria-label="Call duration (mm:ss)" title="Minutes:seconds"><button type="button" class="btn sm" data-act="timer" data-p="${p}" id="${p}TBtn">Start timer</button></div>`}
+<div class="ce-grp"><span class="ce-l">Next follow-up</span><input class="input" type="datetime-local" id="${p}Fu" aria-label="Next follow-up"><span class="fuq-row" role="group" aria-label="Quick follow-up">${[['1h','1 hr'],['3h','3 hrs'],['tmr','Tomorrow'],['2d','2 days'],['7d','1 week'],['none','None']].map(([v,l])=>`<button type="button" class="fuq" data-act="fuq" data-p="${p}" data-v="${v}">${l}</button>`).join('')}</span></div></div>
+<textarea class="input lc-note" id="${p}Note" rows="2" aria-label="Notes" placeholder="Notes: what did they say? Budget, timeline, objections"></textarea>`}
 function parseDur(s){s=String(s||'').trim();if(s.includes(':')){const[a,b]=s.split(':');return(+a||0)*60+(+b||0)}return Math.round((+s||0)*60)}
 function tStart(p){const t=S.tm[p]||(S.tm[p]={});if(t.iv)return;t.start=now()-parseDur($('#'+p+'Dur')?.value)*1000;t.iv=setInterval(()=>{const s=Math.round((now()-t.start)/1000);const inp=$('#'+p+'Dur');if(!inp){tStop(p);return}inp.value=mmss(s);const big=$('#'+p+'Big');if(big)big.textContent=mmss(s)},1000);const b=$('#'+p+'TBtn');if(b)b.textContent='Stop timer';$('#'+p+'Big')?.classList.add('live')}
 function tStop(p){const t=S.tm[p];if(t&&t.iv){clearInterval(t.iv);t.iv=null}const b=$('#'+p+'TBtn');if(b)b.textContent='Start timer';$('#'+p+'Big')?.classList.remove('live')}
@@ -1392,7 +1395,7 @@ function openLead(id){const pane=splitOn()?$('#leadPane'):null;
   if(!pane)histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
   const inner=`<div id="dwHead">${loadingHTML}</div>
     <div class="dw-cols"><aside class="dw-left"><div id="dwProf"></div><div id="dwBatch"></div></aside><div class="dw-right"><div id="dwTiles"></div><div id="dwSig"></div><div id="dwScript"></div>
-    <div class="card" style="margin-top:14px"><h2>Log a call</h2><p class="small muted" style="margin-top:-6px">Calls made with the phone app are logged on their own. Use this for calls from other phones.</p>${outcomeForm('dw')}<div class="row" style="margin-top:12px"><button class="btn primary" data-act="saveCall" data-p="dw">Save call</button></div></div>
+    <div class="card log-call" style="margin-top:14px"><div class="lc-head"><h2>Log a call</h2><span class="small muted">For calls from other phones. Calls made with the phone app are logged on their own.</span></div><div class="lc-body">${outcomeForm('dw')}<div class="lc-foot"><button class="btn primary" data-act="saveCall" data-p="dw">Save call</button></div></div></div>
     <div class="card" style="margin-top:14px"><h2>Details</h2><div id="dwInfo"></div></div>
     <div id="dwNu"></div>
     <div id="dwHist"></div>
@@ -1875,7 +1878,7 @@ async function afterLogin(){
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;
   const a=t.dataset.act,id=t.dataset.id,v=t.dataset.v,p=t.dataset.p;
-  if(a==='lead'&&e.target.closest('input,select,textarea,a,button:not([data-act="lead"])'))return;
+  if(a==='lead'&&e.target.closest('input,select,textarea,a,label.li-sel,button:not([data-act="lead"])'))return;
   try{switch(a){
     case'nav':closeModal();go(v);break;
     case'waOpen':openChat(id);break;
@@ -1968,7 +1971,7 @@ document.addEventListener('click',async e=>{
     case'waDial':S.lead=S.dialLead;msgModal();break;
     case'msgSent':if(S.lead)addActivity(S.lead.id,'msg',v,{channel:p}).catch(()=>{});break;
     case'dial':if(p)tStart(p);break;
-    case'pick':S.pick[p]=v;$$(`.dispo[data-p="${p}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));{const sb=$('#'+p+'Scr');if(sb)sb.hidden=!scrStage(v)}
+    case'pick':S.pick[p]=v;$$(`.dispo[data-p="${p}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));{const h=$('#'+p+'Hint'),d=dispo(v);if(h&&d){const sn=d.stage?stage(d.stage)?.name:'';h.textContent=`${d.name}: ${d.connected?'connected':'not connected'} call${sn?', moves the lead to '+sn:''}.`;h.classList.add('on')}}{const sb=$('#'+p+'Scr');if(sb)sb.hidden=!scrStage(v)}
       {const d=dispo(v);const fi=$('#'+p+'Fu');if(d&&fi){if(d.fu&&!fi.value)fi.value=toLocalInput(d.connected?fuTime('tmr'):fuTime('3h'));if(!d.fu)fi.value=''}}break;
     case'timer':(S.tm[p]&&S.tm[p].iv)?tStop(p):tStart(p);break;
     case'fuq':$('#'+p+'Fu').value=v==='none'?'':toLocalInput(fuTime(v));break;
