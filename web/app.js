@@ -1304,26 +1304,52 @@ async function saveProg(leadId,o){if(o.camp&&o.camp!=='_unsure')await rpc('set_l
 
 // A number that came in more than once: "3× enquired" chip in the lists, and the Enquiry and call history card on the lead page.
 const enqChip=l=>l&&l.enquiry_count>0?`<span class="prio-chip enq" title="This number enquired ${l.enquiry_count+1} times">${l.enquiry_count+1}× enquired</span>`:'';
-function histCard(l,enq,calls,enqTotal){
-  const again=enq.filter(a=>a.kind==='enquiry'),created=enq.filter(a=>a.kind==='created').pop();
-  const times=Math.max((l.enquiry_count||0),enqTotal||again.length)+1;
+// Complete history on the lead page: every enquiry, call (with follow-up kept or not), WhatsApp message, stage change,
+// transfer and note in one timeline, newest first, with filters and an Excel download.
+function histEvents(l,{enq,calls,acts,wa,ai}){
+  const ev=[],nm=id=>id?nameOf(id)||'':'',calls2=(calls||[]).slice().sort((x,y)=>ts(x.started_at)-ts(y.started_at));
   const via=a=>{const d=a.data||{};return String(d.source||String(a.text||'').replace(/^Enquired again via\s*/i,'').split(/[:\n(]/)[0]).trim()};
-  const det=a=>{const d=a.data||{},x=d.extra||{};const v=[d.detail,x.form,x.course,x.program,x.campaign,x.campaign_name,x.ad_name,x.city].filter(v=>v&&typeof v!=='object').map(String);
-    return [...new Set(v)].join(' · ')};
-  const rows=[...again.map(a=>({at:a.created_at,via:via(a),det:det(a)})),{at:l.created_at,via:created?.text||srcLabel(l)||'',det:'First enquiry',first:true}].sort((x,y)=>ts(y.at)-ts(x.at));
-  const more=Math.max(0,times-rows.length);
-  const callRows=(calls||[]).map(c=>{const d=dispo(c.outcome);return `<tr><td class="small">${esc(fmtDT(c.started_at))}</td><td>${esc(c.source==='ai'?'AI agent':nameOf(c.agent_id)||'')}</td>
-    <td class="small hide-sm">${c.direction==='incoming'?'Incoming':c.direction==='missed'?'Missed':c.direction==='rejected'?'Rejected':'Outgoing'}</td><td class="small">${esc(d?.name||(c.outcome?c.outcome:'Not logged'))}</td><td class="r num">${c.duration?dur(c.duration):'—'}</td></tr>`}).join('');
-  const talk=(calls||[]).reduce((a,c)=>a+(+c.duration||0),0);
-  return `<div class="card" style="margin-top:14px"><h2>Enquiry and call history</h2>
-    <p class="small muted" style="margin-top:-6px">${times>1?`This number has enquired <b>${times} times</b>. Each time it came in again, Dialpro kept this one lead instead of making a duplicate.`:'This number has enquired once.'}</p>
-    <h3 style="margin:10px 0 6px;font-size:.9rem">Enquiries (${times})</h3>
-    <div class="tbl-wrap hist-scroll"><table><thead><tr><th>When</th><th>Came in via</th><th class="hide-sm">Details</th></tr></thead><tbody>
-    ${rows.map(r=>`<tr><td class="small">${esc(fmtDT(r.at))}</td><td>${r.first?'<b>':''}${esc(r.via||'—')}${r.first?'</b>':''}</td><td class="small muted hide-sm">${esc(r.det||'')}</td></tr>`).join('')}
-    ${more?`<tr><td colspan="3" class="small muted">…and ${more} more earlier</td></tr>`:''}</tbody></table></div>
-    <h3 style="margin:14px 0 6px;font-size:.9rem">Calls (${Math.max(l.call_count||0,(calls||[]).length)}${talk?` · ${dur(talk)} talk time`:''})</h3>
-    ${callRows?`<div class="tbl-wrap hist-scroll"><table><thead><tr><th>When</th><th>Caller</th><th class="hide-sm">Type</th><th>Outcome</th><th class="r">Duration</th></tr></thead><tbody>${callRows}</tbody></table></div>`:'<p class="small muted">No calls yet.</p>'}
-  </div>`}
+  const det=a=>{const d=a.data||{},x=d.extra||{};return [...new Set([d.detail,x.form,x.course,x.program,x.campaign,x.campaign_name,x.ad_name,x.city].filter(v=>v&&typeof v!=='object').map(String))].join(' · ')};
+  const created=(enq||[]).filter(a=>a.kind==='created').pop();
+  ev.push({at:l.created_at,k:'enq',what:'First enquiry',by:'',detail:[created?.text||srcLabel(l),camp(l.campaign_id)?.name].filter(Boolean).join(' · ')});
+  for(const a of (enq||[]).filter(a=>a.kind==='enquiry'))ev.push({at:a.created_at,k:'enq',what:'Enquired again',by:'',detail:[via(a),det(a)].filter(Boolean).join(' · ')});
+  calls2.forEach((c,i)=>{const d=dispo(c.outcome),dir=c.direction==='incoming'?'Incoming call':c.direction==='missed'?'Missed call':c.direction==='rejected'?'Rejected call':'Outgoing call';
+    let fu='',fuDone='';
+    if(c.follow_up_at){fu=fmtDT(c.follow_up_at);const nx=calls2.slice(i+1).find(x=>ts(x.started_at)>ts(c.started_at));
+      if(nx){const late=ts(nx.started_at)-ts(c.follow_up_at);fuDone=`Called ${fmtDT(nx.started_at)} by ${nx.source==='ai'?'AI agent':nm(nx.agent_id)}${late>2*36e5?` (late by ${rel(new Date(Date.now()-late).toISOString()).replace(/ ago$/,'')})`:''}`}
+      else fuDone=ts(c.follow_up_at)<Date.now()?'Not called yet: overdue':'Due, not called yet'}
+    ev.push({at:c.started_at,k:'call',what:dir,by:c.source==='ai'?'AI agent':nm(c.agent_id),dur:+c.duration||0,
+      outcome:d?.name||(c.outcome||'Outcome not logged'),fu,fuDone,note:c.note||'',rec:!!(c.recording_path||c.recording_url),
+      detail:[d?.name||(c.outcome?c.outcome:'Outcome not logged'),c.duration?dur(c.duration):'not connected',c.note].filter(Boolean).join(' · ')})});
+  for(const x of (ai||[]))ev.push({at:x.created_at,k:'call',what:'AI call',by:'AI agent',outcome:x.outcome||x.status||'',detail:[x.outcome||x.status,x.summary||x.error].filter(Boolean).join(' · ')});
+  for(const m of (wa||[])){const out=m.direction==='out';
+    ev.push({at:m.created_at,k:'wa',what:out?'WhatsApp sent':'WhatsApp received',by:out?(m.sender_id?nm(m.sender_id):'Automatic'):(l.name||'Customer'),
+      outcome:out?(m.status==='failed'?'Failed'+(m.error?': '+m.error:''):m.status?m.status[0].toUpperCase()+m.status.slice(1):''):'',
+      detail:(m.template_name?`[${m.template_name}] `:'')+String(m.body||'').replace(/^\{"richCardDetails".*$/s,'RCS card').replace(/\s+/g,' ').slice(0,220)})}
+  for(const a of (acts||[])){
+    if(a.kind==='stage'){const d=a.data||{};ev.push({at:a.created_at,k:'stage',what:'Stage changed',by:nm(a.actor_id),detail:`${stage(d.from)?.name||d.from||'—'} → ${stage(d.to)?.name||d.to||'—'}${a.text?' · '+a.text:''}`})}
+    else if(a.kind==='assign'){const d=a.data||{};ev.push({at:a.created_at,k:'stage',what:'Assigned',by:nm(a.actor_id)||(d.auto?'Automatic':''),detail:`${d.from?nm(d.from)+' → ':''}${nm(d.to)||'—'}${d.note?' · '+d.note:''}`})}
+    else if(a.kind==='note')ev.push({at:a.created_at,k:'stage',what:'Note',by:nm(a.actor_id),detail:String(a.text||'')})}
+  return ev.sort((x,y)=>ts(y.at)-ts(x.at))}
+function histCard(l,src){
+  const ev=histEvents(l,src);S.histLead={l,ev};
+  const n=k=>ev.filter(e=>e.k===k).length,callsN=ev.filter(e=>e.k==='call').length,talk=ev.reduce((a,e)=>a+(e.dur||0),0);
+  const waOut=ev.filter(e=>e.what==='WhatsApp sent').length,waIn=ev.filter(e=>e.what==='WhatsApp received').length,fus=ev.filter(e=>e.fu).length;
+  const times=Math.max((l.enquiry_count||0)+1,n('enq'));
+  const chip=(v,t)=>`<button class="ltab${v==='all'?' on':''}" data-act="histF" data-v="${v}">${t}</button>`;
+  const ico={call:'phone',wa:'msg',enq:'leads',stage:'flag'};
+  return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Complete history</h2><span class="spacer"></span><button class="btn sm" data-act="histDl">${ic('down')}Download</button></div>
+    <p class="small muted" style="margin:6px 0 10px">${times>1?`Enquired <b>${times} times</b> · `:'Enquired once · '}${callsN} call${callsN===1?'':'s'}${talk?` (${dur(talk)} talk time)`:''} · ${waOut} WhatsApp sent, ${waIn} received · ${fus} follow-up${fus===1?'':'s'} set</p>
+    <div class="row hist-chips" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">${chip('all','All')}${chip('call','Calls')}${chip('wa','WhatsApp')}${chip('enq','Enquiries')}${chip('stage','Stages & notes')}</div>
+    <div class="tbl-wrap hist-scroll" id="histTbl" data-f="all"><table><thead><tr><th>When</th><th>What</th><th class="hide-sm">By</th><th>Details</th></tr></thead><tbody>
+    ${ev.map(e=>`<tr data-k="${e.k}"><td class="small" style="white-space:nowrap">${esc(fmtDT(e.at))}</td><td class="small" style="white-space:nowrap"><span class="hist-k ${e.k}">${ic(ico[e.k])}</span>${esc(e.what)}</td><td class="small hide-sm">${esc(e.by||'')}</td>
+      <td class="small">${esc(e.detail||'')}${e.k==='wa'&&e.outcome?` <span class="muted">· ${esc(e.outcome)}</span>`:''}${e.fu?`<div class="hist-fu">Follow-up set for ${esc(e.fu)} → <b>${esc(e.fuDone)}</b></div>`:''}${e.rec?' <span class="muted">· recording</span>':''}</td></tr>`).join('')}
+    </tbody></table></div></div>`}
+function histDownload(){const h=S.histLead;if(!h)return;const {l,ev}=h,tm=sec=>sec?{v:sec/86400,fmt:'[h]:mm:ss'}:'';
+  const kind={call:'Call',wa:'WhatsApp',enq:'Enquiry',stage:'Stage / note'};
+  saveXLSX(`history-${String(l.name||'lead').replace(/[^\w]+/g,'-').slice(0,40)}-${toDateInput(Date.now())}.xlsx`,[{name:'Lead history',rows:[
+    ['When','Type','What','By','Details','Call duration','Outcome / status','Follow-up set for','Follow-up call made'],
+    ...ev.map(e=>[fmtDT(e.at),kind[e.k]||'',e.what,e.by||'',e.k==='call'?(e.note||''):e.detail||'',e.k==='call'?tm(e.dur):'',e.outcome||'',e.fu||'',e.fuDone||''])]}])}
 function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
   $('#dw').innerHTML=`<div class="overlay" data-act="closeDw"></div><div class="drawer dw-wide" role="dialog" aria-modal="true" aria-label="Lead details">
     <button class="btn sm ghost x" data-act="closeDw" aria-label="Close">${ic('x')}</button><div id="dwHead">${loadingHTML}</div>
@@ -1340,9 +1366,10 @@ function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
 function closeDrawer(){tStop('dw');S.openLead=null;S.lead=null;$('#dw').innerHTML=''}
 async function loadDrawer(){
   const id=S.openLead;if(!id)return;
-  const [lr,cr,ar,air,wr,er]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5),
+  const [lr,cr,ar,air,wr,er,hr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5),
     sb.from('wa_messages').select('body,created_at').eq('lead_id',id).eq('direction','in').order('created_at',{ascending:false}).limit(40).then(r=>r,()=>({data:[]})),
-    sb.from('activities').select('kind,text,data,created_at',{count:'exact'}).eq('lead_id',id).in('kind',['enquiry','created']).order('created_at',{ascending:false}).limit(200).then(r=>r,()=>({data:[],count:0}))]);
+    sb.from('activities').select('kind,text,data,created_at',{count:'exact'}).eq('lead_id',id).in('kind',['enquiry','created']).order('created_at',{ascending:false}).limit(200).then(r=>r,()=>({data:[],count:0})),
+    sb.from('wa_messages').select('direction,body,template_name,status,error,created_at,sender_id').eq('lead_id',id).order('created_at',{ascending:false}).limit(300).then(r=>r,()=>({data:[]}))]);
   if(S.openLead!==id)return;
   if(lr.error)throw lr.error;const l=lr.data;if(!l){closeDrawer();toast('This lead is not available to you.');return}
   S.lead=l;nuLeadBox(l).catch(()=>{});progAsk('dw',l);scrAsk('dw',l);
@@ -1399,7 +1426,7 @@ async function loadDrawer(){
     <label class="row" style="margin-top:12px"><input type="checkbox" data-lset="dnd" ${l.dnd?'checked':''}> Do not contact: the customer asked us to stop (blocks calls, AI calls, WhatsApp and nurture)</label>
     ${l.note?`<div style="margin-top:12px"><div class="small muted">Notes</div><div style="white-space:pre-wrap">${esc(l.note)}</div></div>`:''}`;
   const items=[...cr.data.map(c=>({at:ts(c.started_at),c})),...ar.data.map(a=>({at:ts(a.created_at),a})),...air.data.map(x=>({at:ts(x.created_at),x}))].sort((a,b)=>b.at-a.at);
-  {const h=$('#dwHist');if(h)h.innerHTML=histCard(l,er.data||[],cr.data||[],Math.max(0,(er.count||0)-(er.data||[]).filter(a=>a.kind==='created').length));}
+  {const h=$('#dwHist');if(h)h.innerHTML=histCard(l,{enq:er.data||[],calls:cr.data||[],acts:ar.data||[],wa:hr.data||[],ai:air.data||[]});}
   $('#dwTl').innerHTML=items.length?`<div class="timeline">${items.map(it=>{
     if(it.c){const c=it.c,d=dispo(c.outcome);const canLog=!c.outcome&&(isMgr()||c.agent_id===S.me.id);
       return `<div class="tl ${c.connected?'call-ok':'call-no'}"><b>${c.direction==='incoming'?'Incoming':c.direction==='missed'?'Missed':c.direction==='rejected'?'Rejected':'Call'} · ${esc(d?.name||(c.outcome||'Outcome not logged'))}</b> <span class="num small">${dur(c.duration)}</span> ${srcBadge(c.source)}
@@ -1879,6 +1906,8 @@ document.addEventListener('click',async e=>{
     case'expRecvSum':closeModal();exportRecv('sum').catch(e=>toast(e.message,'err'));break;
     case'expRecvDay':closeModal();exportRecv('day').catch(e=>toast(e.message,'err'));break;
     case'expCallDay':closeModal();exportCallDay();break;
+    case'histF':{const t=$('#histTbl');if(t)t.dataset.f=v;$$('.hist-chips .ltab').forEach(x=>x.classList.toggle('on',x.dataset.v===v));break}
+    case'histDl':histDownload();break;
     case'addLead':leadModal();break;
     case'editLead':leadModal(S.openLead);break;
     case'dwStage':{const l=S.lead;if(!l||v===l.stage)break;const r=await changeStage(l,v);if(r!==false)toast('Saved');loadDrawer();break}
