@@ -156,3 +156,21 @@ update public.nurture_sequences set address = 'The President, Bangalore Nilgiri 
 select public.program_sync();   -- refreshes the Mysuru welcome's venue
 --     The 30 open Mysuru leads that got the 19 Dec RCS card with the old Hotel Golden Castle address got a
 --     "⚠ Venue changed (21 Dec)" line at the top of their note and a timeline note, for the telecallers.
+
+-- 15. (22 Dec 2026) The Trichy Solar batch is CANCELLED. Already applied. To revive it, reverse these
+--     (the old AI agent id and WhatsApp keywords are kept in the campaign's details).
+update public.campaigns set active = false,
+  details = coalesce(details, '{}'::jsonb) || jsonb_build_object('cancelled', '22 Dec 2026 – Trichy Solar batch cancelled',
+    'ai_agent_before_cancel', ai_agent_id,
+    'wa_keywords_before_cancel', (select data->'waKeywords'->>'5b3f90fc-6751-4215-b5e8-6ab4c24f3193' from public.settings where id = 1)),
+  ai_agent_id = ''                                                    -- no AI calls to Solar leads
+ where id = '5b3f90fc-6751-4215-b5e8-6ab4c24f3193';
+update public.nurture_sequences set active = false where name in ('Solar TRY', 'Payment - SPI TRY');   -- no welcome, follow-ups or QR
+update public.nurture_enrollments e set status = 'stopped', stop_reason = 'Solar Trichy batch cancelled'
+  from public.nurture_sequences s where s.id = e.sequence_id and s.name in ('Solar TRY', 'Payment - SPI TRY') and e.status = 'active';
+update public.settings set data = jsonb_set(jsonb_set(data,
+    '{autoMsg,campStages}', (data->'autoMsg'->'campStages') - '5b3f90fc-6751-4215-b5e8-6ab4c24f3193'),   -- no QR at Payment pending
+    '{waKeywords}', (data->'waKeywords') - '5b3f90fc-6751-4215-b5e8-6ab4c24f3193')                       -- "Trichy" now means Gold Appraisal Trichy
+ where id = 1;
+--     The two Solar Meta forms stay linked to the (switched-off) Solar program, so any late form lead still lands there
+--     and a telecaller can tell them the batch is cancelled.
