@@ -839,8 +839,7 @@ function convTable(rows,first){return `<div class="tbl-wrap"><table><thead><tr><
 // Conversions by program as a grid: one row per caller, one column per program (converted leads), then
 // Grand total, Leads called and Conversion %, with a Grand Total row. Program columns use the short names.
 function convPivot(prog){
-  const rank=x=>{const t=String(shortProg(x));return x==='No program'?9:/^GAC /.test(t)?0:/^GAA /.test(t)?1:/^SPI /.test(t)?2:/^GJSCI /.test(t)?3:5};
-  const progs=[...new Set(prog.map(r=>r.label))].sort((a,b)=>rank(a)-rank(b)||String(shortProg(a)).localeCompare(String(shortProg(b))));
+  const progs=progSort([...new Set(prog.map(r=>r.label))]);
   const by={};for(const r of prog){const x=by[r.agent]||(by[r.agent]={agent:r.agent,won:{},called:0,value:0});x.won[r.label]=(x.won[r.label]||0)+r.won;x.called+=r.called;x.value+=r.value||0}
   const rows=Object.values(by).map(x=>({...x,name:nameOf(x.agent),tot:progs.reduce((a,p)=>a+(x.won[p]||0),0)})).sort((a,b)=>a.name.localeCompare(b.name));
   const col=progs.map(p=>rows.reduce((a,r)=>a+(r.won[p]||0),0)),all=col.reduce((a,b)=>a+b,0),called=rows.reduce((a,r)=>a+r.called,0);
@@ -930,6 +929,17 @@ async function recvData(){
   S.repRecv={key,from,to,list,tot,news:list.filter(l=>l.isNew).length,byWho:tally(l=>l.who),bySrc:tally(l=>srcLabel(l)||'Not set'),
     byProg:tally(l=>camp(l.campaign_id)?.name||'No program'),byDay:tally(l=>toDateInput(l.recv))};
   return S.repRecv}
+// Leads received day by day, by program: rows = days, columns = programs (short names), Grand total row and column.
+function recvDayGrid(list){
+  const progs=progSort([...new Set(list.map(l=>camp(l.campaign_id)?.name||'No program'))]),days=[...new Set(list.map(l=>toDateInput(l.recv)))].sort();
+  const m={};for(const l of list){const k=toDateInput(l.recv)+'|'+(camp(l.campaign_id)?.name||'No program');m[k]=(m[k]||0)+1}
+  const rows=days.map(d=>{const v=progs.map(p=>m[d+'|'+p]||0);return {day:d,v,tot:v.reduce((a,b)=>a+b,0)}});
+  const col=progs.map((p,i)=>rows.reduce((a,r)=>a+r.v[i],0));
+  return {progs,rows,col,all:col.reduce((a,b)=>a+b,0)}}
+function recvDayTable(list){const G=recvDayGrid(list);if(!G.rows.length)return '<p class="muted small">No leads came in during these dates.</p>';
+  return `<div class="tbl-wrap"><table class="conv-pivot"><thead><tr><th>Date</th>${G.progs.map(p=>`<th class="r" title="${esc(p)}">${esc(shortProg(p))}</th>`).join('')}<th class="r">Grand total</th></tr></thead><tbody>
+  ${G.rows.map(r=>`<tr><td><b>${esc(fmtD(new Date(r.day+'T00:00').getTime()))}</b></td>${r.v.map(x=>`<td class="r num">${x||'<span class="muted">0</span>'}</td>`).join('')}<td class="r num"><b>${r.tot}</b></td></tr>`).join('')}
+  <tr class="tot"><td><b>Grand total</b></td>${G.col.map(x=>`<td class="r num"><b>${x}</b></td>`).join('')}<td class="r num"><b>${G.all}</b></td></tr></tbody></table></div>`}
 async function loadRecv(){
   const d=await recvData();const b=$('#rRecv');if(!b||d.key!==recvKey())return;const r=S.rep,t=d.tot;
   const per=`${fmtD(d.from)}${d.to-d.from>DAY?' – '+fmtD(d.to-DAY):''}`;
@@ -954,10 +964,13 @@ async function loadRecv(){
   ${waiting.length?`<div class="card"><h2>Not called yet (${waiting.length})</h2><p class="small muted" style="margin-top:-6px">Oldest first. Tap a lead to open it.</p><div class="tbl-wrap"><table><thead><tr><th>Received</th><th>Lead</th><th>Executive</th><th class="hide-sm">Program</th><th class="hide-sm">Source</th></tr></thead><tbody>
     ${waiting.slice(0,100).map(l=>`<tr class="click" data-act="lead" data-id="${l.id}"><td class="small">${esc(fmtDT(l.recv))}</td><td><b>${esc(l.name||'')}</b><div class="lead-phone">${esc(l.phone||'')}</div></td><td>${esc(l.who)}</td><td class="hide-sm small">${esc(camp(l.campaign_id)?.name||'No program')}</td><td class="hide-sm small">${esc(srcLabel(l))}</td></tr>`).join('')}</tbody></table></div></div>`:''}
   <div class="dash-grid">${small('By source',d.bySrc,'Source')}${r.camp?small('By day',days,'Day'):small('By program',d.byProg,'Program')}</div>
-  ${r.camp?'':small('By day',days,'Day')}</div>`}
+  ${r.camp?'':`<div class="card"><h2>Day by day, by program</h2><p class="small muted" style="margin-top:-6px">Leads received each day for each program: new enquiries and older leads who enquired again.</p>${recvDayTable(d.list)}</div>`}</div>`}
 async function exportRecv(kind){
   const d=await recvData(),dp=id=>S.cfg.dispositions.find(x=>x.id===id)?.name||id||'';
   const nm=`leads-received-${toDateInput(d.from)}-to-${toDateInput(d.to-DAY)}${S.rep.camp?'-'+(camp(S.rep.camp)?.name||'').replace(/[^\w]+/g,'-'):''}`;
+  if(kind==='day'){const G=recvDayGrid(d.list),dt=k=>{const [y,m,dd]=k.split('-').map(Number);return {v:new Date(Date.UTC(y,m-1,dd)),fmt:'dd-mm-yyyy'}};
+    return saveXLSX(nm+'-day-by-program.xlsx',[{name:'Day by program',sl:false,total:G.rows.length>0,rows:[['Date',...G.progs.map(shortProg),'Grand Total'],
+      ...G.rows.map(r=>[dt(r.day),...r.v,r.tot]),['Grand Total',...G.col,G.all]]}])}
   if(kind==='sum')return saveCSV(nm+'-by-executive.csv',[['Executive','Leads received','Called or spoken to','Not called yet','Following up','Interested / payment pending','Converted','Lost','Hot','Conversion %'],
     ...[...d.byWho,{...d.tot,k:'Total'}].map(x=>[x.k,x.n,x.n-x.uncalled,x.uncalled,x.follow,x.intr,x.won,x.lost,x.hot,x.n?Math.round(x.won/x.n*100):0])]);
   saveCSV(nm+'.csv',[['Executive','Received','New or repeat','Name','Phone','City','Language','Source','Program','Stage','Priority','Calls so far','Last call','Last call result','Next follow-up','Lost reason'],
@@ -1603,6 +1616,8 @@ const XL={navy:'FF1F2D4F',band:'FFF2F4F8',line:'FFD5DBE5',white:'FFFFFFFF',total
 function shortProg(v){const s=String(v??''),m=s.match(/^(.+?)\s+[-–—]\s+(.+)$/);if(!m)return v;const c=m[1].trim(),city=m[2].trim();
   const k=/^gold\s+appraisal(\s+training)?$/i.test(c)?'GAC':/^gold\s+audit\s+(and|&)\s+appraisal(\s+training)?$/i.test(c)?'GAA':/^solar\s+power\s+installation(\s+training)?$/i.test(c)?'SPI':/^gjsci\s+gac$/i.test(c)?'GJSCI GAC':'';
   return k?k+' '+city:v}
+const progRank=x=>{const t=String(shortProg(x));return x==='No program'?9:/^GAC /.test(t)?0:/^GAA /.test(t)?1:/^SPI /.test(t)?2:/^GJSCI /.test(t)?3:5};
+const progSort=list=>list.slice().sort((a,b)=>progRank(a)-progRank(b)||String(shortProg(a)).localeCompare(String(shortProg(b))));
 function xlSheetName(name){const t=String(name).replace(/\.(csv|xlsx)$/i,'').replace(/-\d{4}-\d{2}-\d{2}.*$/,'').replace(/[-_]+/g,' ').replace(/[\[\]:*?\/\\]/g,' ').trim()||'Report';return (t[0].toUpperCase()+t.slice(1)).slice(0,31)}
 // saveXLSX(name, rows) makes one sheet; saveXLSX(name, [{name, rows, sl, total}, …]) makes several.
 // rows[0] is the header row. A cell may be {v:0.25, fmt:'0%'} to set its number format.
@@ -1626,7 +1641,7 @@ function xlSheet(wb,{name,rows,sl,total}){
   const n=H.length;
   const ws=wb.addWorksheet(String(name||'Report').replace(/[\[\]:*?\/\\]/g,' ').slice(0,31),{views:[{state:'frozen',xSplit:Math.min(n,sl?2:1),ySplit:1}],
     pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}}});
-  const val=v=>v&&typeof v==='object'&&'v' in v?v.v:v,show=v=>v&&typeof v==='object'&&'v' in v?(/%/.test(v.fmt||'')?Math.round(v.v*100)+'%':String(v.v)):v;
+  const val=v=>v&&typeof v==='object'&&'v' in v?v.v:v,show=v=>v&&typeof v==='object'&&'v' in v?(v.v instanceof Date?'00-00-0000':/%/.test(v.fmt||'')?Math.round(v.v*100)+'%':String(v.v)):v;
   ws.addRow(H);B.forEach(r=>ws.addRow(r.map(val)));
   const len=v=>Math.max(0,...String(show(v)??'').split('\n').map(x=>x.length)),edge={style:'thin',color:{argb:XL.line}},box={top:edge,left:edge,bottom:edge,right:edge};
   const wrapCol=[],boldCol=1+(k=>k<0?H.findIndex(h=>/^(lead|executive|caller)$/i.test(String(h).trim())):k)(H.findIndex(h=>/^name$/i.test(String(h).trim())));
@@ -1779,6 +1794,7 @@ document.addEventListener('click',async e=>{
       <button class="li btn" style="justify-content:flex-start" data-act="expWork">${ic('clock')}Working time</button>
       <button class="li btn" style="justify-content:flex-start" data-act="expConv">${ic('flag')}Conversions</button>
       <button class="li btn" style="justify-content:flex-start" data-act="expRecvSum">${ic('leads')}Leads received – by executive</button>
+      <button class="li btn" style="justify-content:flex-start" data-act="expRecvDay">${ic('leads')}Leads received – day by day, by program</button>
       <button class="li btn" style="justify-content:flex-start" data-act="expRecv">${ic('leads')}Leads received – every lead</button></div>`);break;
     case'tcShare':{if(!S.lead)break;S.tc.share={id:S.lead.id,name:S.lead.name||S.lead.phone};closeDrawer();go('chat');break}
     case'tcPick':S.tc.ch=v;$('#tcWrap')?.classList.add('wa-open');tcList();tcThread();break;
@@ -1817,6 +1833,7 @@ document.addEventListener('click',async e=>{
     case'expConv':exportConv();break;
     case'expRecv':closeModal();exportRecv('list').catch(e=>toast(e.message,'err'));break;
     case'expRecvSum':closeModal();exportRecv('sum').catch(e=>toast(e.message,'err'));break;
+    case'expRecvDay':closeModal();exportRecv('day').catch(e=>toast(e.message,'err'));break;
     case'addLead':leadModal();break;
     case'editLead':leadModal(S.openLead);break;
     case'dwStage':{const l=S.lead;if(!l||v===l.stage)break;const r=await changeStage(l,v);if(r!==false)toast('Saved');loadDrawer();break}
