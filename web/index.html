@@ -1056,6 +1056,42 @@ th{font-size:.78rem;font-weight:500}
 @media (max-width:1650px){.lt .lead-td{min-width:240px}.lt .came-td .ci-src{max-width:115px}.lt .camp-td{min-width:96px;max-width:125px}.lt .last-td .oc{max-width:125px}.lt .last-td{min-width:100px}.lt th,.lt td{padding-inline:8px}.lt .assignee{max-width:110px}.lt .assignee .av{display:none}}
 @media (max-width:1400px){.lt .lead-td{min-width:215px}.lt .came-td{min-width:86px}}
 @media (max-width:1100px){.lt .lead-td{min-width:200px}.lt .camp-td{min-width:100px;max-width:130px}}
+/* Leads split view (owner's Option D, 22 Dec 2026) */
+.only-wide{}
+@media (max-width:1099px){.only-wide{display:none!important}}
+.lsplit{display:grid;grid-template-columns:minmax(380px,450px) minmax(0,1fr);gap:14px;align-items:start}
+.lsplit-list{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-width:0}
+.lsplit-list .bulk{flex-wrap:wrap;border-radius:0;margin:0}
+.ls-head{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);background:var(--surface2)}
+.ls-head .input{width:auto;padding:5px 8px;font-size:.8rem}
+.li-lead{display:flex;align-items:center;gap:10px;padding:11px 12px;border-bottom:1px solid var(--line);cursor:pointer;outline:none;transition:background .12s}
+.li-lead:hover{background:color-mix(in srgb,var(--accent-soft) 45%,var(--surface))}
+.li-lead:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+.li-lead.on{background:color-mix(in srgb,var(--accent-soft) 80%,var(--surface));box-shadow:inset 3px 0 0 var(--accent)}
+.li-sel{display:flex;align-items:center;padding:4px 2px;cursor:default}
+.li-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.li-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.li-top .ln{font-weight:600;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.li-sub{display:flex;align-items:center;gap:6px;font-size:.76rem;color:var(--muted);min-width:0;white-space:nowrap}
+.li-sub .pill{font-size:.7rem;padding:1px 7px}
+.li-prog{font-weight:600;color:var(--fg);overflow:hidden;text-overflow:ellipsis}
+.li-who{overflow:hidden;text-overflow:ellipsis}.li-who::before,.li-prog::before{content:"·";margin-right:6px;color:var(--muted);font-weight:400}
+.li-sub2{display:flex;align-items:center;gap:6px;font-size:.74rem;min-width:0;white-space:nowrap;overflow:hidden}
+.li-sub2 .lead-phone{font-size:.74rem}
+.li-sub2 .oc{font-size:.74rem;overflow:hidden;text-overflow:ellipsis}
+.li-sub2 .ci{margin:0}
+.li-right{flex:none;text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:62px}
+.li-prog.none{color:var(--muted);font-weight:400}
+.li-sub .pill{flex:none}
+.li-fu{font-size:.64rem;font-weight:700;padding:1px 7px;border-radius:99px}
+.li-fu.over{background:var(--danger-soft);color:var(--danger)}.li-fu.today{background:var(--warn-soft);color:var(--warn)}
+.li-fud{font-size:.76rem;white-space:nowrap}.li-fud.over{color:var(--danger)}.li-fud.today{color:var(--warn)}
+.li-calls{font-size:.7rem;color:var(--muted)}
+.lsplit-list .pager{padding:10px 12px;margin:0;justify-content:space-between}
+.lsplit-pane{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;min-width:0;container:lpane / inline-size;border-radius:14px}
+.lead-pane{padding:0 2px 24px}
+.pane-empty{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:48px 20px}
+@container lpane (max-width:900px){.lead-pane .dw-cols{grid-template-columns:1fr}.lead-pane .dw-left{position:static}}
 </style>
 </head>
 <body>

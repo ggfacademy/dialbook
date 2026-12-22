@@ -410,8 +410,21 @@ document.addEventListener('click',e=>{const m=$('#rowMenu');if(m&&!m.contains(e.
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#rowMenu')?.remove()});
 window.addEventListener('scroll',()=>$('#rowMenu')?.remove(),{passive:true});
 
+// Split view (owner's Option D, 22 Dec 2026): on screens 1100px and wider, Leads is a list on the left and the chosen
+// lead's full page on the right (the same page the drawer shows). "Table view" switches back; phones keep the list.
+const splitPref=()=>{try{return localStorage.getItem('dp_leadview')!=='table'}catch(e){return true}};
+const splitOn=()=>S.view==='leads'&&innerWidth>=1100&&splitPref();
+const paneEmpty=()=>`<div class="empty pane-empty"><div class="em-ic">${ic('leads')}</div><h3>Pick a lead</h3><p>Choose a lead on the left to see everything about it here.</p></div>`;
+function liLead(l){const fu=ts(l.next_follow_up_at),open=isOpen(l),fuCls=!fu||!open?'':fu<now()?'over':fu<endToday()?'today':'',d=dispo(l.last_outcome),pn=camp(l.campaign_id)?.name;
+  const t=ts(l.last_enquiry_at||l.created_at),fresh=!l.call_count&&open&&!l.dnd&&!l.contact_only;
+  return `<div class="li-lead${l.id===S.openLead?' on':''}" data-act="lead" data-id="${l.id}" tabindex="0" role="button" aria-label="${esc(l.name||'Lead')}">
+   ${isMgr()?`<label class="li-sel" aria-label="Select ${esc(l.name)}"><input type="checkbox" class="selOne" data-id="${l.id}" ${S.sel.has(l.id)?'checked':''}></label>`:''}${avatar(l.name)}
+   <div class="li-main"><div class="li-top"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${l.dnd?'<span class="prio-chip hot">Do not contact</span>':''}</div>
+    <div class="li-sub">${stagePill(l.stage)}<span class="li-prog${pn?'':' none'}" title="${esc(pn||'')}">${pn?esc(shortProg(pn)):'No program'}</span>${isMgr()?`<span class="li-who">${l.assigned_to?esc(nameOf(l.assigned_to)):'Unassigned'}</span>`:''}</div>
+    <div class="li-sub2"><span class="lead-phone">${esc(l.phone)}</span>${l.last_call_at?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(d?.name||(l.last_outcome?l.last_outcome:'Outcome not logged'))}</span><span class="muted">${rel(l.last_call_at)}</span>`:fresh&&t&&now()-t>30*6e4?'<b class="ci late">Not called</b>':fresh?'<b class="ci new">New</b>':'<span class="muted">Not called yet</span>'}</div></div>
+   <div class="li-right">${fu&&open?`${fuCls?`<b class="li-fu ${fuCls}">${fuCls==='over'?'Overdue':'Today'}</b>`:''}<div class="li-fud ${fuCls}">${esc(fuCls==='today'?new Date(fu).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):fmtD(fu))}</div>`:'<div class="li-fud muted">No follow-up</div>'}<div class="li-calls">${l.call_count||0} call${l.call_count===1?'':'s'}</div></div></div>`}
 V.leads={mount(){const f=S.lf;
-  return head('Leads','<span id="lcount">&nbsp;</span>',`<button class="btn" data-act="import">${ic('up')}Import</button><button class="btn" data-act="exportLeads">${ic('down')}Export</button><button class="btn primary" data-act="addLead">${ic('plus')}Add lead</button>`)+
+  return head('Leads','<span id="lcount">&nbsp;</span>',`<button class="btn only-wide" data-act="leadView" title="${splitPref()?'Show leads as a full-width table':'Show a lead list with the chosen lead beside it'}">${splitPref()?'Table view':'Split view'}</button><button class="btn" data-act="import">${ic('up')}Import</button><button class="btn" data-act="exportLeads">${ic('down')}Export</button><button class="btn primary" data-act="addLead">${ic('plus')}Add lead</button>`)+
   `<div class="toolbar flt${S.fltOpen?' open':''}${S.moreF?' more':''}"><input class="input" id="lq" type="search" placeholder="Search name, phone, city, course, notes" value="${esc(f.q)}" aria-label="Search leads"><button class="btn flt-btn" data-act="fltTog" aria-expanded="${!!S.fltOpen}">Filters${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length?` (${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length})`:''}</button>
    <select class="input${f.camp?' on':''}" id="lf-camp" aria-label="Campaign">${campOpts(f.camp,'All campaigns')}${opt('_none','No campaign',f.camp)}</select>
    ${isMgr()?`<select class="input${f.agent?' on':''}" id="lf-agent" aria-label="Assigned to">${agentOpts(f.agent,'Anyone')}${opt('_none','Unassigned',f.agent)}</select>`:''}
@@ -423,7 +436,7 @@ V.leads={mount(){const f=S.lf;
    <select class="input xf${f.lang?' on':''}" id="lf-lang" aria-label="Language">${langOpts(f.lang,'Any language')}${opt('_none','Language not set',f.lang)}</select>
    <select class="input xf${f.fu?' on':''}" id="lf-fu" aria-label="Status">${opt('','Any status',f.fu)}${opt('fresh','Never called',f.fu)}${opt('due','Follow-up due today',f.fu)}${opt('over','Follow-up overdue',f.fu)}${S.hasContacts&&isMgr()?opt('contacts','Contact list (old data), can be messaged',f.fu)+opt('all','Everything, including the contact list',f.fu):''}${opt('dnd','Do not contact',f.fu)}</select>
    <button class="btn sm ghost more-btn" data-act="moreF" aria-expanded="${!!S.moreF}">${S.moreF?'Fewer filters':'More filters'}${!S.moreF&&['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length?` (${['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length} on)`:''}</button>
-   ${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div><div id="vb">${loadingHTML}</div>`;
+   ${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div>${splitOn()?`<div class="lsplit"><div id="vb" class="lsplit-list">${loadingHTML}</div><div class="lsplit-pane" id="leadPane">${paneEmpty()}</div></div>`:`<div id="vb">${loadingHTML}</div>`}`;
 },async load(){
   const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;ltabsCount(rv);
   const so=S.lsort,sk=so.k==='came'?(S.hasEnq?'last_enquiry_at':'created_at'):so.k;
@@ -442,6 +455,14 @@ V.leads={mount(){const f=S.lf;
     <span class="spacer"></span><button class="btn sm" data-act="bkAuto">Assign by rules</button><button class="btn sm" data-act="bkDial">${ic('phone')}Call these</button>${aiReady()?`<button class="btn sm" data-act="bkAI">${ic('spark')}AI call these</button>`:''}<button class="btn sm danger" data-act="bkDel" style="background:var(--surface)">Delete</button><button class="btn sm ghost" data-act="bkClear" style="color:var(--bg)">Clear</button></div>`;
   if(!data.length){vb.innerHTML=html+`<div class="empty"><div class="em-ic">${ic('leads')}</div><h3>${count===0&&!Object.values(S.lf).some(Boolean)?'No leads yet':'No leads match these filters'}</h3><p>${isMgr()?'Import an Excel or CSV file, or add a lead by hand.':'Your manager has not assigned leads to you yet, or none match.'}</p></div>`;return}
   const all=data.every(l=>S.sel.has(l.id));const pages=Math.ceil(count/S.PS);
+  if(splitOn()&&$('#leadPane')){const so=S.lsort;
+    html+=`<div class="ls-head">${isMgr()?`<label class="li-sel"><input type="checkbox" id="selAll" aria-label="Select all on this page" ${all?'checked':''}></label>`:''}<span class="small muted">${count?from+1:0}–${Math.min(count,from+S.PS)} of ${count}</span><span class="spacer"></span>
+      <select class="input" id="lsSort" aria-label="Sort by">${[['','Recently updated'],['came','Came in'],['next_follow_up_at','Follow-up'],['last_call_at','Last call'],['name','Name'],['call_count','Calls']].map(([k,t])=>opt(k,t,so.k||'')).join('')}</select>${so.k?`<button class="btn sm ghost" data-act="lsDir" title="${so.asc?'Oldest / A first':'Newest / Z first'}" aria-label="Reverse the order">${so.asc?'↑':'↓'}</button>`:''}</div>
+      <div class="ls-items">${data.map(liLead).join('')}</div>
+      <div class="pager"><button class="btn sm" data-act="pg" data-v="-1" ${S.page?'':'disabled'}>Previous</button><span class="small muted">Page ${S.page+1} of ${pages}</span><button class="btn sm" data-act="pg" data-v="1" ${S.page+1<pages?'':'disabled'}>Next</button></div>`;
+    vb.innerHTML=html;
+    const pane=$('#leadPane');if(pane&&!pane.querySelector('#dwHead')){const keep=S.openLead&&data.some(l=>l.id===S.openLead)?S.openLead:data[0]?.id;if(keep)openLead(keep)}
+    return}
   html+=`<div class="tbl-wrap lt"><table><thead><tr>${isMgr()?`<th style="width:34px" class="sel-td"><input type="checkbox" id="selAll" aria-label="Select all on this page" ${all?'checked':''}></th>`:''}<th>${thSort('name','Lead')}</th><th>Stage</th><th class="hide-sm">${thSort('came','Came in')}</th>${isMgr()?'<th class="hide-sm">Assigned</th>':''}<th class="hide-sm">Campaign</th><th>${thSort('last_call_at','Last call')}</th><th>${thSort('next_follow_up_at','Follow-up')}</th><th class="r hide-sm hide-md" title="Calls made to or from this lead so far">${thSort('call_count','Calls')}</th><th class="r"><span class="sr-only">Actions</span></th></tr></thead><tbody>
   ${data.map(l=>{const fu=ts(l.next_follow_up_at),open=isOpen(l),d=dispo(l.last_outcome);
     const fuCls=!fu||!open?'':fu<now()?'over':fu<endToday()?'today':'';
@@ -456,6 +477,16 @@ V.leads={mount(){const f=S.lf;
   </tbody></table></div><div class="pager"><button class="btn sm" data-act="pg" data-v="-1" ${S.page?'':'disabled'}>Previous</button><span class="small muted">Page ${S.page+1} of ${pages} · showing ${count?from+1:0}–${Math.min(count,from+S.PS)} of ${count} leads</span><button class="btn sm" data-act="pg" data-v="1" ${S.page+1<pages?'':'disabled'}>Next</button><span class="spacer"></span><label class="row small" style="gap:6px"><span class="muted">Rows per page</span><select class="input" id="lPS" style="width:auto">${[50,100,250,500,1000].map(n=>opt(n,n,S.PS)).join('')}</select></label></div>`;
   vb.innerHTML=html;
 }};
+
+// Split view: switch layout when the window crosses 1100px; ↑ / ↓ move through the list, Enter opens the focused lead
+let splitRT;addEventListener('resize',()=>{clearTimeout(splitRT);splitRT=setTimeout(()=>{if(S.view!=='leads'||!S.me)return;const want=splitOn(),has=!!$('#leadPane');
+  if(want!==has){if(!want&&S.openLead&&!$('#dw')?.innerHTML){S.openLead=null;S.lead=null}render()}},250)});
+document.addEventListener('keydown',e=>{if(!splitOn()||!$('#leadPane')||$('#md')?.innerHTML||$('#dw')?.innerHTML||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='Enter'&&e.target.classList?.contains('li-lead')){e.preventDefault();openLead(e.target.dataset.id);return}
+  if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;if(e.target.closest?.('input,textarea,select,[contenteditable]'))return;
+  const ls=S.pageLeads||[];if(!ls.length)return;let i=ls.findIndex(l=>l.id===S.openLead);
+  i=e.key==='ArrowDown'?Math.min(ls.length-1,i+1):Math.max(0,i-1);e.preventDefault();openLead(ls[i].id);
+  document.querySelector(`#vb .li-lead[data-id="${ls[i].id}"]`)?.scrollIntoView({block:'nearest'})});
 
 /* FOLLOW-UPS */
 V.followups={mount(){
@@ -1357,9 +1388,9 @@ function histDownload(){const h=S.histLead;if(!h)return;const {l,ev}=h,tm=sec=>s
   saveXLSX(`history-${String(l.name||'lead').replace(/[^\w]+/g,'-').slice(0,40)}-${toDateInput(Date.now())}.xlsx`,[{name:'Lead history',rows:[
     ['When','Type','What','By','Details','Call duration','Outcome / status','Follow-up set for','Follow-up call made'],
     ...ev.map(e=>[fmtDT(e.at),kind[e.k]||'',e.what,e.by||'',e.k==='call'?(e.note||''):e.detail||'',e.k==='call'?tm(e.dur):'',e.outcome||'',e.fu||'',e.fuDone||''])]}])}
-function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
-  $('#dw').innerHTML=`<div class="overlay" data-act="closeDw"></div><div class="drawer dw-wide" role="dialog" aria-modal="true" aria-label="Lead details">
-    <button class="btn sm ghost x" data-act="closeDw" aria-label="Close">${ic('x')}</button><div id="dwHead">${loadingHTML}</div>
+function openLead(id){const pane=splitOn()?$('#leadPane'):null;
+  if(!pane)histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
+  const inner=`<div id="dwHead">${loadingHTML}</div>
     <div class="dw-cols"><aside class="dw-left"><div id="dwProf"></div><div id="dwBatch"></div></aside><div class="dw-right"><div id="dwTiles"></div><div id="dwSig"></div><div id="dwScript"></div>
     <div class="card" style="margin-top:14px"><h2>Log a call</h2><p class="small muted" style="margin-top:-6px">Calls made with the phone app are logged on their own. Use this for calls from other phones.</p>${outcomeForm('dw')}<div class="row" style="margin-top:12px"><button class="btn primary" data-act="saveCall" data-p="dw">Save call</button></div></div>
     <div class="card" style="margin-top:14px"><h2>Details</h2><div id="dwInfo"></div></div>
@@ -1367,10 +1398,14 @@ function openLead(id){histMark('dw');S.openLead=id;S.pick.dw=null;tStop('dw');
     <div id="dwHist"></div>
      <div class="card" style="margin-top:14px"><h2>Activity</h2><div class="row" style="margin:10px 0 14px;align-items:flex-start"><textarea class="input" id="dwNoteAdd" rows="2" placeholder="Add a note" style="flex:1;min-height:44px"></textarea><button class="btn" data-act="addNote">Add note</button></div><div id="dwTl"></div></div>
     <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">AI assistant</h2><span class="spacer"></span><button class="btn sm" data-act="aiAssist">${ic('spark')}Suggest next step</button></div><div id="aiOut" class="small muted" style="margin-top:8px">Reads this lead's calls, transcripts and notes and suggests what to do next, with a ready-to-send message.</div></div>
-    <div class="row" style="margin-top:14px"><button class="btn sm" data-act="leadTransfer">${ic('team')}Transfer to a colleague</button><button class="btn sm" data-act="tcShare">${ic('msg')}Share in team chat</button><button class="btn sm" data-act="sendForm">${ic('up')}Send application form</button><button class="btn sm" data-act="sendCert">${ic('send')}Send certificate sample</button><span class="spacer"></span>${isMgr()?`<button class="btn sm danger" data-act="leadDel">Delete lead</button>`:''}</div></div></div></div>`;
+    <div class="row" style="margin-top:14px"><button class="btn sm" data-act="leadTransfer">${ic('team')}Transfer to a colleague</button><button class="btn sm" data-act="tcShare">${ic('msg')}Share in team chat</button><button class="btn sm" data-act="sendForm">${ic('up')}Send application form</button><button class="btn sm" data-act="sendCert">${ic('send')}Send certificate sample</button><span class="spacer"></span>${isMgr()?`<button class="btn sm danger" data-act="leadDel">Delete lead</button>`:''}</div></div></div>`;
+  if(pane){$('#dw').innerHTML='';pane.innerHTML=`<div class="lead-pane" role="region" aria-label="Lead details">${inner}</div>`;pane.scrollTop=0;
+    $$('#vb .li-lead').forEach(x=>x.classList.toggle('on',x.dataset.id===id))}
+  else $('#dw').innerHTML=`<div class="overlay" data-act="closeDw"></div><div class="drawer dw-wide" role="dialog" aria-modal="true" aria-label="Lead details">
+    <button class="btn sm ghost x" data-act="closeDw" aria-label="Close">${ic('x')}</button>${inner}</div>`;
   loadDrawer().catch(fail);
 }
-function closeDrawer(){tStop('dw');S.openLead=null;S.lead=null;$('#dw').innerHTML=''}
+function closeDrawer(){tStop('dw');S.openLead=null;S.lead=null;$('#dw').innerHTML='';const p=$('#leadPane');if(p)p.innerHTML=paneEmpty()}
 async function loadDrawer(){
   const id=S.openLead;if(!id)return;
   const [lr,cr,ar,air,wr,er,hr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5),
@@ -1759,7 +1794,7 @@ function renderNav(){
   $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm')}<span>${esc(S.me.name||'')}</span>`:'';$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);
 }
 let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();if(v.load)v.load().catch(fail)}
-function go(v,o={}){if(v!=='settings'){S.sd=null;S.sdirty=false}if(v!=='leads')S.sel.clear();S.view=v;render();window.scrollTo(0,0);
+function go(v,o={}){if(v!=='leads'&&S.openLead&&!$('#dw')?.innerHTML){tStop('dw');S.openLead=null;S.lead=null}if(v!=='settings'){S.sd=null;S.sdirty=false}if(v!=='leads')S.sel.clear();S.view=v;render();window.scrollTo(0,0);
   // each page is a step in the browser history, so the phone's Back button goes to the previous page instead of leaving
   if(!o.back)try{const h='#'+v,st=history.state||{};if(location.hash!==h&&!st.md&&!st.dw)history.pushState({v},'',h);else history.replaceState({v},'',h)}catch(e){}}
 /* Back button: close an open window or lead first, then go to the previous page */
@@ -1968,6 +2003,8 @@ document.addEventListener('click',async e=>{
     case'campDel':arm(t,async()=>{await R(sb.from('campaigns').delete().eq('id',id));await loadBase();closeModal();toast('Campaign deleted. Its leads were kept.');render()});break;
     case'lfDates':S.lf.from='';S.lf.to='';S.page=0;S.sel.clear();render();break;
     case'ltab':{const tb=LTABS().find(x=>x[0]===v);if(!tb)break;S.lf={...S.lf,fu:'',prio:'',stage:'',scr:'',...tb[2]};S.page=0;S.sel.clear();render();break}
+    case'lsDir':{S.lsort={...S.lsort,asc:!S.lsort.asc};S.page=0;V.leads.load().catch(fail);break}
+    case'leadView':{try{localStorage.setItem('dp_leadview',splitPref()?'table':'split')}catch(er){}if(S.openLead&&!$('#dw')?.innerHTML){S.openLead=null;S.lead=null}render();break}
     case'lSort':{const so=S.lsort;S.lsort=so.k!==v?{k:v,asc:v==='name'}:so.asc===(v==='name')?{k:v,asc:!so.asc}:{k:'',asc:false};S.page=0;V.leads.load().catch(fail);break}
     case'moreF':S.moreF=!S.moreF;render();break;
     case'rowMenu':rowMenu(t,id);break;
@@ -2021,6 +2058,7 @@ document.addEventListener('change',async e=>{
   if(id==='lrP'){S.lr.p=t.value;if(t.value==='c'&&S.lr.from==null){S.lr.from=sod(now());S.lr.to=sod(now())}return lrLoad()}
   if(id==='lrFrom'||id==='lrTo'){if(!t.value)return;const v=new Date(t.value+'T00:00').getTime();if(id==='lrFrom'){S.lr.from=v;if((S.lr.to??v)<v)S.lr.to=v}else{S.lr.to=v;if((S.lr.from??v)>v)S.lr.from=v}return lrLoad()}
   if(id&&id.startsWith('lf-')){S.lf[id.slice(3)]=t.value;S.page=0;S.sel.clear();return render()}   // re-draw so the chosen filters are highlighted and "Clear all filters" shows
+  if(id==='lsSort'){const k=t.value;S.lsort={k,asc:k==='name'||k==='next_follow_up_at'};S.page=0;return V.leads.load()}
   if(id==='selAll'){(S.pageLeads||[]).forEach(l=>t.checked?S.sel.add(l.id):S.sel.delete(l.id));return V.leads.load()}
   if(t.classList.contains('selOne')){t.checked?S.sel.add(t.dataset.id):S.sel.delete(t.dataset.id);return V.leads.load()}
   if(id==='bk-agent'||id==='bk-stage'||id==='bk-camp'){const v=t.value;if(!v)return;const ids=[...S.sel];t.disabled=true;
@@ -2048,7 +2086,7 @@ document.addEventListener('change',async e=>{
   if(t.dataset.sp){const v=t.type==='checkbox'?t.checked:t.value;setPath(S.sd,t.dataset.sp,v);S.sdirty=true;const b=$('[data-act="saveSet"]');if(b)b.disabled=false}
   }catch(err){fail(err)}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if($('#md').innerHTML){closeModal();histUnmark('md')}else if(S.openLead){closeDrawer();histUnmark('dw')}}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if($('#md').innerHTML){closeModal();histUnmark('md')}else if(S.openLead&&$('#dw')?.innerHTML){closeDrawer();histUnmark('dw')}}});
 let dragId=null;
 document.addEventListener('dragstart',e=>{const c=e.target.closest&&e.target.closest('.kcard');if(!c)return;dragId=c.dataset.id;try{e.dataTransfer.setData('text/plain',dragId);e.dataTransfer.effectAllowed='move'}catch(_){}});
 document.addEventListener('dragover',e=>{const c=e.target.closest&&e.target.closest('.col[data-stage]');if(!c||!dragId)return;e.preventDefault();$$('.col.over').forEach(x=>x!==c&&x.classList.remove('over'));c.classList.add('over')});
