@@ -412,7 +412,7 @@ window.addEventListener('scroll',()=>$('#rowMenu')?.remove(),{passive:true});
 
 // Split view (owner's Option D, 22 Dec 2026): on screens 1100px and wider, Leads is a list on the left and the chosen
 // lead's full page on the right (the same page the drawer shows). "Table view" switches back; phones keep the list.
-const splitPref=()=>{try{return localStorage.getItem('dp_leadview')!=='table'}catch(e){return true}};
+const splitPref=()=>{try{return localStorage.getItem('dp_leadview')==='split'}catch(e){return false}};
 const splitOn=()=>S.view==='leads'&&innerWidth>=1100&&splitPref();
 const paneEmpty=()=>`<div class="empty pane-empty"><div class="em-ic">${ic('leads')}</div><h3>Pick a lead</h3><p>Choose a lead on the left to see everything about it here.</p></div>`;
 function liLead(l){const fu=ts(l.next_follow_up_at),open=isOpen(l),fuCls=!fu||!open?'':fu<now()?'over':fu<endToday()?'today':'',pn=camp(l.campaign_id)?.name;
@@ -422,6 +422,30 @@ function liLead(l){const fu=ts(l.next_follow_up_at),open=isOpen(l),fuCls=!fu||!o
    <div class="li-main"><div class="li-top"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${l.dnd?'<span class="prio-chip hot">Do not contact</span>':''}</div>
     <div class="li-sub"><span class="li-prog${pn?'':' none'}" title="${esc(pn||'')}">${pn?esc(shortProg(pn)):'No program'}</span>${isMgr()?`<span class="li-who">${l.assigned_to?esc(nameOf(l.assigned_to)):'Unassigned'}</span>`:''}</div></div>
    <div class="li-right">${fu&&open?`${fuCls?`<span class="li-fu ${fuCls}">${fuCls==='over'?'Overdue':'Today'}</span>`:''}<div class="li-fud">${esc(fmtD(fu))}</div>`:'<div class="li-fud muted">No follow-up</div>'}</div></div>`}
+// Option B: one line per lead. Phone, city and tags also show when you hover over the name.
+const pagerHTML=(count,from,pages)=>`<div class="pager"><button class="btn sm" data-act="pg" data-v="-1" ${S.page?'':'disabled'}>Previous</button><span class="small muted">Page ${S.page+1} of ${pages} · showing ${count?from+1:0}–${Math.min(count,from+S.PS)} of ${count} leads</span><button class="btn sm" data-act="pg" data-v="1" ${S.page+1<pages?'':'disabled'}>Next</button><span class="spacer"></span><label class="row small" style="gap:6px"><span class="muted">Rows per page</span><select class="input" id="lPS" style="width:auto">${[50,100,250,500,1000].map(n=>opt(n,n,S.PS)).join('')}</select></label></div>`;
+const fmtPh=p=>{const m=String(p||'').replace(/\s+/g,'').match(/^\+91(\d{5})(\d{5})$/);return m?`+91 ${m[1]} ${m[2]}`:String(p||'')};
+const scrDots=l=>{const dd=SCR_D[l.screen_dates],ff=SCR_F[l.screen_fee];return `<span class="b-dots" title="${esc((dd?dd[1]:'Dates: not asked')+' · '+(ff?ff[1]:'Fee: not asked'))}"><i class="${dd?dd[0]:''}"></i><i class="${ff?ff[0]:''}"></i></span>`};
+const leadsB=()=>innerWidth>760;
+function leadHeadB(all){return `<tr>${isMgr()?`<th class="sel-td"><input type="checkbox" id="selAll" aria-label="Select all on this page" ${all?'checked':''}></th>`:''}<th class="b-lead">${thSort('name','Lead')}</th><th class="b-ph">Phone</th><th class="b-lang" title="Language, then the form answers: dates · fee">Lang · Form</th><th>Stage</th><th class="b-prog">Program</th><th class="b-came">${thSort('came','Came in')}</th>${isMgr()?'<th class="b-who">Assigned</th>':''}<th class="b-last">${thSort('last_call_at','Last call')}</th><th class="b-fu">${thSort('next_follow_up_at','Follow-up')}</th><th class="r b-calls" title="Calls made to or from this lead so far">${thSort('call_count','Calls')}</th><th class="r"><span class="sr-only">Actions</span></th></tr>`}
+function leadRowB(l){const fu=ts(l.next_follow_up_at),open=isOpen(l),d=dispo(l.last_outcome),pn=camp(l.campaign_id)?.name;
+  const fuCls=!fu||!open?'':fu<now()?'over':fu<endToday()?'today':'';
+  const t=ts(l.last_enquiry_at||l.created_at),age=t?now()-t:0,flag=t&&!l.call_count&&open&&!l.dnd&&!l.contact_only?(age>30*6e4?'<b class="ci late">Not called</b>':'<b class="ci new">New</b>'):'';
+  const tags=[l.contact_only?'Contact list':'',...(l.tags||[])].filter(Boolean),src=l.source?srcNice(srcLabel(l)):'';
+  const tip=[l.name,fmtPh(l.phone),l.city,l.language,...tags].filter(Boolean).join(' · ');
+  const oc=l.last_call_at?(d?.name||l.last_outcome||'Outcome not logged'):'';
+  return `<tr class="click" data-act="lead" data-id="${l.id}">${isMgr()?`<td class="sel-td"><input type="checkbox" class="selOne" data-id="${l.id}" aria-label="Select ${esc(l.name)}" ${S.sel.has(l.id)?'checked':''}></td>`:''}
+   <td class="b-lead" title="${esc(tip)}"><div class="b-lc">${avatar(l.name)}<span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${l.dnd?'<span class="prio-chip hot">Do not contact</span>':''}${tags.length?`<span class="b-tag">${tags.length} tag${tags.length>1?'s':''}</span>`:''}</div></td>
+   <td class="b-ph">${esc(fmtPh(l.phone))}</td>
+   <td class="b-lang">${l.language?esc(l.language):'<span class="muted">—</span>'}${scrDots(l)}</td>
+   <td class="b-st">${stagePill(l.stage)}</td>
+   <td class="b-prog" title="${esc(pn||'')}"><div class="cut">${pn?esc(shortProg(pn)):'<span class="muted">—</span>'}</div></td>
+   <td class="b-came" title="${esc(t?fmtDT(t):'')}${src?' · '+esc(srcLabel(l)):''}"><div class="cut">${t?`${flag}<span class="${flag&&age>30*6e4?'ci-late':''}">${esc(rel(t))}</span>${src?`<span class="b-src"> · ${esc(src)}</span>`:''}`:'<span class="muted">—</span>'}</div></td>
+   ${isMgr()?`<td class="b-who" title="${esc(l.assigned_to?nameOf(l.assigned_to):'Unassigned')}"><div class="cut">${l.assigned_to?esc(nameOf(l.assigned_to)):'<span class="muted">Unassigned</span>'}</div></td>`:''}
+   <td class="b-last" title="${esc(oc?oc+' · '+fmtDT(l.last_call_at):'Not called yet')} · ${l.call_count||0} call${l.call_count===1?'':'s'}"><div class="cut">${oc?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(oc)}</span><span class="muted"> · ${esc(rel(l.last_call_at))}</span>`:'<span class="muted">Not called yet</span>'}</div></td>
+   <td class="b-fu">${fu&&open?`<span class="b-fud ${fuCls}" title="${fuCls==='over'?'Overdue':fuCls==='today'?'Today':'Next follow-up'}">${esc(fmtDT(fu))}</span>`:'<span class="muted">—</span>'}</td>
+   <td class="r num b-calls${l.call_count?'':' zero'}">${l.call_count||0}</td>
+   <td class="r acts-td"><div class="row-acts"><button class="btn rm-btn" data-act="rowMenu" data-id="${l.id}" title="Quick actions" aria-label="Quick actions for ${esc(l.name)}" aria-haspopup="menu">⋮</button>${l.dnd?'':`<a class="btn call" href="tel:${esc(normPhone(l.phone))}" title="Call ${esc(l.name)}" aria-label="Call ${esc(l.name)}">${ic('phone')}</a><button class="btn wa" data-act="waOpen" data-id="${l.id}" title="Company WhatsApp" aria-label="WhatsApp ${esc(l.name)}">${ic('msg')}</button>`}</div></td></tr>`}
 V.leads={mount(){const f=S.lf;
   return head('Leads','<span id="lcount">&nbsp;</span>',`<button class="btn only-wide" data-act="leadView" title="${splitPref()?'Show leads as a full-width table':'Show a lead list with the chosen lead beside it'}">${splitPref()?'Table view':'Split view'}</button><button class="btn" data-act="import">${ic('up')}Import</button><button class="btn" data-act="exportLeads">${ic('down')}Export</button><button class="btn primary" data-act="addLead">${ic('plus')}Add lead</button>`)+
   `<div class="toolbar flt${S.fltOpen?' open':''}${S.moreF?' more':''}"><input class="input" id="lq" type="search" placeholder="Search name, phone, city, course, notes" value="${esc(f.q)}" aria-label="Search leads"><button class="btn flt-btn" data-act="fltTog" aria-expanded="${!!S.fltOpen}">Filters${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length?` (${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length})`:''}</button>
@@ -462,6 +486,8 @@ V.leads={mount(){const f=S.lf;
     vb.innerHTML=html;
     const pane=$('#leadPane');if(pane&&!pane.querySelector('#dwHead')){const keep=S.openLead&&data.some(l=>l.id===S.openLead)?S.openLead:data[0]?.id;if(keep)openLead(keep)}
     return}
+  if(leadsB()){html+=`<div class="tbl-wrap ltb"><table><thead>${leadHeadB(all)}</thead><tbody>${data.map(leadRowB).join('')}</tbody></table></div>
+    <p class="b-legend">Form answers show as two dots after the language (dates · fee): green yes, amber next batch or discuss, red no; hover shows the words. Follow-ups in red are overdue, in amber due today. Hover over a name for phone, city and tags.</p>`+pagerHTML(count,from,pages);vb.innerHTML=html;return}
   html+=`<div class="tbl-wrap lt"><table><thead><tr>${isMgr()?`<th style="width:34px" class="sel-td"><input type="checkbox" id="selAll" aria-label="Select all on this page" ${all?'checked':''}></th>`:''}<th>${thSort('name','Lead')}</th><th>Stage</th><th class="hide-sm">${thSort('came','Came in')}</th>${isMgr()?'<th class="hide-sm">Assigned</th>':''}<th class="hide-sm">Campaign</th><th>${thSort('last_call_at','Last call')}</th><th>${thSort('next_follow_up_at','Follow-up')}</th><th class="r hide-sm hide-md" title="Calls made to or from this lead so far">${thSort('call_count','Calls')}</th><th class="r"><span class="sr-only">Actions</span></th></tr></thead><tbody>
   ${data.map(l=>{const fu=ts(l.next_follow_up_at),open=isOpen(l),d=dispo(l.last_outcome);
     const fuCls=!fu||!open?'':fu<now()?'over':fu<endToday()?'today':'';
@@ -473,13 +499,14 @@ V.leads={mount(){const f=S.lf;
    <td class="st-td">${stagePill(l.stage)}</td><td class="hide-sm came-td">${cameIn(l)}</td>${isMgr()?`<td class="hide-sm"><span class="assignee">${l.assigned_to?avatar(nameOf(l.assigned_to),'xs'):''}<span>${l.assigned_to?esc(nameOf(l.assigned_to)):'<span class="muted">Unassigned</span>'}</span></span></td>`:''}<td class="hide-sm camp-td">${campCell(camp(l.campaign_id)?.name)}</td>
    <td class="small hide-sm last-td">${l.last_call_at?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(d?.name||(l.last_outcome?l.last_outcome:'Outcome not logged'))}</span><div class="muted">${rel(l.last_call_at)}</div>`:'<span class="muted">Not called yet</span>'}</td>
    <td class="small fu-td">${fu&&open?`<span class="fu ${fuCls}">${fuCls==='over'?'<b>Overdue</b>':fuCls==='today'?'<b>Today</b>':'<span class="sm-only">Follow-up </span>'}<span class="fu-d">${esc(fuCls==='today'?new Date(fu).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):fmtDT(fu))}</span></span>`:'<span class="muted hide-sm">—</span>'}</td><td class="r num hide-sm hide-md calls-td${l.call_count?'':' zero'}">${l.call_count||0}</td><td class="r acts-td"><div class="row-acts"><button class="btn rm-btn" data-act="rowMenu" data-id="${l.id}" title="Quick actions" aria-label="Quick actions for ${esc(l.name)}" aria-haspopup="menu">⋮</button>${l.dnd?'':`<a class="btn call" href="tel:${esc(normPhone(l.phone))}" title="Call ${esc(l.name)}" aria-label="Call ${esc(l.name)}">${ic('phone')}</a><button class="btn wa" data-act="waOpen" data-id="${l.id}" title="Company WhatsApp" aria-label="WhatsApp ${esc(l.name)}">${ic('msg')}</button>`}</div></td></tr>`}).join('')}
-  </tbody></table></div><div class="pager"><button class="btn sm" data-act="pg" data-v="-1" ${S.page?'':'disabled'}>Previous</button><span class="small muted">Page ${S.page+1} of ${pages} · showing ${count?from+1:0}–${Math.min(count,from+S.PS)} of ${count} leads</span><button class="btn sm" data-act="pg" data-v="1" ${S.page+1<pages?'':'disabled'}>Next</button><span class="spacer"></span><label class="row small" style="gap:6px"><span class="muted">Rows per page</span><select class="input" id="lPS" style="width:auto">${[50,100,250,500,1000].map(n=>opt(n,n,S.PS)).join('')}</select></label></div>`;
+  </tbody></table></div>`+pagerHTML(count,from,pages);
   vb.innerHTML=html;
 }};
 
 // Split view: switch layout when the window crosses 1100px; ↑ / ↓ move through the list, Enter opens the focused lead
 let splitRT;addEventListener('resize',()=>{clearTimeout(splitRT);splitRT=setTimeout(()=>{if(S.view!=='leads'||!S.me)return;const want=splitOn(),has=!!$('#leadPane');
-  if(want!==has){if(!want&&S.openLead&&!$('#dw')?.innerHTML){S.openLead=null;S.lead=null}render()}},250)});
+  if(want!==has){if(!want&&S.openLead&&!$('#dw')?.innerHTML){S.openLead=null;S.lead=null}render();return}
+  if(!has&&$('#vb')&&(!!$('#vb .ltb'))!==leadsB()&&$('#vb table'))V.leads.load()},250)});
 document.addEventListener('keydown',e=>{if(!splitOn()||!$('#leadPane')||$('#md')?.innerHTML||$('#dw')?.innerHTML||e.altKey||e.ctrlKey||e.metaKey)return;
   if(e.key==='Enter'&&e.target.classList?.contains('li-lead')){e.preventDefault();openLead(e.target.dataset.id);return}
   if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;if(e.target.closest?.('input,textarea,select,[contenteditable]'))return;
@@ -1344,7 +1371,7 @@ const progMissing=o=>{const d=dispo(o.outcome);if(!o.askProg||!d?.connected||d.s
 async function saveProg(leadId,o){if(o.camp&&o.camp!=='_unsure')await rpc('set_lead_program',{p_lead:leadId,p_campaign:o.camp})}
 
 // A number that came in more than once: "3× enquired" chip in the lists, and the Enquiry and call history card on the lead page.
-const enqChip=l=>l&&l.enquiry_count>0?`<span class="prio-chip enq" title="This number enquired ${l.enquiry_count+1} times">${l.enquiry_count+1}× enquired</span>`:'';
+const enqChip=l=>l&&l.enquiry_count>0?`<span class="prio-chip enq" title="This number enquired ${l.enquiry_count+1} times">${l.enquiry_count+1}×<span class="enq-w"> enquired</span></span>`:'';
 // Complete history on the lead page: every enquiry, call (with follow-up kept or not), WhatsApp message, stage change,
 // transfer and note in one timeline, newest first, with filters and an Excel download.
 function histEvents(l,{enq,calls,acts,wa,ai}){
