@@ -813,6 +813,18 @@ function workDays(calls){const g={};for(const c of calls){const st=ts(c.started_
   return Object.values(g).map(d=>{d.list.sort((a,b)=>a[0]-b[0]);const first=d.list[0][0];let end=first,talk=0,idle=0,longest=0,breaks=0;
     for(const [st,en] of d.list){const gap=Math.max(0,st-end)/1000;idle+=gap;if(gap>longest)longest=gap;if(gap>=BREAK_SECS)breaks++;talk+=(en-st)/1000;if(en>end)end=en}
     return {agent:d.agent,day:d.day,first,last:end,calls:d.list.length,talk,idle,longest,breaks,span:(end-first)/1000}}).sort((a,b)=>b.day-a.day||nameOf(a.agent).localeCompare(nameOf(b.agent)))}
+// Calls day by day, by executive: rows = days, columns = callers, Grand total row and column (phone-app and logged calls, no AI calls).
+function callDayGrid(work){const ags=[...new Set(work.map(d=>d.agent))].sort((a,b)=>nameOf(a).localeCompare(nameOf(b))),days=[...new Set(work.map(d=>d.day))].sort((a,b)=>a-b);
+  const m={};for(const d of work){const k=d.day+'|'+d.agent;m[k]=(m[k]||0)+d.calls}
+  const rows=days.map(day=>{const v=ags.map(a=>m[day+'|'+a]||0);return {day,v,tot:v.reduce((x,y)=>x+y,0)}});
+  const col=ags.map((a,i)=>rows.reduce((x,r)=>x+r.v[i],0));return {ags,rows,col,all:col.reduce((x,y)=>x+y,0)}}
+function callDayTable(work){const G=callDayGrid(work||[]);if(!G.rows.length)return '<p class="muted small">No calls in this range.</p>';
+  return `<div class="tbl-wrap"><table class="conv-pivot"><thead><tr><th>Date</th>${G.ags.map(a=>`<th class="r">${esc(nameOf(a))}</th>`).join('')}<th class="r">Grand total</th></tr></thead><tbody>
+  ${G.rows.map(r=>`<tr><td><b>${esc(fmtD(r.day))}</b></td>${r.v.map(x=>`<td class="r num">${x||'<span class="muted">0</span>'}</td>`).join('')}<td class="r num"><b>${r.tot}</b></td></tr>`).join('')}
+  <tr class="tot"><td><b>Grand total</b></td>${G.col.map(x=>`<td class="r num"><b>${x}</b></td>`).join('')}<td class="r num"><b>${G.all}</b></td></tr></tbody></table></div>`}
+function exportCallDay(){const w=S.repWork;if(!w)return;const G=callDayGrid(w),dt=t=>{const [y,m,d]=toDateInput(t).split('-').map(Number);return {v:new Date(Date.UTC(y,m-1,d)),fmt:'dd-mm-yyyy'}};
+  saveXLSX(`calls-day-by-executive-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.xlsx`,[{name:'Calls by day',sl:false,total:G.rows.length>0,
+    rows:[['Date',...G.ags.map(nameOf),'Grand Total'],...G.rows.map(r=>[dt(r.day),...r.v,r.tot]),['Grand Total',...G.col,G.all]]}])}
 function exportWork(){const w=S.repWork;if(!w)return;saveCSV(`working-time-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.csv`,[['Date','Caller','First call','Last call ended','Calls','Talk time (min)','Idle time (min)','Idle %','Longest gap (min)','Breaks of 15 min+'],...w.map(d=>[toDateInput(d.day),nameOf(d.agent),fmtTm(d.first),fmtTm(d.last),d.calls,Math.round(d.talk/60),Math.round(d.idle/60),d.span?Math.round(d.idle/d.span*100):0,Math.round(d.longest/60),d.breaks])])}
 
 /* CONVERSIONS: per caller by month and by program (campaign). A conversion is a lead moved to the "won" stage,
@@ -900,6 +912,7 @@ V.reports={mount(){const r=S.rep;
   <div class="card" data-tab="work"><h2>Working time</h2><p class="small muted">Per caller per day, from their phone-app and logged calls (all campaigns). Idle time is the time between the end of one call and the start of the next; a gap of 15 minutes or more counts as a break.</p><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Caller</th><th class="r">First call</th><th class="r">Last call ended</th><th class="r">Calls</th><th class="r">Talk time</th><th class="r">Idle time</th><th class="r">Idle %</th><th class="r hide-sm">Longest gap</th><th class="r hide-sm">Breaks</th></tr></thead><tbody>
   ${work.slice(0,150).map(d=>`<tr><td class="small">${esc(fmtD(d.day))}</td><td><b>${esc(nameOf(d.agent))}</b></td><td class="r num">${esc(fmtTm(d.first))}</td><td class="r num">${esc(fmtTm(d.last))}</td><td class="r num">${d.calls}</td><td class="r num">${dur(d.talk)}</td><td class="r num">${dur(d.idle)}</td><td class="r num">${pct(d.span?d.idle/d.span:0)}</td><td class="r num hide-sm">${dur(d.longest)}</td><td class="r num hide-sm">${d.breaks}</td></tr>`).join('')||'<tr><td colspan="10" class="muted">No calls in this range.</td></tr>'}</tbody></table></div>${work.length>150?'<p class="small muted">Showing the latest 150 rows. Download the Working time CSV for all of them.</p>':''}</div>
   ${isMgr()?'<div class="card" data-tab="work" id="rTransfers"><h2>Lead transfers</h2><p class="small muted">Loading…</p></div>':''}
+  <div class="card" data-tab="log"><h2>Calls day by day, by executive</h2><p class="small muted" style="margin-top:-6px">Calls each person made each day, from the phone app and calls logged by hand, all programs. AI calls are not included.</p>${callDayTable(work)}</div>
   <div class="card" data-tab="log"><h2>Call outcomes</h2><div class="tbl-wrap"><table><thead><tr><th>Outcome</th><th class="r">Calls</th><th class="r">Share</th></tr></thead><tbody>${[...S.cfg.dispositions,{id:'_none',name:'Outcome not logged yet'}].map(d=>{const n=st.outcomes?.[d.id]||0;return `<tr><td>${esc(d.name)}</td><td class="r num">${n}</td><td class="r num">${t.n?pct(n/t.n):'0%'}</td></tr>`}).join('')}</tbody></table></div></div>
   <div class="card" data-tab="log"><h2>Call log</h2><div class="tbl-wrap"><table><thead><tr><th>When</th><th>Lead</th><th class="hide-sm">Caller</th><th>Outcome</th><th class="r">Duration</th><th class="hide-sm">Recording</th></tr></thead><tbody>${cl.data.map(c=>`<tr class="click" data-act="lead" data-id="${c.lead_id}"><td class="small">${esc(fmtDT(c.started_at))}<div>${srcBadge(c.source)}</div></td><td><b>${esc(c.lead?.name||'')}</b><div class="lead-phone">${esc(c.lead?.phone||'')}</div></td><td class="hide-sm">${esc(callerOf(c))}</td><td class="small">${esc(dispo(c.outcome)?.name||(c.outcome?c.outcome:'Not logged'))}${c.note?`<div class="muted">${esc(c.note.slice(0,70))}</div>`:''}</td><td class="r num">${dur(c.duration)}</td><td class="hide-sm small">${c.recording_path||c.recording_url?'Yes':'<span class="muted">—</span>'}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">No calls in this range.</td></tr>'}</tbody></table></div>${cl.data.length>=200?'<p class="small muted">Showing the latest 200 calls. Download the CSV for all of them.</p>':''}</div></div>`;
   loadSpeed(from,to,isMgr()?(r.agent||null):S.me.id).catch(e=>{const b=$('#rSpeed');if(b)b.innerHTML='<h2>Speed to lead</h2><p class="small muted">'+(/speed_to_lead|function/i.test(e.message)?'Run supabase/conversion.sql in Supabase to see this report.':esc(e.message))+'</p>'});
@@ -1795,6 +1808,7 @@ document.addEventListener('click',async e=>{
       <button class="li btn" style="justify-content:flex-start" data-act="expConv">${ic('flag')}Conversions</button>
       <button class="li btn" style="justify-content:flex-start" data-act="expRecvSum">${ic('leads')}Leads received – by executive</button>
       <button class="li btn" style="justify-content:flex-start" data-act="expRecvDay">${ic('leads')}Leads received – day by day, by program</button>
+      <button class="li btn" style="justify-content:flex-start" data-act="expCallDay">${ic('phone')}Calls – day by day, by executive</button>
       <button class="li btn" style="justify-content:flex-start" data-act="expRecv">${ic('leads')}Leads received – every lead</button></div>`);break;
     case'tcShare':{if(!S.lead)break;S.tc.share={id:S.lead.id,name:S.lead.name||S.lead.phone};closeDrawer();go('chat');break}
     case'tcPick':S.tc.ch=v;$('#tcWrap')?.classList.add('wa-open');tcList();tcThread();break;
@@ -1834,6 +1848,7 @@ document.addEventListener('click',async e=>{
     case'expRecv':closeModal();exportRecv('list').catch(e=>toast(e.message,'err'));break;
     case'expRecvSum':closeModal();exportRecv('sum').catch(e=>toast(e.message,'err'));break;
     case'expRecvDay':closeModal();exportRecv('day').catch(e=>toast(e.message,'err'));break;
+    case'expCallDay':closeModal();exportCallDay();break;
     case'addLead':leadModal();break;
     case'editLead':leadModal(S.openLead);break;
     case'dwStage':{const l=S.lead;if(!l||v===l.stage)break;const r=await changeStage(l,v);if(r!==false)toast('Saved');loadDrawer();break}
