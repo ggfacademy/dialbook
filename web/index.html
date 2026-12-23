@@ -8,7 +8,7 @@
 <title>Dialbook Pro</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 /* Colours: Global Gold Foundation navy and gold. Layout: fixed navy rail on desktop, bottom tab bar on phones; content is a single scrolling work surface. */
 :root{
@@ -1189,6 +1189,198 @@ th{font-size:.78rem;font-weight:500}
 .lead-pane{padding:0 2px 24px}
 .pane-empty{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:48px 20px}
 @container lpane (max-width:900px){.lead-pane .dw-cols{grid-template-columns:1fr}.lead-pane .dw-left{position:static}}
+
+/* Ledger look (23 Dec 2026, chosen by the owner from three samples): warm paper, ink, and the foundation's gold.
+   Quiet surfaces and hairlines; one accent (the gold); figures and dates in IBM Plex Mono like an account book.
+   Colour is kept for meaning only: red = overdue / error, green = call, gold = converted / connected.
+   --l-* hold the palette (light here, dark below); the block after maps them onto the app's own variables. */
+:root{
+  --l-bg:#f6f4ef; --l-surface:#fffefb; --l-surface2:#f1eee7; --l-surface3:#e9e5dc; --l-side:#fbfaf6; --l-nav-on:#efebe2;
+  --l-line:rgba(35,32,28,.10); --l-line-strong:rgba(35,32,28,.18);
+  --l-fg:#23201c; --l-fg2:#4d4841; --l-muted:#6e685f;
+  --l-accent:#8c6418; --l-accent-fg:#ffffff; --l-accent-soft:#f3ead6; --l-accent-ink:#7a5512;
+  --l-primary:#23201c; --l-primary-fg:#fffefb; --l-primary-hover:#3a3631;
+  --l-call:#2f6e45; --l-danger:#a8321f; --l-danger-soft:#f7e9e5; --l-warn:#8c6418;
+  --l-chart-a:#23201c; --l-chart-b:#b8862b; --l-bar-quiet:#c9c2b5; --l-bar-faint:#e6e1d7;
+  --l-shadow:0 1px 2px rgba(35,32,28,.05),0 8px 24px rgba(35,32,28,.08);
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --l-bg:#151412; --l-surface:#1d1b18; --l-surface2:#262320; --l-surface3:#2f2b27; --l-side:#191715; --l-nav-on:#2a2622;
+  --l-line:rgba(255,248,235,.09); --l-line-strong:rgba(255,248,235,.17);
+  --l-fg:#eeeae2; --l-fg2:#c7c0b4; --l-muted:#9d968b;
+  --l-accent:#d4a443; --l-accent-fg:#1c1a17; --l-accent-soft:#3a2f1a; --l-accent-ink:#e0b55c;
+  --l-primary:#eeeae2; --l-primary-fg:#1c1a17; --l-primary-hover:#ffffff;
+  --l-call:#7cc493; --l-danger:#ec8a78; --l-danger-soft:#3c221d; --l-warn:#e0b55c;
+  --l-chart-a:#eeeae2; --l-chart-b:#d4a443; --l-bar-quiet:#5c564d; --l-bar-faint:#38332d;
+  --l-shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35)}}
+:root[data-theme="dark"]{
+  --l-bg:#151412; --l-surface:#1d1b18; --l-surface2:#262320; --l-surface3:#2f2b27; --l-side:#191715; --l-nav-on:#2a2622;
+  --l-line:rgba(255,248,235,.09); --l-line-strong:rgba(255,248,235,.17);
+  --l-fg:#eeeae2; --l-fg2:#c7c0b4; --l-muted:#9d968b;
+  --l-accent:#d4a443; --l-accent-fg:#1c1a17; --l-accent-soft:#3a2f1a; --l-accent-ink:#e0b55c;
+  --l-primary:#eeeae2; --l-primary-fg:#1c1a17; --l-primary-hover:#ffffff;
+  --l-call:#7cc493; --l-danger:#ec8a78; --l-danger-soft:#3c221d; --l-warn:#e0b55c;
+  --l-chart-a:#eeeae2; --l-chart-b:#d4a443; --l-bar-quiet:#5c564d; --l-bar-faint:#38332d;
+  --l-shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35)}
+/* html:root:root outranks every earlier light and dark :root block */
+html:root:root{
+  --bg:var(--l-bg); --surface:var(--l-surface); --surface2:var(--l-surface2); --line:var(--l-line);
+  --fg:var(--l-fg); --ink:var(--l-fg); --muted:var(--l-muted);
+  --accent:var(--l-accent); --accent-fg:var(--l-accent-fg); --accent-soft:var(--l-accent-soft); --gold:var(--l-accent); --gold-hi:var(--l-chart-b);
+  --grad:var(--l-primary); --grad-shadow:none; --soft-on:var(--l-surface2); --soft-on-fg:var(--l-fg); --soft-on-line:var(--l-line);
+  --call:var(--l-call); --call-soft:var(--l-surface2); --danger:var(--l-danger); --danger-soft:var(--l-danger-soft); --warn:var(--l-warn); --warn-soft:var(--l-surface2); --hot:var(--l-danger);
+  --side:var(--l-side); --side-2:var(--l-side); --side-fg:var(--l-fg2); --side-hi:var(--l-fg); --side-line:var(--l-line); --side-mute:var(--l-muted);
+  --nav-on-bg:var(--l-nav-on); --nav-on-fg:var(--l-fg); --nav-on-bar:var(--l-accent-ink);
+  --brand-1:var(--l-fg); --brand-2:var(--l-fg); --brand-fg:var(--l-surface);
+  --hero-1:var(--l-surface); --hero-2:var(--l-surface); --hero-3:var(--l-surface); --hero-line:var(--l-line); --hero-fg:var(--l-fg); --hero-sub:var(--l-muted);
+  --hero-glow:transparent; --hero-btn:var(--l-surface); --hero-btn-line:var(--l-line-strong); --hero-on:var(--l-primary); --hero-on-fg:var(--l-primary-fg);
+  --ring-track:var(--l-surface2); --ring-a:var(--l-chart-a); --ring-b:var(--l-chart-b); --ring-ok:var(--l-call);
+  /* charts: calls in ink, connected in gold; outcomes: connected = gold, not connected = grey */
+  --c-blue:var(--l-chart-a); --c-blue2:var(--l-chart-a); --c-green:var(--l-chart-b); --c-green-d:var(--l-chart-b); --c-orange:var(--l-bar-quiet); --c-grey:var(--l-bar-faint); --c-maroon:var(--l-fg2); --c-slate:var(--l-fg2);
+  /* stage colours: muted, only ever shown as a small dot */
+  --s1:var(--l-muted); --s2:#5a7fa8; --s3:#4f8a64; --s4:#a8762a; --s5:#8a6aa8; --s6:#4f8a86; --s7:#b0564e; --s8:var(--l-muted);
+  --sa-next:var(--l-surface2); --sa-next-fg:var(--l-fg2); --sa-won:var(--l-accent-soft); --sa-won-fg:var(--l-accent-ink); --sa-lost:var(--l-surface2); --sa-lost-fg:var(--l-muted);
+  --f-body:"IBM Plex Sans","Segoe UI",system-ui,-apple-system,sans-serif; --f-display:var(--f-body); --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace; --f-code:var(--f-mono);
+  --r:8px; --shadow:none; --shadow-hi:var(--l-shadow);
+}
+body{font-family:var(--f-body);background:var(--l-bg);color:var(--l-fg)}
+h1{font-weight:500;letter-spacing:-.01em;color:var(--l-fg)}
+h2,h3{font-weight:500}
+b,strong{font-weight:600}
+.card{border-radius:8px;border:1px solid var(--l-line);box-shadow:none}
+.btn{border-radius:6px;font-weight:500;box-shadow:none}
+.input,select.input,textarea.input{border-radius:6px}
+.num,.tile .v,.ss b,.sa b,.lb-stats b,.lr-n,.ltb .b-fud,.ltb .b-calls,.tgt .num,.chart text,.fu-date,.lead-phone,.ltb .b-ph{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+
+/* one colour for the main action everywhere: ink (off-white in the dark theme) */
+.btn.primary,.btn.go,.hero .btn.gold,.pa-call{background:var(--l-primary);border-color:var(--l-primary);color:var(--l-primary-fg);filter:none}
+.btn.primary:hover,.btn.go:hover,.hero .btn.gold:hover,.pa-call:hover{background:var(--l-primary-hover);border-color:var(--l-primary-hover);filter:none}
+
+/* menu: the open page is a small surface step with a gold hairline; counts are quiet red figures */
+.nav-btn{font-weight:400;color:var(--l-fg2)}
+.nav-btn[aria-current="page"]{background:var(--l-nav-on);color:var(--l-fg);font-weight:500;box-shadow:inset 2px 0 0 var(--l-accent-ink)}
+.badge,.badge.wa,.badge.chat,.nav-btn[aria-current="page"] .badge{background:transparent;color:var(--l-danger);font-family:var(--f-mono);font-weight:500;padding:0 2px;min-width:0}
+.nav-group{color:var(--l-muted)}
+@media (max-width:760px){.tabbar button[aria-current="page"]{background:var(--l-nav-on);color:var(--l-fg)}}
+
+/* toggles and quick filters */
+.chip-toggle{border-radius:6px}
+.chip-toggle[aria-pressed="true"]{background:var(--l-surface2);color:var(--l-fg);border-color:var(--l-line-strong);font-weight:500}
+.ltab{border-radius:6px}
+.ltab.on{background:var(--l-fg);border-color:var(--l-fg);color:var(--l-surface)}
+
+/* number tiles: white, the figure carries it; only "overdue" is red because it asks for action */
+.tile,.t-blue,.t-blue2,.t-green,.t-orange,.t-maroon,.t-slate{background:var(--l-surface);color:var(--l-fg);border:1px solid var(--l-line);border-radius:8px;padding:16px 20px}
+.tile .l{color:var(--l-fg2);opacity:1;font-weight:400;font-size:.84rem}
+.tile .v{color:var(--l-fg);font-weight:500;font-size:1.9rem;letter-spacing:-.03em;margin:4px 0 2px}
+.tile .s{color:var(--l-muted);opacity:1;font-size:.78rem}
+.tile.t-orange .s{color:var(--l-danger)}
+button.tile:hover{filter:none;background:var(--l-surface2)}
+.tiles4 .v{font-size:1.5rem}
+.stat-strip>:first-child{background:var(--l-surface)}
+.ss .l{color:var(--l-fg2)}
+.ss b{font-weight:500}
+.kpi,.kpi-btn{--k:var(--l-fg2)!important}
+.kpis-dash .kpi::before{display:none}
+
+/* no coloured icon box or colour stripe on every card */
+.dash-ico,.hs-ico{display:none}
+.dash-h h2{font-size:1rem}
+.card.dash-card{border-top:1px solid var(--l-line)}
+.ls-sec,.set-sec,.ls-chip,.src-row,.set-item{--c:var(--l-fg2)!important}
+.card.ls-sec{border-left:1px solid var(--l-line)}
+.src-row,.set-item{border-left:1px solid var(--l-line)}
+.set-sec h3{background:none;border-left:0;padding:0;margin:24px 0 8px}
+.ls-ico{background:var(--l-surface2);color:var(--l-fg2)}
+.ls-chip{background:var(--l-surface);border-color:var(--l-line);border-radius:6px}
+.ls-chip:hover{background:var(--l-surface2)}
+.src-count b{color:var(--l-fg)}
+
+/* pipeline: quiet steps, the figure first; converted in gold */
+.sa{background:var(--l-surface2);color:var(--l-fg);font-weight:400}
+.sa b{font-weight:500;color:var(--l-fg)}
+.stage-arrows.big .sa small{color:var(--l-muted);opacity:1}
+.sa.cur{background:var(--l-surface3)}
+.sa.won{background:var(--l-accent-soft)}
+.sa.won b,.sa.won small,.stage-arrows.big .sa.won small{color:var(--l-accent-ink)}
+.sa.lost b{color:var(--l-muted)}
+.sa:hover{filter:none;background:var(--l-surface3)}
+
+/* charts and bars */
+.chart text{fill:var(--l-muted)}
+.hbar .track,.pipe-pct,.lb-bar,.tgt-bar,.lr-bar{background:var(--l-surface2)}
+.tgt-bar i{background:var(--l-chart-a)}
+.tgt-bar i.done{background:var(--l-chart-b)}
+.lb-bar span,.lb-bar i{background:var(--l-bar-quiet)}
+.lb-row:first-child .lb-bar span,.lb-row:first-child .lb-bar i{background:var(--l-chart-b)}
+.lr-bar i{background:var(--l-chart-a)!important}
+.lr-ic{background:var(--l-surface2)!important;color:var(--l-fg2)!important}
+.lb-rank,.lb-rank.r1,.lb-rank.r2,.lb-rank.r3{background:none;color:var(--l-muted);border-color:var(--l-line);font-family:var(--f-mono);font-weight:400}
+.lb-stats b{font-weight:500;color:var(--l-fg)!important}
+
+/* people: one neutral initial circle */
+.av{background:var(--l-surface2);color:var(--l-fg2);font-weight:500;box-shadow:inset 0 0 0 1px var(--l-line)}
+
+/* lead tags: words, not coloured bubbles */
+.prio-chip{background:none;padding:0 2px;font-weight:500;font-size:.74rem;letter-spacing:0}
+.prio-chip.hot{background:none}.prio-chip.warm{background:none}
+.prio-chip.cold{color:var(--l-muted);background:none}
+.prio-chip.enq{color:var(--l-muted);background:none;font-family:var(--f-mono);font-weight:400}
+.pill{background:none;padding:0;font-weight:400}
+.pill .dot{width:6px;height:6px}
+.tg,.tg-hot,.tg-warm,.tg-cold{background:none;border:1px solid var(--l-line)}
+
+/* tables */
+.ltb th,th{font-weight:500;color:var(--l-muted)}
+.ltb .b-lc .ln,.ltb .b-prog .cut,.lt .lead-name .ln{font-weight:500}
+.ltb tbody tr.click:hover,.ltb tbody tr.click:hover td.acts-td{background:var(--l-surface2)}
+.ltb .b-fud.over,.ltb .b-fud.today{font-weight:400;color:var(--l-fg2)}
+.ltb .b-fud.over::before,.ltb .b-fud.today::before{width:6px;height:6px}
+.ltb .b-fud.over::before{background:var(--l-danger)}.ltb .b-fud.today::before{background:var(--l-warn)}
+.ltb .b-last .oc{font-weight:500}
+.ltb .b-dots i.ok{background:#6f9c7c}.ltb .b-dots i.mid{background:#c4a15c}.ltb .b-dots i.no{background:#c27a72}
+.fut .fu-gh td{text-transform:none;letter-spacing:0;font-weight:500;font-size:.78rem}
+
+/* call buttons: outlined with a green phone; filled green on hover */
+.btn.call,.row-acts .btn.call,.fu-mini-row .btn.call,.fu-mini-row .btn.go{background:var(--l-surface);border:1px solid var(--l-line-strong);color:var(--l-call)}
+.btn.call:hover,.row-acts .btn.call:hover,.fu-mini-row .btn.call:hover,.fu-mini-row .btn.go:hover{background:var(--l-call);border-color:var(--l-call);color:var(--l-surface)}
+.row-acts .btn.wa{background:none;border-color:transparent;color:var(--l-muted)}
+.row-acts .btn.wa:hover{background:var(--l-surface2);color:var(--l-call)}
+/* sentence case for small labels (they were in tracked capitals) */
+.field>span,.kpi .lbl,th,.fu-grp,.nav-group,.rm-sec,.side-foot label,.ring .lbl,.hero-stats span{text-transform:none;letter-spacing:0;font-weight:500}
+.nav-group{font-size:.76rem}
+.kpi .val{font-weight:500;color:var(--l-fg)!important;font-family:var(--f-mono);letter-spacing:-.02em}
+.kpi.alert .val{color:var(--l-danger)!important}
+.kpi-ico{background:var(--l-surface2)!important;color:var(--l-fg2)!important}
+.kpi-btn:hover{box-shadow:none;background:var(--l-surface2)}
+/* pipeline: neutral column heads with a small stage dot; overdue as red words, no corner flag */
+.col{background:var(--l-surface2)}
+.col-head{border-top:0;background:var(--l-surface);border-bottom:1px solid var(--l-line)}
+.col-head b{font-weight:500}
+.col-head b::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--cc);margin-right:8px;vertical-align:1px}
+.kcard{box-shadow:none}
+.kcard.over::after{display:none}
+.kc-name{font-weight:500}
+.fu b,.fu.over b,.fu.today b{background:none;padding:0;font-weight:500;font-size:.74rem}
+.ci.late{background:none}
+/* follow-ups list: the page is about late calls, so one quiet red mark per row is enough */
+.fut tr.late td.f-due{box-shadow:none}
+.fut td.f-due b{font-weight:500}
+.fut td.f-due .f-late{color:var(--l-danger)}
+/* lead quick buttons: Call is the one filled button; the rest are plain */
+.pa{border-radius:6px;font-weight:500}
+.pa-wa,.pa-edit,.pa-ai,.pa-form{background:var(--l-surface);border-color:var(--l-line-strong);color:var(--l-fg2)}
+.pa-wa svg{color:var(--l-call)}
+.pa-wa:hover,.pa-edit:hover,.pa-ai:hover,.pa-form:hover{background:var(--l-surface2)}
+/* follow-up count tiles: no colour stripes; the open one has an ink outline; overdue figure stays red */
+.fu-tab{border-radius:8px}
+.fu-tab::before{display:none}
+.fu-tab-n{font-weight:500;font-family:var(--f-mono)}
+.fu-tab span:last-child{font-weight:400}
+.fu-tab.on{border-color:var(--l-fg);box-shadow:inset 0 0 0 1px var(--l-fg)}
+/* line icons that replaced emoji in text */
+.file-ic svg{width:22px;height:22px;color:var(--l-muted)}
+a[data-tcf]>svg,.grow>svg{width:16px;height:16px;vertical-align:-3px;margin-right:6px;flex:none;color:var(--l-muted)}
 </style>
 </head>
 <body>
