@@ -7,5 +7,6 @@
 
 ## Live setup
 - Supabase project: `yyrovakknsuanlolrlth`. Edge functions: ai, ai-webhook, whatsapp, whatsapp-webhook, leadsources, leads-webhook, kumud-webhook (Kumud Gemstones only, separate Meta app, forwards to the Kumud Order Desk, stores no leads; `/interakt` path forwards Kumud's Interakt webhooks) ("Verify JWT" off for all; each checks auth itself).
+- Deployed `whatsapp` and `whatsapp-webhook` are a one-line `import` of the file at a pinned commit on raw.githubusercontent.com (the repo is public), so the live code is exactly the repo's. To update: commit, then deploy the same one-liner with the new commit hash (or paste the whole file in the dashboard).
 - WhatsApp goes through Interakt, configured as the "Other WhatsApp API" provider.
 - Facebook lead ads: Pages Gold Appraisal Training and Skilldevelopmenttraining.
