@@ -1118,6 +1118,7 @@ th{font-size:.78rem;font-weight:500}
 .ltb .acts-td{padding-right:12px}
 .ltb .row-acts{display:flex;gap:6px;justify-content:flex-end;align-items:center}
 .b-legend{font-size:.76rem;color:var(--muted);margin:8px 2px 0}
+
 /* narrower screens: columns get narrower first, then the least needed ones step back; all of it stays on the lead page and in the hover text */
 @container ltb (max-width:1640px){.ltb table{--wl:255px;--wc:175px}}
 @container ltb (max-width:1560px){.ltb table{--wl:240px;--wc:150px;--wo:170px}}
@@ -1126,6 +1127,29 @@ th{font-size:.78rem;font-weight:500}
 @container ltb (max-width:1200px){.ltb .b-tag,.ltb .b-lc .av,.ltb .row-acts .btn.wa,.ltb .b-came .ci{display:none}.ltb td,.ltb th{padding-inline:6px}.ltb table{--wl:190px;--ww:90px;--wo:125px;--wp:110px}}
 @container ltb (max-width:1100px){.ltb table{--wl:152px;--wo:105px;--wp:100px;--ww:78px;--wc:110px}}
 @container ltb (max-width:1000px){.ltb .b-lang,.ltb .b-last .muted{display:none}}
+/* Follow-ups table (wide screens): grouped rows, the last note takes the spare width */
+.fut .fu-gh td{background:var(--surface2);font-size:.7rem;text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--muted);padding:7px 12px}
+.fut .f-due{padding-left:12px;white-space:nowrap}
+.fut td.f-due b{font-weight:700;margin-right:6px;font-variant-numeric:tabular-nums}
+.fut td.f-due .f-late{color:var(--danger)}
+.fut .f-when{color:var(--muted);font-size:.78rem;font-variant-numeric:tabular-nums}
+.fut tr.late td.f-due{box-shadow:inset 3px 0 0 var(--danger)}
+.fut td.f-last{width:100%;max-width:0;min-width:200px}
+.fut th.f-last{width:100%}
+.fut .f-last .oc{display:inline}
+.fut .f-last .oc::before{display:inline-block;margin-right:6px;vertical-align:1px}
+.fut .f-nt{color:var(--fg)}
+.fut .f-nt::before{content:"—";color:var(--muted);margin:0 7px}
+.fut table{--wl:300px;--wp:150px}
+.fut .enq-w{display:none}
+@container ltb (max-width:1440px){.fut table{--wl:260px}}
+@container ltb (max-width:1320px){.fut .b-lang{display:none}}
+@container ltb (max-width:1200px){.fut table{--wl:220px;--wp:125px}}
+@container ltb (max-width:1100px){.fut table{--wl:200px;--wp:125px;--ww:84px}}
+@container ltb (max-width:1000px){.fut table{--wl:165px;--wp:112px;--ww:80px}.fut td.f-last{min-width:170px}}
+.fu-tab{flex-direction:row;align-items:baseline;gap:8px;padding:10px 14px}
+.fu-tab-n{font-size:1.4rem}
+@media (max-width:760px){.fu-tab{flex-direction:column;gap:2px;padding:8px 10px}.fu-tab-n{font-size:1.25rem}}
 @media (max-width:1099px){.only-wide{display:none!important}}
 .lsplit{display:grid;grid-template-columns:minmax(380px,450px) minmax(0,1fr);gap:14px;align-items:start}
 .lsplit-list{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-width:0}
