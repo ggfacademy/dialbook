@@ -8,7 +8,7 @@
 <title>Dialbook Pro</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap">
 <style>
 /* Colours: Global Gold Foundation navy and gold. Layout: fixed navy rail on desktop, bottom tab bar on phones; content is a single scrolling work surface. */
 :root{
@@ -1191,7 +1191,7 @@ th{font-size:.78rem;font-weight:500}
 @container lpane (max-width:900px){.lead-pane .dw-cols{grid-template-columns:1fr}.lead-pane .dw-left{position:static}}
 
 /* Ledger look (23 Dec 2026, chosen by the owner from three samples): warm paper, ink, and the foundation's gold.
-   Quiet surfaces and hairlines; one accent (the gold); figures and dates in IBM Plex Mono like an account book.
+   Quiet surfaces and hairlines; one accent (the gold); text in Poppins at size 10 (the owner's choice); figures use tabular digits so columns line up.
    Colour is kept for meaning only: red = overdue / error, green = call, gold = converted / connected.
    --l-* hold the palette (light here, dark below); the block after maps them onto the app's own variables. */
 :root{
@@ -1240,10 +1240,10 @@ html:root:root{
   /* stage colours: muted, only ever shown as a small dot */
   --s1:var(--l-muted); --s2:#5a7fa8; --s3:#4f8a64; --s4:#a8762a; --s5:#8a6aa8; --s6:#4f8a86; --s7:#b0564e; --s8:var(--l-muted);
   --sa-next:var(--l-surface2); --sa-next-fg:var(--l-fg2); --sa-won:var(--l-accent-soft); --sa-won-fg:var(--l-accent-ink); --sa-lost:var(--l-surface2); --sa-lost-fg:var(--l-muted);
-  --f-body:"IBM Plex Sans","Segoe UI",system-ui,-apple-system,sans-serif; --f-display:var(--f-body); --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace; --f-code:var(--f-mono);
+  --f-body:"Poppins","Segoe UI",system-ui,-apple-system,sans-serif; --f-display:var(--f-body); --f-mono:var(--f-body); --f-code:ui-monospace,Menlo,Consolas,monospace;
   --r:8px; --shadow:none; --shadow-hi:var(--l-shadow);
 }
-body{font-family:var(--f-body);background:var(--l-bg);color:var(--l-fg)}
+body{font-family:var(--f-body);font-size:10pt;background:var(--l-bg);color:var(--l-fg)}
 h1{font-weight:500;letter-spacing:-.01em;color:var(--l-fg)}
 h2,h3{font-weight:500}
 b,strong{font-weight:600}
