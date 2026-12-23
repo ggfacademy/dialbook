@@ -504,7 +504,7 @@ V.leads={mount(){const f=S.lf;
 }};
 
 // Split view: switch layout when the window crosses 1100px; ↑ / ↓ move through the list, Enter opens the focused lead
-let splitRT;addEventListener('resize',()=>{clearTimeout(splitRT);splitRT=setTimeout(()=>{if(S.view!=='leads'||!S.me)return;const want=splitOn(),has=!!$('#leadPane');
+let splitRT;addEventListener('resize',()=>{clearTimeout(splitRT);splitRT=setTimeout(()=>{if(S.view==='followups'&&S.me&&$('#vb')&&(!!$('#vb .fut'))!==leadsB()&&$('#vb .fut,#vb .fu-list')){V.followups.load();return}if(S.view!=='leads'||!S.me)return;const want=splitOn(),has=!!$('#leadPane');
   if(want!==has){if(!want&&S.openLead&&!$('#dw')?.innerHTML){S.openLead=null;S.lead=null}render();return}
   if(!has&&$('#vb')&&(!!$('#vb .ltb'))!==leadsB()&&$('#vb table'))V.leads.load()},250)});
 document.addEventListener('keydown',e=>{if(!splitOn()||!$('#leadPane')||$('#md')?.innerHTML||$('#dw')?.innerHTML||e.altKey||e.ctrlKey||e.metaKey)return;
@@ -536,12 +536,45 @@ V.followups={mount(){
   // overdue: grouped by how late; others: by day
   const grp=l=>{const f=ts(l.next_follow_up_at);if(cur[0]==='over'){const d=Math.floor((b0-sod(f))/DAY);return d>=7?'More than a week late':d>=2?'2 to 7 days late':d===1?'Yesterday':'Earlier today'}
     return cur[0]==='week'?new Date(f).toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'short'}):cur[0]==='tom'?'Tomorrow':'Later today'};
+  const more=total>data.length?`<div class="pager"><span class="small muted">Showing ${data.length} of ${total}</span><button class="btn sm" data-act="fuMore">Show more</button></div>`:'';
+  // wide screens: one line per lead, the last call note fills the middle
+  if(leadsB()){const notes=await fuNotes(data.map(l=>l.id));if(rv!==S.rv)return;const vb2=$('#vb');if(!vb2)return;
+    const cols=isMgr()?10:9;let last='',rows='';
+    for(const l of data){const g=grp(l);if(g!==last){rows+=`<tr class="fu-gh"><td colspan="${cols}">${esc(g)}</td></tr>`;last=g}rows+=fuRowB(l,cur[0],notes[l.id])}
+    vb2.innerHTML=`<div class="tbl-wrap ltb fut"><table><thead>${fuHeadB()}</thead><tbody>${rows}</tbody></table></div>${more}`;return}
   let last='',html='';for(const l of data){const g=grp(l);if(g!==last){html+=`<div class="fu-grp">${esc(g)}</div>`;last=g}html+=fuRow(l,cur[0])}
-  vb.innerHTML=`<div class="fu-list">${html}</div>${total>data.length?`<div class="pager"><span class="small muted">Showing ${data.length} of ${total}</span><button class="btn sm" data-act="fuMore">Show more</button></div>`:''}`;
+  vb.innerHTML=`<div class="fu-list">${html}</div>${more}`;
 }};
+/* The latest call note (not the automatic ones) for each lead on the Follow-ups page */
+async function fuNotes(ids){const out={};
+  for(let i=0;i<ids.length;i+=100){try{const{data}=await sb.from('calls').select('lead_id,note,started_at').in('lead_id',ids.slice(i,i+100)).not('note','is',null).neq('note','').not('note','ilike','Auto:%').order('started_at',{ascending:false}).limit(2000);
+    for(const c of data||[])if(!out[c.lead_id]&&String(c.note).trim())out[c.lead_id]=c}catch(e){}}
+  return out}
+const fuLate=f=>{const m=Math.round((now()-f)/6e4);return m<60?m+' min late':m<1440?Math.round(m/60)+' h late':(Math.round(m/1440)===1?'1 day late':Math.round(m/1440)+' days late')};
+function fuHeadB(){return `<tr><th class="f-due">Due</th><th class="b-lead">Lead</th><th class="b-ph">Phone</th><th class="b-lang" title="Language, then the form answers: dates · fee">Lang · Form</th><th class="b-prog">Program</th><th>Stage</th><th class="f-last">Last call · note</th><th class="r b-calls" title="Calls made to or from this lead so far">Calls</th>${isMgr()?'<th class="b-who">Assigned</th>':''}<th class="r"><span class="sr-only">Actions</span></th></tr>`}
+/* One follow-up as a table row (wide screens) */
+function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at),late=f<now(),d=dispo(l.last_outcome),pn=camp(l.campaign_id)?.name;
+  const tm=new Date(f).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}),dt=new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
+  const tags=[l.contact_only?'Contact list':'',...(l.tags||[])].filter(Boolean),tip=[l.name,fmtPh(l.phone),l.city,l.language,...tags].filter(Boolean).join(' · ');
+  const oc=l.last_call_at?(d?.name||l.last_outcome||'Outcome not logged'):'';
+  // the note from the latest call that has one, unless it only repeats the outcome ("did not pick")
+  const norm=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(),ntx=nt?String(nt.note).replace(/\s+/g,' ').trim():'',nn=norm(ntx);
+  const showNt=nn.length>3&&!(oc&&(norm(oc).includes(nn)||nn.includes(norm(oc))));
+  const lcTip=[oc?oc+' · '+fmtDT(l.last_call_at):'Not called yet',`${l.call_count||0} call${l.call_count===1?'':'s'}`,ntx?`Note (${fmtDT(nt.started_at)}): ${ntx}`:''].filter(Boolean).join('\n');
+  return `<tr class="click${late?' late':''}" data-act="lead" data-id="${l.id}">
+   <td class="f-due" title="Follow-up was due ${esc(fmtDT(f))}">${late?`<b class="f-late">${esc(fuLate(f))}</b><span class="f-when">${esc(sod(f)===sod(now())?tm:dt)}</span>`:`<b>${esc(tm)}</b>`}</td>
+   <td class="b-lead" title="${esc(tip)}"><div class="b-lc">${avatar(l.name)}<span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${l.dnd?'<span class="prio-chip hot">Do not contact</span>':''}</div></td>
+   <td class="b-ph">${esc(fmtPh(l.phone))}</td>
+   <td class="b-lang">${l.language?esc(l.language):'<span class="muted">—</span>'}${scrDots(l)}</td>
+   <td class="b-prog" title="${esc(pn||'')}"><div class="cut">${pn?esc(shortProg(pn)):'<span class="muted">—</span>'}</div></td>
+   <td class="b-st">${stagePill(l.stage)}</td>
+   <td class="f-last" title="${esc(lcTip)}"><div class="cut">${oc?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(oc)}</span><span class="muted"> · ${esc(rel(l.last_call_at))}</span>`:'<span class="muted">Not called yet</span>'}${showNt?`<span class="f-nt">${esc(ntx)}</span>`:''}</div></td>
+   <td class="r num b-calls${l.call_count?'':' zero'}">${l.call_count||0}</td>
+   ${isMgr()?`<td class="b-who" title="${esc(l.assigned_to?nameOf(l.assigned_to):'Unassigned')}"><div class="cut">${l.assigned_to?esc(nameOf(l.assigned_to)):'<span class="muted">Unassigned</span>'}</div></td>`:''}
+   <td class="r acts-td"><div class="row-acts"><button class="btn rm-btn" data-act="rowMenu" data-id="${l.id}" title="Reschedule, stage, priority" aria-label="Quick actions for ${esc(l.name)}" aria-haspopup="menu">⋮</button>${l.dnd?'':`<a class="btn call" href="tel:${esc(normPhone(l.phone))}" title="Call ${esc(l.name)}" aria-label="Call ${esc(l.name)}">${ic('phone')}</a><button class="btn wa" data-act="waOpen" data-id="${l.id}" title="WhatsApp" aria-label="WhatsApp ${esc(l.name)}">${ic('msg')}</button>`}</div></td></tr>`}
 /* One follow-up row: when, who, last call, and quick actions */
 function fuRow(l,tab){const f=ts(l.next_follow_up_at),d=dispo(l.last_outcome),late=f<now();
-  const lateBy=late?(()=>{const m=Math.round((now()-f)/6e4);return m<60?m+' min late':m<1440?Math.round(m/60)+' h late':(Math.round(m/1440)===1?'1 day late':Math.round(m/1440)+' days late')})():'';
+  const lateBy=late?fuLate(f):'';
   const c=camp(l.campaign_id);
   return `<div class="fu-row${late?' late':''}" data-act="lead" data-id="${l.id}">
    <div class="fu-when"><b>${esc(new Date(f).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))}</b><span>${late?esc(lateBy):esc(sod(f)===sod(now())?'Today':new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>${late&&sod(f)!==sod(now())?`<span class="fu-date">${esc(new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>`:''}</div>
