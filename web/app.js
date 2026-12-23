@@ -2147,7 +2147,7 @@ document.addEventListener('change',async e=>{
     if(k==='stage'){if(await changeStage(l,v)===false)return loadDrawer()}else if(k==='assigned_to'){await assignLeads([l.id],v)}else await R(sb.from('leads').update({[k]:(k==='priority'||k==='language')?(v||''):v}).eq('id',l.id));
     toast('Saved');return loadDrawer()}
   if(t.dataset.sp){const v=t.type==='checkbox'?t.checked:t.value;setPath(S.sd,t.dataset.sp,v);S.sdirty=true;const b=$('[data-act="saveSet"]');if(b)b.disabled=false}
-  }catch(err){fail(err)}
+  }catch(err){fail(err);if(t.dataset&&t.dataset.lset&&S.lead)loadDrawer();if(id==='bk-agent'||id==='bk-stage'||id==='bk-camp'){t.disabled=false;t.value='';if(S.view==='leads')V.leads.load()}}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if($('#md').innerHTML){closeModal();histUnmark('md')}else if(S.openLead&&$('#dw')?.innerHTML){closeDrawer();histUnmark('dw')}}});
 let dragId=null;
@@ -2745,6 +2745,9 @@ function assignmentCard(d){
   <div class="row" style="margin-top:6px">${agents().filter(m=>m.role==='telecaller').map(m=>`<label class="row small" style="gap:4px"><input type="checkbox" class="fbSkip" value="${m.id}" ${(a.fallbackSkip||[]).includes(m.id)?'checked':''}>${esc(m.name)}</label>`).join('')}</div></div>`:''}
   <div style="margin-top:12px"><b class="small">Pause new leads for</b> <span class="small muted">(e.g. on leave or phone not working; they keep their current leads and can still log in)</span>
   <div class="row" style="margin-top:6px">${agents().filter(m=>m.role==='telecaller'||(a.rules||[]).some(r=>(r.agents||[]).includes(m.id)||(r.backup||[]).includes(m.id))).map(m=>`<label class="row small" style="gap:4px"><input type="checkbox" class="asPause" value="${m.id}" ${(a.paused||[]).includes(m.id)?'checked':''}>${esc(m.name)}</label>`).join('')}</div></div>
+  <div style="margin-top:12px"><b class="small">Never give these leads</b> <span class="small muted">(a lead counts when its program's language or its own language matches; automatic assignment skips the person, and moving such a lead to them is refused)</span>
+  <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap">${Object.entries(a.noLang||{}).flatMap(([id,ls])=>(Array.isArray(ls)?ls:[]).map(l=>{const m=agents().find(x=>x.id===id);return `<span class="pill" style="gap:6px">${esc(m?m.name:'Former member')} · ${esc(l)} leads<button class="btn sm ghost" data-act="nlDel" data-v="${esc(id)}|${esc(l)}" aria-label="Remove: ${esc(m?m.name:'')} ${esc(l)}" style="padding:0 4px;min-height:0">${ic('x')}</button></span>`})).join('')||'<span class="small muted">No one is blocked from any language.</span>'}</div>
+  <div class="row" style="margin-top:6px;gap:6px"><select class="input" id="nlWho" style="width:auto" aria-label="Person">${agents().map(m=>opt(m.id,m.name,'')).join('')}</select><select class="input" id="nlLang" style="width:auto" aria-label="Language">${(d.languages||[]).map(x=>opt(x,x+' leads','')).join('')}</select><button class="btn sm" data-act="nlAdd">${ic('plus')}Block</button></div></div>
   <p class="small muted">Set each telecaller's languages in Team → Edit. Leads get their language from the form's language question, the source's or campaign's default language, the import file, or by hand.</p></div>`;
 }
 /* Settings → Lead sources: each kind of source is its own coloured section, with a jump bar to reach it */
@@ -2875,9 +2878,11 @@ async function lsSave(id,patch){const s=S.ls.sources.find(x=>x.id===id);await ls
 
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,id=t.dataset.id,v=t.dataset.v;
-  const mine=['ruleAdd','ruleDel','ruleUp','bkAuto','autoAll','fbSetup','fbSave','fbPages','fbConnect','lsForms','fbFormsSave','lsFetch','lsHook','lsTest','lsToggle','lsDel','lsAdd','lsCreate'];
+  const mine=['ruleAdd','ruleDel','nlAdd','nlDel','ruleUp','bkAuto','autoAll','fbSetup','fbSave','fbPages','fbConnect','lsForms','fbFormsSave','lsFetch','lsHook','lsTest','lsToggle','lsDel','lsAdd','lsCreate'];
   if(!mine.includes(a))return;
   try{switch(a){
+    case'nlAdd':{const who=$('#nlWho')?.value,lang=$('#nlLang')?.value;if(!who||!lang)break;const as=S.sd.assignment;as.noLang={...(as.noLang||{})};const ls=as.noLang[who]||[];if(!ls.includes(lang))as.noLang[who]=[...ls,lang];S.sdirty=true;render();break}
+    case'nlDel':{const [who,lang]=String(v).split('|');const as=S.sd.assignment;if(as.noLang&&as.noLang[who]){const ls=as.noLang[who].filter(x=>x!==lang);as.noLang={...as.noLang};if(ls.length)as.noLang[who]=ls;else delete as.noLang[who]}S.sdirty=true;render();break}
     case'ruleAdd':S.sd.assignment.rules.push({id:gid('r'),language:'',source:'',campaign:'',mode:'speakers',agents:[]});S.sdirty=true;render();break;
     case'ruleDel':S.sd.assignment.rules.splice(+v,1);S.sdirty=true;render();break;
     case'ruleUp':{const r=S.sd.assignment.rules,i=+v;if(i>0){[r[i-1],r[i]]=[r[i],r[i-1]];S.sdirty=true;render()}break}

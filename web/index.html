@@ -1107,7 +1107,14 @@ th{font-size:.78rem;font-weight:500}
 .ltb .b-came .ci{margin-right:5px}
 .ltb .b-src{color:var(--muted)}
 .ltb .b-who .cut{max-width:var(--ww,120px)}
-.ltb .b-last .cut{max-width:var(--wo,200px)}
+.ltb .b-last .cut{max-width:none}
+/* "Last call" takes the spare width and is the column that gives way, so the row always fits the screen */
+.ltb td.b-last{width:100%;max-width:0;min-width:130px}
+.ltb th.b-last{width:100%}
+/* the call / WhatsApp buttons stay pinned to the right edge, even when a narrow screen scrolls the table sideways */
+.ltb td.acts-td{position:sticky;right:0;z-index:1;background:var(--surface)}
+.ltb thead th:last-child{position:sticky;right:0;z-index:2}
+.ltb tbody tr.click:hover td.acts-td{background:color-mix(in srgb,var(--accent-soft) 55%,var(--surface))}
 .ltb .b-last .oc{display:inline}
 .ltb .b-last .oc::before{display:inline-block;margin-right:6px;vertical-align:1px}
 .ltb .b-fud{font-variant-numeric:tabular-nums}
@@ -1121,11 +1128,11 @@ th{font-size:.78rem;font-weight:500}
 
 /* narrower screens: columns get narrower first, then the least needed ones step back; all of it stays on the lead page and in the hover text */
 @container ltb (max-width:1640px){.ltb table{--wl:255px;--wc:175px}}
-@container ltb (max-width:1560px){.ltb table{--wl:240px;--wc:150px;--wo:170px}}
+@container ltb (max-width:1560px){.ltb table{--wl:225px;--wc:140px;--wo:170px}}
 @container ltb (max-width:1440px){.ltb .b-calls,.ltb .b-src{display:none}.ltb td,.ltb th{padding-inline:7px}.ltb table{--wl:220px;--wo:150px;--wc:120px}}
 @container ltb (max-width:1320px){.ltb .b-ph,.ltb .enq-w{display:none}.ltb table{--wl:210px;--wp:120px}}
 @container ltb (max-width:1200px){.ltb .b-tag,.ltb .b-lc .av,.ltb .row-acts .btn.wa,.ltb .b-came .ci{display:none}.ltb td,.ltb th{padding-inline:6px}.ltb table{--wl:190px;--ww:90px;--wo:125px;--wp:110px}}
-@container ltb (max-width:1100px){.ltb table{--wl:152px;--wo:105px;--wp:100px;--ww:78px;--wc:110px}}
+@container ltb (max-width:1100px){.ltb table{--wl:152px;--wo:105px;--wp:100px;--ww:78px;--wc:110px}.ltb td.b-last{min-width:100px}}
 @container ltb (max-width:1000px){.ltb .b-lang,.ltb .b-last .muted{display:none}}
 /* Follow-ups table (wide screens): grouped rows, the last note takes the spare width */
 .fut .fu-gh td{background:var(--surface2);font-size:.7rem;text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--muted);padding:7px 12px}
