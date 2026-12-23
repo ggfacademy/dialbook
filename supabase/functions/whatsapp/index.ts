@@ -24,6 +24,8 @@
 //                                           which city's training they want (whatsapp-webhook reads the reply)
 //   ask_screen    { lead_id, account_id }   x-cron-token only (from whatsapp-webhook): after that reply, asks one at a time
 //                                           whether they can attend the next batch and whether the fee is OK, then thanks them
+//   ask_place     { lead_id, account_id }   x-cron-token only (from whatsapp-webhook, about 40 s after a message from a lead
+//                                           with no State): asks once where they live; whatsapp-webhook reads the reply into City / State
 //   nurture_run   { }                       sends due nurture steps (called every 15 min by pg_cron with
 //                                           the x-cron-token header, or by an admin with "Run now")
 
@@ -798,12 +800,37 @@ async function nextBatch(campName: string): Promise<string> {
   const b = (data || []).find((x: Obj) => batchForProgram(x.title, campName));
   return b ? batchDates(b.starts, b.ends) : "";
 }
+/** An example answer near the program's city, so the reply comes as "town, state". */
+export function placeExample(campName: string, language: string): string {
+  const n = String(campName || "").toLowerCase(), lg = String(language || "").toLowerCase();
+  if (/hyderabad/.test(n)) return "Warangal, Telangana";
+  if (/vijayawada/.test(n) || lg === "telugu") return "Guntur, Andhra Pradesh";
+  if (/mysuru|mysore|bengaluru|bangalore/.test(n) || lg === "kannada") return "Mandya, Karnataka";
+  if (/mumbai|pune/.test(n) || lg === "marathi" || lg === "hindi") return "Thane, Maharashtra";
+  if (lg === "malayalam") return "Palakkad, Kerala";
+  return "Madurai, Tamil Nadu";
+}
+/** "Where do you live?" (on its own, or as the last screening question). */
+export function placeText(o: Obj): string {
+  const eg = `Please reply with your town or city and state, for example: *${o.example || "Madurai, Tamil Nadu"}*`;
+  if (o.screen) return [...(o.thank ? [`Thank you${o.first ? " " + o.first : ""} 🙏`] : []), "One more question: where do you live?", eg].join("\n");
+  return [`${o.first ? `Hi ${o.first}, may` : "May"} we know where you live? 🙏`, eg].join("\n");
+}
+/** First name for a greeting, or "" for a placeholder name ("WhatsApp 1234"). */
+export function firstNameOf(name: string): string {
+  const nm = String(name || "").trim();
+  if (/^(whatsapp|new caller)\s+\d+$/i.test(nm)) return "";
+  // "Kesavan.c" → Kesavan, "S Kumar" → Kumar: the first part that isn't an initial
+  const parts = nm.split(/[\s.]+/).map((w) => w.replace(/[^\p{L}\p{M}'-]/gu, "")).filter(Boolean);
+  return parts.find((w) => w.length >= 3) || parts[0] || "";
+}
 export function screenText(step: string, o: Obj): string {
   const hi = `Thank you${o.first ? " " + o.first : ""} 🙏`;
   if (step === "dates") return [hi, `The next ${o.city} batch is on ${o.dates}.`, "Can you attend these dates? Please reply with the number:", "",
     "1. Yes", "2. I'll join the next batch", "3. No"].join("\n");
   if (step === "fee") return [...(o.thank ? [hi] : []), `The course fee is ${o.fee}.`, "Is the fee OK for you? Please reply with the number:", "",
     "1. Yes", "2. I'd like to discuss it", "3. No"].join("\n");
+  if (step === "place") return placeText({ ...o, screen: true });
   return "Thank you 🙏 Our team will contact you shortly.";
 }
 async function askScreen(b: Obj): Promise<Obj> {
@@ -821,31 +848,80 @@ async function askScreen(b: Obj): Promise<Obj> {
   if (!askedCity) return { skipped: "not from the city question" };
   const { data: prev } = await admin.from("activities").select("data").eq("lead_id", lead.id).not("data->ask_screen", "is", null);
   const asked = new Set((prev || []).map((a: Obj) => String(a.data?.ask_screen?.step || "")));
-  if ((asked.has("dates") && !lead.screen_dates) || (asked.has("fee") && !lead.screen_fee)) return { skipped: "waiting for their answer" };
+  const noPlace = !String(lead.state || "").trim() && !String(lead.city || "").trim();
+  if ((asked.has("dates") && !lead.screen_dates) || (asked.has("fee") && !lead.screen_fee) || (asked.has("place") && noPlace)) return { skipped: "waiting for their answer" };
   const city = (String(camp.name).split(/\s[-–]\s/).pop() || camp.name).trim();
   const fee = String(camp.details?.fee || "").replace(/\s*\n\s*/g, ", ").trim();
   const dates = lead.screen_dates || asked.has("dates") ? "" : await nextBatch(camp.name);
-  const step = dates ? "dates" : lead.screen_dates !== "no" && !lead.screen_fee && !asked.has("fee") && fee ? "fee" : asked.size && !asked.has("thanks") ? "thanks" : "";
+  // Where they live: asked last, unless already known or asked in this chat before (ask_place)
+  let place = cfg.askPlace?.on !== false && !String(lead.state || "").trim() && !asked.has("place");
+  if (place) {
+    const { count } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).not("data->ask_place", "is", null);
+    place = !count;
+  }
+  const step = dates ? "dates" : lead.screen_dates !== "no" && !lead.screen_fee && !asked.has("fee") && fee ? "fee"
+    : place ? "place" : asked.size && !asked.has("thanks") ? "thanks" : "";
   if (!step) return { skipped: "nothing to ask" };
   // Someone on the team is answering this chat right now: no automatic question
   const { count: live } = await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "out")
     .not("sender_id", "is", null).gte("created_at", new Date(Date.now() - 1800e3).toISOString());
   if (live) return { skipped: "team is replying" };
-  const what = step === "dates" ? `can they attend the ${city} batch on ${dates}` : step === "fee" ? `is the fee (${fee}) OK` : "";
+  const what = step === "dates" ? `can they attend the ${city} batch on ${dates}` : step === "fee" ? `is the fee (${fee}) OK`
+    : step === "place" ? "where do they live (town or city, and state)" : "";
   // Claim the question first: two messages arriving together must not both ask it
   const { data: claim } = await admin.from("activities").insert({ lead_id: lead.id, kind: "note",
-    text: what ? `Waiting for their reply: ${what}` : "Thanked them for their answers", data: { ask_screen: { step, camp: camp.id } } }).select("id").single();
+    text: what ? `Waiting for their reply: ${what}` : "Thanked them for their answers",
+    data: { ask_screen: { step, camp: camp.id }, ...(step === "place" ? { ask_place: { via: "screen" } } : {}) } }).select("id").single();
   if (!claim) return { skipped: "could not save the question" };
   const { data: first } = await admin.from("activities").select("id").eq("lead_id", lead.id).eq("data->ask_screen->>step", step).order("created_at").order("id").limit(1);
   if (first?.[0]?.id !== claim.id) { await admin.from("activities").delete().eq("id", claim.id); return { skipped: "already asked" }; }
-  const nm = String(lead.name || "");
-  const firstName = /^(whatsapp|new caller)\s+\d+$/i.test(nm.trim()) ? "" : nm.split(" ")[0].replace(/[^\p{L}\p{M}.'-]/gu, "");
-  const text = screenText(step, { first: firstName, city, dates, fee, thank: !asked.size });
+  const text = screenText(step, { first: firstNameOf(lead.name), city, dates, fee, thank: !asked.size, example: placeExample(camp.name, lead.language) });
   const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", acc.id).maybeSingle();
   const r = await deliver(acc, s?.data || {}, lead, { text, params: [], senderId: null,
-    note: step === "dates" ? "Asked on WhatsApp whether they can attend the batch dates (automatic)" : step === "fee" ? "Asked on WhatsApp whether the fee is OK (automatic)" : "Thanked them on WhatsApp for their answers (automatic)" });
+    note: step === "dates" ? "Asked on WhatsApp whether they can attend the batch dates (automatic)" : step === "fee" ? "Asked on WhatsApp whether the fee is OK (automatic)"
+      : step === "place" ? "Asked on WhatsApp where they live (automatic)" : "Thanked them on WhatsApp for their answers (automatic)" });
   if (r.error) { await admin.from("activities").delete().eq("id", claim.id); return { sent: false, error: r.error }; }
   return { sent: true, step };
+}
+
+/* "Where do you live?": asked once on WhatsApp when a lead has no State, about 40 seconds after their message (so it comes
+   after the AI assistant's answer). whatsapp-webhook reads the reply ("Madurai", "Guntur, AP", "I am from Hosur") into the
+   lead's City and State (public.lead_place_answer, supabase/city-state.sql). Chats in the "which city's training" flow are
+   asked it as their last screening question instead. Settings → Messaging switches it off (askPlace.on). */
+async function askPlace(b: Obj): Promise<Obj> {
+  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const cfg = st?.data || {};
+  if (cfg.askPlace?.on === false) return { skipped: "off" };
+  const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", b.account_id).maybeSingle();
+  if (!acc || acc.provider === "qr") return { skipped: "not a company number" };
+  const { data: lead } = await admin.from("leads").select("*").eq("id", b.lead_id).maybeSingle();
+  if (!lead || lead.dnd || lead.contact_only || ["won", "lost"].includes(lead.stage)) return { skipped: "not an open lead" };
+  if (String(lead.state || "").trim()) return { skipped: "state known" };
+  const { count: before } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).not("data->ask_place", "is", null);
+  if (before) return { skipped: "already asked" };
+  if (cfg.askProgram?.on !== false && cfg.askProgram?.screening !== false) {
+    const { count: askedCity } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).not("data->ask_program", "is", null);
+    if (askedCity) return { skipped: "asked with the screening questions" };
+  }
+  // A free text message is allowed only within 24 hours of their last message
+  const { data: lastIn } = await admin.from("wa_messages").select("created_at").eq("lead_id", lead.id).eq("direction", "in").order("created_at", { ascending: false }).limit(1);
+  if (!lastIn?.length || Date.now() - Date.parse(lastIn[0].created_at) > 23 * 3600e3) return { skipped: "no recent message from them" };
+  // Someone on the team is answering this chat right now: no automatic question
+  const { count: live } = await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "out")
+    .not("sender_id", "is", null).gte("created_at", new Date(Date.now() - 1800e3).toISOString());
+  if (live) return { skipped: "team is replying" };
+  // Claim the question first: two messages arriving together must not both ask it
+  const { data: claim } = await admin.from("activities").insert({ lead_id: lead.id, kind: "note",
+    text: "Waiting for their reply: where do they live (town or city, and state)", data: { ask_place: { via: "chat" } } }).select("id").single();
+  if (!claim) return { skipped: "could not save the question" };
+  const { data: first } = await admin.from("activities").select("id").eq("lead_id", lead.id).not("data->ask_place", "is", null).order("created_at").order("id").limit(1);
+  if (first?.[0]?.id !== claim.id) { await admin.from("activities").delete().eq("id", claim.id); return { skipped: "already asked" }; }
+  const { data: camp } = lead.campaign_id ? await admin.from("campaigns").select("name").eq("id", lead.campaign_id).maybeSingle() : { data: null };
+  const text = placeText({ first: firstNameOf(lead.name), example: placeExample(camp?.name || "", lead.language) });
+  const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", acc.id).maybeSingle();
+  const r = await deliver(acc, s?.data || {}, lead, { text, params: [], senderId: null, note: "Asked on WhatsApp where they live (automatic)" });
+  if (r.error) { await admin.from("activities").delete().eq("id", claim.id); return { sent: false, error: r.error }; }
+  return { sent: true };
 }
 
 async function runNurture(): Promise<Obj> {
@@ -939,6 +1015,7 @@ Deno.serve(async (req) => {
     if (b.action === "away_reply" && await cronAllowed(req)) return json(await awayReply(b));
     if (b.action === "ask_program" && await cronAllowed(req)) return json(await askProgram(b));
     if (b.action === "ask_screen" && await cronAllowed(req)) return json(await askScreen(b));
+    if (b.action === "ask_place" && await cronAllowed(req)) return json(await askPlace(b));
     const userClient = createClient(SB_URL, ANON, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
     const { data: { user } } = await userClient.auth.getUser();
     if (!user) return json({ error: "Please sign in again." }, 401);

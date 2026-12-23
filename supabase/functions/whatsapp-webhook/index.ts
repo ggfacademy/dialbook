@@ -181,6 +181,44 @@ async function askScreen(acc: Obj, lead: Obj) {
   console.log("ask_screen:", j?.sent ? `sent ${j.step}` : j?.skipped || j?.error || "not sent");
 }
 
+/** "Where do you live?" (whatsapp function, ask_place or the screening step "place") was asked in the last 3 days and the
+ *  lead still has no City or State: this message may be the answer. */
+async function placePending(lead: Obj): Promise<boolean> {
+  const { data: a } = await admin.from("activities").select("created_at").eq("lead_id", lead.id).not("data->ask_place", "is", null)
+    .order("created_at", { ascending: false }).limit(1);
+  if (!a?.length || Date.now() - Date.parse(a[0].created_at) > 3 * 864e5) return false;
+  const { data: l } = await admin.from("leads").select("city,state").eq("id", lead.id).maybeSingle();
+  return !!l && !String(l.state || "").trim() && !String(l.city || "").trim();
+}
+/** Reads a reply like "Madurai", "Guntur, AP" or "I am from Hosur" into the lead's City / State (supabase/city-state.sql).
+ *  Null when the message isn't a place ("ok", a question…): it is then handled like any other message. */
+async function savePlaceAnswer(lead: Obj, text: string): Promise<Obj | null> {
+  const { data, error } = await admin.rpc("lead_place_answer", { p_lead: lead.id, p_text: text });
+  if (error) { console.error("place answer", error.message); return null; }
+  return data || null;
+}
+/** A lead with no State yet, never asked: about 40 seconds from now (after the AI assistant's answer) the "whatsapp"
+ *  function asks once where they live. It checks everything again before sending. */
+async function schedulePlace(acc: Obj, lead: Obj) {
+  const { data: l } = await admin.from("leads").select("state,contact_only,dnd,stage").eq("id", lead.id).maybeSingle();
+  if (!l || String(l.state || "").trim() || l.contact_only || l.dnd || ["won", "lost"].includes(l.stage)) return;
+  const { count } = await admin.from("activities").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).not("data->ask_place", "is", null);
+  if (count) return;
+  const er = (globalThis as Obj).EdgeRuntime;
+  if (!er?.waitUntil) return;
+  er.waitUntil((async () => {
+    await new Promise((r) => setTimeout(r, 40_000));
+    const { data: tk } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
+    if (!tk?.value?.token) { console.error("ask_place: no scheduler token (nurture.sql)"); return; }
+    const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/whatsapp`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.value.token },
+      body: JSON.stringify({ action: "ask_place", lead_id: lead.id, account_id: acc.id }),
+    });
+    const j = await r.json().catch(() => ({}));
+    console.log("ask_place:", j?.sent ? "sent" : j?.skipped || j?.error || "not sent");
+  })().catch((e) => console.error("ask_place", e)));
+}
+
 /** Still no program after the ad and keywords: ask once which city's training they want (the "whatsapp" function sends it).
  *  True when the question was sent. */
 async function askProgram(acc: Obj, lead: Obj): Promise<boolean> {
@@ -236,11 +274,15 @@ async function storeIncoming(acc: Obj, m: Incoming) {
     const value = step ? pickScreenReply(m.body || "", step) : null;
     if (step && value) screen = { step, value };
   }
+  // An answer to "where do you live?": saved to City / State
+  let place: Obj | null = null;
+  if (!screen && !m.fromMe && acc.provider !== "qr" && !m.media && await placePending(lead).catch(() => false))
+    place = await savePlaceAnswer(lead, m.body || "").catch(() => null);
   const row: Obj = {
     account_id: acc.id, lead_id: lead.id, phone_key: pkey(m.phone),
     direction: m.fromMe ? "out" : "in", sender_id: m.fromMe ? acc.owner_id : null,
     body: m.body || "", media_type: m.media || null, status: m.fromMe ? "sent" : "received",
-    provider_id: m.id || null, created_at: m.at || new Date().toISOString(), auto_answer: !!screen,
+    provider_id: m.id || null, created_at: m.at || new Date().toISOString(), auto_answer: !!screen || !!place,
   };
   const { data: saved, error } = await admin.from("wa_messages").insert(row).select("id").single();
   if (error && !String(error.message).includes("duplicate")) console.error(error.message);
@@ -251,11 +293,12 @@ async function storeIncoming(acc: Obj, m: Incoming) {
       .then(({ error: e }) => { if (e) console.error("wa_ctwa_save", e.message); });
     if (m.hint && !lead.campaign_id) await admin.from("activities").insert({ lead_id: lead.id, kind: "note", text: `Came from an ad · ${m.hint.slice(0, 500)}` });
     // An automatic question was answered or asked: the away message as before, never the AI assistant
-    let automated = !!screen;
+    let automated = !!screen || !!place;
     if (screen) {
       await saveScreenAnswer(lead, screen.step, screen.value, m.body || "").catch((e) => console.error("screen answer", e));
       await askScreen(acc, lead).catch((e) => console.error("ask_screen", e));
     }
+    if (place) await askScreen(acc, lead).catch((e) => console.error("ask_screen", e));   // the thank-you, in the screening flow
     if (acc.provider !== "qr" && await programFromReply(lead, m.body || "").catch((e) => { console.error("program reply", e); return false; })) {
       automated = true;
       await askScreen(acc, lead).catch((e) => console.error("ask_screen", e));
@@ -267,6 +310,7 @@ async function storeIncoming(acc: Obj, m: Incoming) {
         ? await agentReply(acc, lead.id, saved.id).catch((e) => { console.error("agent", e); return false; })
         : false;
       if (!agent) await awayReply(acc, lead.id).catch((e) => console.error("away", e));
+      if (!automated) await schedulePlace(acc, lead).catch((e) => console.error("ask_place", e));
     }
   }
 }
