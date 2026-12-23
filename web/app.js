@@ -2782,7 +2782,7 @@ async function capiStatus(){
   const n=(ev,stt='sent')=>st.counts?.[ev+':'+stt]||0, errOf=w=>Object.entries(st.counts||{}).filter(([k])=>k.endsWith(':error')&&k.startsWith('WA ')===w).reduce((a,[,v])=>a+v,0);
   const on=!!(st.dataset_id&&st.enabled), ef=errOf(false), ew=errOf(true);
   box.innerHTML=ctTile('Meta – lead forms',on?(ef?'warn':'ok'):'off',on?`Dataset ${esc(st.dataset_id)} · Meta's lead ID + stage`:'Off',
-    [['LeadSubmitted',n('LeadSubmitted')],['Contacted',n('Contacted')],['QualifiedLead',n('QualifiedLead')],['RegistrationPaid',n('RegistrationPaid')],['Lost',n('Lost')],['WrongNumber',n('WrongNumber')]],st.last_ok,ef?`${ef} not accepted${st.last_error?': '+st.last_error:''}`:'');
+    [['LeadSubmitted',n('LeadSubmitted')],['Contacted',n('Contacted')],['Unreachable',n('Unreachable')],['QualifiedLead',n('QualifiedLead')],['RegistrationPaid',n('RegistrationPaid')],['Lost',n('Lost')],['WrongNumber',n('WrongNumber')]],st.last_ok,ef?`${ef} not accepted${st.last_error?': '+st.last_error:''}`:'');
   const wb=$('#capiWa');
   if(wb){const waiting=['LeadSubmitted','QualifiedLead','Purchase'].reduce((a,e)=>a+n('WA '+e,'queued')+n('WA '+e,'sending'),0);
     wb.innerHTML=ctTile('Meta – WhatsApp ad chats',st.waba_set&&on?(ew?'warn':'ok'):'none',st.waba_set?`${st.wa_clicks||0} chats with Meta's click ID`:'Waiting for the WhatsApp account to be connected',
