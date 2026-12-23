@@ -1303,6 +1303,7 @@ function awayCard(d){
    numbered list of the active programs; the reply sets the program (whatsapp / whatsapp-webhook functions). On unless switched off. */
 function askProgCard(d){
   const a=d.askProgram=d.askProgram||{on:true};
+  d.askPlace=d.askPlace||{on:true};
   const ps=progList().filter(c=>!isOthersCamp(c)).slice().sort((x,y)=>x.name.localeCompare(y.name)).map((c,i)=>{const city=(c.name.split(/\s[-–]\s/).pop()||c.name).trim();
     return `${i+1}. ${city} – ${/audit/i.test(c.name)?'Gold Audit & Appraisal':'Gold Appraisal'}${(c.language||(/mumbai/i.test(city)?'Hindi':''))?` (${c.language||'Hindi'})`:''}`});
   return `<div class="card" data-tab="msg"><h2>Ask new chats which city</h2><p class="small muted" style="margin-top:-6px">When someone writes on WhatsApp and Dialpro can't tell which program they want (no ad, no city), it asks them once. Their reply (“2”, or the city's name) sets the program, and that program's welcome messages follow. Not sent while someone on the team is replying in that chat.</p>
@@ -1326,6 +1327,10 @@ Is the fee OK for you? Please reply with the number:
 1. Yes
 2. I'd like to discuss it
 3. No</div>
+    <label class="row" style="gap:8px;margin:14px 0 6px"><input type="checkbox" data-sp="askPlace.on" ${d.askPlace?.on!==false?'checked':''}> <b>Ask where they live (town or city, and state)</b></label>
+    <p class="small muted" style="margin:-2px 0 6px">Asked once in every WhatsApp chat whose lead has no State, about 40 seconds after their message, so it comes after the AI assistant's answer. In the chats above it is the last question. Their reply fills the lead's City and State; a reply that isn't a place is left for the team.</p>
+    <div class="code-box small" style="white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;max-width:520px">Hi {first_name}, may we know where you live? 🙏
+Please reply with your town or city and state, for example: *Madurai, Tamil Nadu*</div>
     <p class="small muted" style="margin-top:6px">The list is your active programs (Campaigns), except "Others". Press <b>Save changes</b> at the top.</p></div>`;
 }
 V.settings.load=async()=>{setDecor();Promise.allSettled([waSettings(),isAdmin()&&lsSettings(),isAdmin()&&nuSettings()]).then(setDecor)};
@@ -2102,6 +2107,7 @@ document.addEventListener('click',async e=>{
     case'dEnd':tStop('dc');S.dialer=null;render();break;
     case'saveSet':{const d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
       if(d.askProgram){d.askProgram.on=!!d.askProgram.on;d.askProgram.screening=d.askProgram.screening!==false}
+      if(d.askPlace)d.askPlace.on=d.askPlace.on!==false;
       if(d.away){const w=d.away;w.days=[0,1,2,3,4,5,6].filter(i=>w['day'+i]);[0,1,2,3,4,5,6].forEach(i=>delete w['day'+i]);w.on=!!w.on;
         if(w.on&&!String(w.text||'').trim())return toast('Write the away message, or turn it off.');if(w.on&&!w.days.length)return toast('Tick at least one working day for the away message.');if(w.on&&String(w.end||'19:00')<=String(w.start||'09:30'))return toast('Office closes must be later than office opens. For 6 pm pick 06:00 PM (18:00).')}
       if(d.targets){const num=x=>{const n=Math.round(+x);return n>0?n:''};const T=d.targets;['calls','connected','converted'].forEach(k=>T[k]=num(T[k]));for(const [uid,o] of Object.entries(T.agents||{})){['calls','connected','converted'].forEach(k=>{o[k]=num(o[k]);if(o[k]==='')delete o[k]});if(!Object.keys(o).length)delete T.agents[uid]}}
