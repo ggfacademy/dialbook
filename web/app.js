@@ -831,6 +831,333 @@ function tbLinkModal(){modal(`<h2>Training calendar link</h2><p class="small mut
   <p class="small muted">Keep this link private: anyone with it can see that calendar. It is stored where no Dialpro login can read it.</p>
   <div class="row" style="margin-top:10px"><button class="btn primary" data-act="tbSave">Save and sync now</button><button class="btn" data-act="closeMd">Cancel</button></div>`)}
 
+/* BATCH DESIGNS (developer brief "Dialpro: batch designs from the training schedule", 24 Dec 2026)
+   Staff fill in a batch; Dialpro draws its square pamphlet (with the payment QR), two ad images (4:5 and 9:16, no QR) and the
+   Day-1 reminder (PNG and PDF, with the QR) in the browser from the templates in web/designs/, and the owner (admin) approves the set.
+   Downloads only: nothing here posts, sends or broadcasts anything. Database: supabase/batch-designs.sql. */
+const BD_C={ga:{name:'Gold Appraisal',code:'GAC',slug:'gold-appraisal'},gaa:{name:'Gold Audit & Appraisal',code:'GAA',slug:'gold-audit-appraisal'},spi:{name:'Solar Power Installation',code:'SPI',slug:'solar-power-installation'}};
+const BD_L={ta:'Tamil',te:'Telugu',kn:'Kannada',hi:'Hindi',en:'English only'};
+const BD_FONT={ta:"'Baloo Thambi 2'",te:"'Baloo Tammudu 2'",kn:"'Baloo Tamma 2'",hi:"'Baloo 2'",en:"'Poppins'"};
+const BD_MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const BD_MONTH=['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
+const BD_DOW=['SUN','MON','TUE','WED','THU','FRI','SAT'];
+// claim rules: designs never promise jobs or salary, never say licensed, RBI-approved or government job, and use no superlatives
+const BD_BLOCK=[['placement',/\bplacements?\b/i],['job guarantee',/\bjobs?\s+guarantee/i],['guaranteed job',/\bguaranteed\s+(jobs?|employment)\b/i],['100% job',/100\s*%\s*jobs?\b/i],['salary',/\bsalar(y|ies)\b/i],['licensed',/\blicen[cs]ed\b/i],['RBI',/\bR\.?\s?B\.?\s?I\b/i],['government job',/\b(govt\.?|government)\s+jobs?\b/i],['No.1',/\bno\.?\s*1\b(?![\s,.]*\d)/i],['best',/\bbest\b/i],['leading',/\bleading\b/i],['pioneering',/\bpioneer(ing)?\b/i]];
+const BD_KEN=['t1','t2','rib','banner','title','sub','cert','w1a','w1b','w2a','w2b','w3a','w3b','w4a','w4b','w5a','w5b','job'];
+const BD_KCR=['title','sub','cert','w1','w2','w3','w4','w5'];
+const BD_LKEYS=['reminder','govt','venue','bring','photo','aadhaar','copy','edu','eduNote','proof','proofNote','feePay','notPaid','complete','courseFee','gst','cash','qrOnly','scan','call'];
+const BD_KLANG=[...BD_LKEYS,'months','days','morning','afternoon','evening'];
+const BD_KN={t1:'Pamphlet title, line 1',t2:'Pamphlet title, line 2',rib:'Ribbon under the title',banner:'Certificate banner',title:'Course name',sub:'Course description',cert:'Certificate line',job:'Job line (kept for ad text; not printed on these designs)',
+  w1a:'Point 1',w1b:'Point 1, small line',w2a:'Point 2',w2b:'Point 2, small line',w3a:'Point 3',w3b:'Point 3, small line',w4a:'Point 4',w4b:'Point 4, small line',w5a:'Point 5',w5b:'Point 5, small line',
+  w1:'Point 1',w2:'Point 2',w3:'Point 3',w4:'Point 4',w5:'Point 5',reminder:'Important reminder',govt:'Autonomous body of the Govt. of India',venue:'Venue',bring:'Bring these on Day 1',photo:'Passport-size photo',aadhaar:'Aadhaar card',copy:'Photocopy',
+  edu:'Education certificate',eduNote:'8th standard or above',proof:'Fee payment proof',proofNote:'QR receipt or screenshot',feePay:'Fee payment',notPaid:'Not paid yet?',complete:'Pay before the class starts',courseFee:'Course fee',gst:'incl. GST',cash:'Cash not accepted',
+  qrOnly:'Pay by QR code only',scan:'Scan and pay',call:'Call for details',months:'Month names, January to December, with commas',days:'Weekday names, Sunday to Saturday, with commas',morning:'Morning',afternoon:'Afternoon',evening:'Evening'};
+const BD_KINDS={pam:['pamphlet.html',1250,1250,'Pamphlet'],ad45:['ad.html?fmt=45',1080,1350,'Ad image 4:5'],ad916:['ad.html?fmt=916',1080,1920,'Ad image 9:16'],rem:['reminder.html',1413,2000,'Day-1 reminder']};
+const bdSleep=ms=>new Promise(r=>setTimeout(r,ms));
+const bdDate=s=>{const [y,m,d]=String(s).split('-').map(Number);return new Date(y,m-1,d)};
+const bdRx=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+function bdPhone(p){let d=String(p||'').replace(/\D/g,'');if(d.length===12&&d.startsWith('91'))d=d.slice(2);if(d.length===11&&d.startsWith('0'))d=d.slice(1);return /^[6-9]\d{9}$/.test(d)?d.slice(0,5)+' '+d.slice(5):null}
+function bdTime(s){const m=String(s||'').trim().match(/^(\d{1,2})(?:[.:](\d{2}))?\s*([ap])\.?\s*m\.?\s*(?:to|-|–|—)\s*(\d{1,2})(?:[.:](\d{2}))?\s*([ap])\.?\s*m\.?$/i);if(!m)return null;
+  const mk=(h,mi,ap)=>{h=+h;mi=mi||'00';if(h<1||h>12||+mi>59)return null;ap=ap.toLowerCase();return{h,mi,ap,h24:(h%12)+(ap==='p'?12:0)}};
+  const A=mk(m[1],m[2],m[3]),B=mk(m[4],m[5],m[6]);if(!A||!B||B.h24*60+ +B.mi<=A.h24*60+ +A.mi)return null;return[A,B]}
+// the batch's dates in every form the designs use; lg = the class language's wording (month and weekday names)
+function bdDates(b,lg){const a=bdDate(b.starts),e=bdDate(b.ends),n=Math.round((e-a)/DAY)+1,sy=a.getFullYear()===e.getFullYear(),sm=sy&&a.getMonth()===e.getMonth();
+  const dm=d=>d.getDate()+' '+BD_MON[d.getMonth()],Y=d=>d.getFullYear();
+  const pam=n===1?`${dm(a)} ${Y(a)}`:(sy?`${dm(a)} ${n===2?'&':'to'} ${dm(e)} ${Y(e)}`:`${dm(a)} ${Y(a)} ${n===2?'&':'to'} ${dm(e)} ${Y(e)}`);
+  const lm=String(lg?.months||'').split(',').map(x=>x.trim()),ld=String(lg?.days||'').split(',').map(x=>x.trim());
+  const two=(x,y,sep)=>n===1?x:x+sep+y;
+  return{n,pam,
+    tag:b.label?b.label.trim().toUpperCase():b.course==='ga'?'':two(BD_DOW[a.getDay()],BD_DOW[e.getDay()],n===2?' & ':' - '),
+    days:two(BD_DOW[a.getDay()],BD_DOW[e.getDay()],n===2?' · ':' – '),
+    daysR:lg?two(ld[a.getDay()]||'',ld[e.getDay()]||'',n===2?' · ':' – '):'',
+    big:n===1?String(a.getDate()):a.getDate()+'–'+e.getDate(),
+    mon:sm?`${BD_MONTH[a.getMonth()]} ${Y(a)}`:sy?`${BD_MON[a.getMonth()].toUpperCase()} – ${BD_MON[e.getMonth()].toUpperCase()} ${Y(e)}`:`${BD_MON[a.getMonth()].toUpperCase()} ${Y(a)} – ${BD_MON[e.getMonth()].toUpperCase()} ${Y(e)}`,
+    monR:lg?(sm?`${lm[a.getMonth()]} ${Y(a)}`:sy?`${lm[a.getMonth()]} – ${lm[e.getMonth()]} ${Y(e)}`:`${lm[a.getMonth()]} ${Y(a)} – ${lm[e.getMonth()]} ${Y(e)}`):'',
+    file:BD_MON[a.getMonth()].toUpperCase()+' '+String(Y(a)).slice(2)}}
+// the address without a city, state or PIN typed at its end (the designs add "City - PIN" themselves)
+function bdAddr(b){let a=String(b.address||'').trim();
+  for(let i=0;i<3;i++){a=a.replace(/[\s,.–-]+$/,'').replace(/[\s,–-]*\b\d{3}\s?\d{3}$/,'');if(b.state)a=a.replace(new RegExp('[\\s,–-]*'+bdRx(b.state.trim())+'$','i'),'');a=a.replace(new RegExp('[\\s,–-]*'+bdRx(b.city.trim())+'$','i'),'')}
+  return a.replace(/[\s,.–-]+$/,'')}
+function bdScopes(b){return b.lang==='en'?[`course:${b.course}:en`]:[`course:${b.course}:en`,`course:${b.course}:${b.lang}`,`lang:${b.lang}`]}
+function bdScopeName(s){const p=s.split(':');return p[0]==='lang'?`Reminder lines, dates and times · ${BD_L[p[1]]}`:`${BD_C[p[1]]?.name||p[1]} · ${p[2]==='en'?'English':BD_L[p[2]]}`}
+const bdScopeSort=(a,b)=>(a.startsWith('lang')-b.startsWith('lang'))||a.localeCompare(b);
+const bdKeys=s=>s.startsWith('lang:')?BD_KLANG:s.endsWith(':en')?BD_KEN:BD_KCR;
+// fixed wording goes into the designs as HTML: everything escaped except <b>, then the batch's timing and days filled in
+function bdWord(v,vars){return esc(v||'').replace(/&lt;(\/?)b&gt;/g,'<$1b>').replace(/\{(timing|time|days)\}/g,(_,k)=>esc(vars[k]||''))}
+function bdBlocked(fields){for(const [lab,val,isAddr] of fields){const s=String(val||'');for(const [w,re] of BD_BLOCK){if(isAddr&&w==='No.1')continue;if(re.test(s))return `“${w}” is not allowed (${lab}). Designs must not promise jobs or salary, or say licensed, RBI-approved, government job, No.1, best or leading.`}}return ''}
+// checks before a batch is saved (make=true: also what "Make designs" needs)
+function bdCheck(b,make){
+  if(!BD_C[b.course])return 'Pick the course';if(!BD_L[b.lang])return 'Pick the class language';
+  if(String(b.city||'').trim().length<2)return 'Write the city';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(b.starts||'')||!/^\d{4}-\d{2}-\d{2}$/.test(b.ends||''))return 'Pick the start and end dates';
+  if(b.ends<b.starts)return 'The end date is before the start date';
+  if(Math.round((bdDate(b.ends)-bdDate(b.starts))/DAY)>13)return 'A batch can be at most 14 days long. Check the dates.';
+  if(!bdTime(b.timing))return 'Write the timing like 11.00 am to 5.00 pm';
+  if(!String(b.venue||'').trim())return 'Write the venue name';if(!String(b.address||'').trim())return 'Write the venue address';
+  if(!/^\d{6}$/.test(b.pin||''))return 'The PIN code must be 6 digits';
+  if(!Number.isInteger(b.fee)||b.fee<=0)return 'The fee must be a number, like 25000';
+  if(!b.phones.length)return 'Add at least one phone number';if(b.phones.length>3)return 'At most 3 phone numbers';
+  if(b.phones.some(p=>!bdPhone(p)))return 'Each phone number must be a 10-digit mobile number';
+  const bl=bdBlocked([['city',b.city],['state',b.state],['batch label',b.label],['timing',b.timing],['venue',b.venue],['address',b.address,true],['venue in the local language',b.venue_local]]);if(bl)return bl;
+  if(make){if(!b.qr_url)return 'Upload the payment QR first (Edit batch)';if(b.lang!=='en'&&!String(b.venue_local||'').trim())return `Write the venue in ${BD_L[b.lang]} first (Edit batch)`}
+  return ''}
+// ads name only the next batch of a course in a city
+function bdAdsSkip(b){const t0=ymd(now()),c=b.city.trim().toLowerCase();
+  const o=S.bd.batches.filter(x=>x.id!==b.id&&!x.archived&&x.course===b.course&&x.city.trim().toLowerCase()===c&&x.ends>=t0&&x.starts<b.starts).sort((p,q)=>p.starts<q.starts?-1:1)[0];
+  return o?`${b.city.trim()} has an earlier ${BD_C[b.course].name} batch (${fmtD(bdDate(o.starts))}). Ads name only the next batch, so this set has no ad images.`:''}
+function bdNames(b){const C=BD_C[b.course],D=bdDates(b),city=b.city.trim().toUpperCase(),lab=b.label?' '+b.label.trim().toUpperCase():'',a=bdDate(b.starts);
+  const clean=s=>s.replace(/[\\/:*?"<>|]+/g,'-'),slug=s=>String(s).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  const ad=`${C.slug}-${slug(b.city)}${b.label?'-'+String(b.label).toLowerCase().replace(/[^a-z0-9]+/g,''):''}-${BD_MON[a.getMonth()].toLowerCase()}${String(a.getFullYear()).slice(2)}-pamphlet`;
+  return{pam:clean(`MSME ${C.code} ${city}${lab} - ${D.file} PAMPHLET`)+'.png',ad45:ad+'-4x5.png',ad916:ad+'-9x16.png',rem:clean(`REMINDER ${C.code} ${city}${lab} - ${D.file}`),zip:clean(`MSME ${C.code} ${city}${lab} - ${D.file} DESIGNS`)}}
+// what Dialpro fills into the templates (kept with the set, so a set can always be drawn again exactly as it was made)
+function bdCompose(b){const W=S.bd.words,loc=b.lang!=='en',en=W[`course:${b.course}:en`]?.data,cr=loc?W[`course:${b.course}:${b.lang}`]?.data:{},lg=loc?W[`lang:${b.lang}`]?.data:null;
+  if(!en)throw new Error(`The English wording for ${BD_C[b.course].name} is missing (Design wording).`);
+  if(loc&&!cr)throw new Error(`There is no ${BD_L[b.lang]} wording for ${BD_C[b.course].name} yet. The owner adds it in Design wording.`);
+  if(loc&&!lg)throw new Error(`There is no ${BD_L[b.lang]} reminder wording yet (Design wording).`);
+  if(loc&&(String(lg.months||'').split(',').length!==12||String(lg.days||'').split(',').length!==7))throw new Error(`The ${BD_L[b.lang]} month or weekday names are incomplete (Design wording).`);
+  const bl=bdBlocked(Object.entries(en).filter(([k])=>k!=='job').map(([k,v])=>['English wording: '+(BD_KN[k]||k),v]));if(bl)throw new Error(bl);
+  const D=bdDates(b,lg),[A,B]=bdTime(b.timing),per=t=>!lg?'':t.h24<12?lg.morning:t.h24<16?lg.afternoon:lg.evening;
+  const tPam=`${A.h}.${A.mi} ${A.ap}m to ${B.h}.${B.mi} ${B.ap}m`,tRem=`${A.h}:${A.mi} ${A.ap.toUpperCase()}M – ${B.h}:${B.mi} ${B.ap.toUpperCase()}M`;
+  const sh=t=>`${per(t)} ${t.h}${t.mi==='00'?'':':'+t.mi}`,vars={timing:tPam,time:loc?`${sh(A)} – ${sh(B)}`:'',days:D.daysR};
+  const f=v=>bdWord(v,vars),city=b.city.trim(),pin=b.pin,addr=bdAddr(b),phones=b.phones.map(bdPhone),n=Number(b.fee).toLocaleString('en-IN');
+  const venue=b.venue.trim(),vCity=new RegExp('\\b'+bdRx(city)+'\\b','i').test(venue)?venue:venue+', '+city;
+  const pam={course:b.course,lang:b.lang,t1:f(en.t1),t2:f(en.t2),rib:f(en.rib),banner:f(en.banner),date:esc(D.pam),tag:esc(D.tag),time:esc(tPam),
+    vn:esc(venue.toUpperCase())+',',va:(addr?esc(addr)+', ':'')+`<span style="white-space:nowrap">${esc(city)} - ${esc(pin)}.</span>`,
+    fee:`Rs.${n}/-`,note:b.fee_gst?'incl. GST<br>(Cash Deposit Not Allowed)':'(Cash Deposit Not Allowed)',phones:esc(phones.join(' / ')),
+    why:[1,2,3,4,5].map(i=>[f(en[`w${i}a`]),f(en[`w${i}b`]),loc?f(cr[`w${i}`]):'']),qr:b.qr_url};
+  const rem={lang:b.lang,en:esc(en.title).replace(/&amp;/g,"<span class='amp'>&amp;</span>"),reg:loc?f(cr.title):'',sub:f(en.sub)+(b.label?' · '+esc(b.label.trim()):''),subR:loc?f(cr.sub):'',
+    days:D.days,daysR:loc?esc(D.daysR):'',big:D.big,mon:D.mon,monR:loc?esc(D.monR):'',time:tRem,timeR:loc?esc(`${per(A)} ${A.h}:${A.mi} – ${per(B)} ${B.h}:${B.mi}`):'',
+    fee:'₹'+n,gst:!!b.fee_gst,phones:phones.map(esc),v:esc(vCity),vR:loc?esc(b.venue_local||''):'',
+    addr:(addr?esc(addr)+', ':'')+`<span style="white-space:nowrap">${esc(city)} – ${esc(pin)}</span>`,cert:f(en.cert),certR:loc?f(cr.cert):'',qr:b.qr_url};
+  const l={font:BD_FONT[b.lang],month:''};for(const k of BD_LKEYS)l[k]=loc?f(lg[k]):'';
+  return{pam:{d:pam},rem:{d:rem,l},names:bdNames(b)}}
+// what still needs a native check before the owner can approve; [] when nothing
+function bdUnchecked(b,set){const W=S.bd.words,out=[];
+  for(const s of (set?set.scopes:bdScopes(b))){if(s.endsWith(':en'))continue;const w=W[s];if(!w)out.push(bdScopeName(s)+': missing');else if(!w.checked_at)out.push(bdScopeName(s)+': not checked by a native speaker');else if(set&&new Date(w.text_at)>new Date(set.made_at))out.push(bdScopeName(s)+': changed after these designs were made');}
+  if(b.lang!=='en'&&!b.venue_local_checked_at)out.push(`Venue in ${BD_L[b.lang]}: not checked by a native speaker`);
+  return out}
+
+/* drawing: each template opens in a hidden same-origin frame with the batch data after the #, and modern-screenshot
+   (web/designs/modern-screenshot.js, MIT) turns it into a picture. Fonts are served from web/designs/fonts so they are drawn exactly. */
+let bdQ=Promise.resolve();
+const bdQrBlob={};
+async function bdQrLocal(url){if(!url)return '';if(bdQrBlob[url])return bdQrBlob[url];const r=await fetch(url);if(!r.ok)throw new Error('Could not load the payment QR');return bdQrBlob[url]=URL.createObjectURL(await r.blob())}
+function bdShot(kind,data,o={}){const job=bdQ.then(()=>bdShot1(kind,data,o));bdQ=job.catch(()=>{});return job}
+async function bdShot1(kind,data,o){const ms=await loadScript('designs/modern-screenshot.js','modernScreenshot');const [file,w,h]=BD_KINDS[kind];
+  const d=JSON.parse(JSON.stringify(kind==='rem'?data.rem:{d:data.pam.d}));d.d.qr=kind.startsWith('ad')?'':await bdQrLocal(d.d.qr);
+  const f=document.createElement('iframe');f.setAttribute('aria-hidden','true');f.tabIndex=-1;f.style.cssText=`position:fixed;left:-30000px;top:0;width:${w}px;height:${h}px;border:0`;
+  f.src=`designs/${file}#${encodeURIComponent(JSON.stringify(d))}`;
+  try{await new Promise((res,rej)=>{f.onload=res;document.body.appendChild(f);setTimeout(()=>rej(new Error('The design template took too long to open')),30000)});
+    const doc=f.contentDocument;for(let i=0;i<150&&doc.documentElement.getAttribute('data-ready')!=='1';i++)await bdSleep(100);
+    if(doc.documentElement.getAttribute('data-ready')!=='1')throw new Error('The design did not finish drawing. Try again.');
+    await doc.fonts.ready;await Promise.all([...doc.images].map(im=>im.complete?0:new Promise(r=>{im.onload=im.onerror=r})));await bdSleep(150);
+    if(o.mark){const m=doc.createElement('div'),fs=Math.round(Math.min(w,h)*(o.mark.length>6?.075:.16));
+      m.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;z-index:2147483647;display:flex;align-items:center;justify-content:center;pointer-events:none;overflow:hidden';
+      m.innerHTML=`<div style="transform:rotate(-30deg);font:700 ${fs}px Poppins,sans-serif;letter-spacing:.04em;white-space:nowrap;color:rgba(196,24,24,.34);border:${Math.round(fs*.08)}px solid rgba(196,24,24,.34);border-radius:${Math.round(fs*.15)}px;padding:.08em .4em">${esc(o.mark)}</div>`;
+      doc.body.appendChild(m)}
+    // the drawn canvas belongs to the frame's page, and a removed frame never finishes toBlob: copy it into this page first
+    const src=await ms.domToCanvas(doc.documentElement,{width:w,height:h,scale:o.scale||1,timeout:30000}),cv=document.createElement('canvas');
+    cv.width=src.width;cv.height=src.height;cv.getContext('2d').drawImage(src,0,0);return cv}
+  finally{f.remove()}}
+const bdBlob=(cv,type='image/png',q)=>new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('Could not make the picture')),type,q));
+function bdShrink(cv,w,h){const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(cv,0,0,w,h);return c}
+// a one-page PDF holding the reminder as a JPEG, at the size the old print-to-PDF gave (1413 × 2000 px = 1059.75 × 1500 pt)
+function bdPdf(jpg,w,h){const te=new TextEncoder(),parts=[],offs=[];let len=0;const push=u=>{parts.push(u);len+=u.length},s=x=>push(te.encode(x));
+  const obj=(n,dict,stream)=>{offs[n]=len;s(`${n} 0 obj\n${dict}\n`);if(stream){s('stream\n');push(stream);s('\nendstream\n')}s('endobj\n')};
+  const pw=1059.75,ph=1500;push(new Uint8Array([37,80,68,70,45,49,46,52,10,37,226,227,207,211,10]));
+  obj(1,'<< /Type /Catalog /Pages 2 0 R >>');obj(2,'<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
+  obj(4,`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>`,jpg);
+  const c=te.encode(`q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`);obj(5,`<< /Length ${c.length} >>`,c);
+  const x=len;s('xref\n0 6\n0000000000 65535 f \n'+[1,2,3,4,5].map(i=>String(offs[i]).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`);
+  return new Blob(parts,{type:'application/pdf'})}
+// a zip with the files stored as they are (PNG and PDF are already compressed)
+const BD_CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function bdCrc(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=BD_CRC[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function bdZipBlob(files){const te=new TextEncoder(),parts=[],cen=[];let off=0;const d=new Date();
+  const tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+  for(const f of files){const nm=te.encode(f.name),crc=bdCrc(f.data),sz=f.data.length;
+    const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(10,tm,true);h.setUint16(12,dt,true);h.setUint32(14,crc,true);h.setUint32(18,sz,true);h.setUint32(22,sz,true);h.setUint16(26,nm.length,true);
+    parts.push(new Uint8Array(h.buffer),nm,f.data);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(12,tm,true);c.setUint16(14,dt,true);c.setUint32(16,crc,true);c.setUint32(20,sz,true);c.setUint32(24,sz,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+    cen.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+sz}
+  const cs=cen.reduce((t,x)=>t+x.length,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,new Uint8Array(e.buffer)],{type:'application/zip'})}
+// every file of a set, drawn at full size: [{kind,name,blob}]
+async function bdFiles(set,mark,prog){const D=set.data,N=D.names,sfx=mark?' - DRAFT':'',out=[];const ks=set.no_ads?['pam','rem']:['pam','ad45','ad916','rem'];
+  const nm=(n)=>mark?n.replace(/(\.[a-z]+)$/i,sfx+'$1'):n;
+  for(let i=0;i<ks.length;i++){const k=ks[i];prog&&prog(`Drawing ${BD_KINDS[k][3].toLowerCase()} (${i+1} of ${ks.length})…`);
+    if(k==='rem'){const cv=await bdShot('rem',D,{scale:2,mark});out.push({kind:'rem',name:nm(N.rem+'.png'),blob:await bdBlob(bdShrink(cv,1413,2000))});
+      out.push({kind:'pdf',name:nm(N.rem+'.pdf'),blob:bdPdf(new Uint8Array(await (await bdBlob(cv,'image/jpeg',.92)).arrayBuffer()),cv.width,cv.height)})}
+    else out.push({kind:k,name:nm(N[k]),blob:await bdBlob(await bdShot(k,D,{scale:k==='pam'?2:1,mark}))})}
+  return out}
+
+/* page */
+V.designs={mount(){
+  if(!isMgr())return head('Batch designs')+'<div class="empty"><h3>For managers and admins</h3><p>Ask your admin for access.</p></div>';
+  return head('Batch designs','Pamphlet, ad images and Day-1 reminder for each training batch, made from the batch details. The owner approves each set; staff download it.',
+    `${isAdmin()?`<button class="btn" data-act="bdWords">${ic('edit')}Design wording</button>`:''}<button class="btn primary" data-act="bdNew">${ic('plus')}New batch</button>`)+`<div id="vb">${loadingHTML}</div>`;
+},async load(){if(!isMgr())return;const rv=S.rv;
+  try{await bdLoad()}catch(err){if(rv!==S.rv)return;const vb=$('#vb');if(vb)vb.innerHTML=`<div class="empty"><h3>Not switched on yet</h3><p>Ask your admin to run <b>supabase/batch-designs.sql</b> in Supabase.</p></div>`;console.error(err);return}
+  if(rv!==S.rv)return;bdDraw()}};
+async function bdLoad(){const [b,s,w]=await Promise.all([sb.from('design_batches').select('*').order('starts'),sb.from('design_sets').select('id,batch_id,status,sig,scopes,no_ads,files,made_by,made_at,approved_by,approved_at,replaced_at').order('made_at',{ascending:false}),sb.from('design_wording').select('*')]);
+  for(const r of [b,s,w])if(r.error)throw r.error;
+  S.bd={prev:{},data:{},arch:false,cur:null,...(S.bd||{}),batches:b.data||[],sets:s.data||[],words:Object.fromEntries((w.data||[]).map(x=>[x.scope,x]))}}
+const bdBatch=id=>S.bd.batches.find(x=>x.id===id);
+function bdState(b){const ss=S.bd.sets.filter(x=>x.batch_id===b.id),cur=ss.find(x=>x.status!=='replaced');
+  return cur?.status==='approved'?['ok','Approved']:cur?['draft','Waiting for approval']:ss.length?['warn','Details changed · make again']:['','No designs yet']}
+function bdDraw(){const vb=$('#vb');if(!vb||S.view!=='designs')return;vb.innerHTML=S.bd.cur&&bdBatch(S.bd.cur)?bdDetail(bdBatch(S.bd.cur)):bdList();if(S.bd.cur)bdPreviews()}
+function bdList(){S.bd.cur=null;const t0=ymd(now()),all=S.bd.batches.filter(x=>!!x.archived===!!S.bd.arch),up=all.filter(x=>x.ends>=t0),past=all.filter(x=>x.ends<t0).reverse();
+  const row=x=>{const [c,l]=bdState(x),a=bdDate(x.starts);return `<button class="bd-row" data-act="bdOpen" data-id="${x.id}"><span class="bd-day"><span>${BD_MON[a.getMonth()]}</span><b>${a.getDate()}</b></span>
+    <span class="bd-main"><b>${esc(BD_C[x.course].name)} · ${esc(x.city)}${x.label?' · '+esc(x.label):''}</b><span class="small muted">${esc(bdDates(x).pam)} · ${esc(x.timing)} · ${esc(BD_L[x.lang])}</span></span><span class="pill bd-st ${c}">${esc(l)}</span></button>`};
+  const narch=S.bd.batches.filter(x=>x.archived).length;
+  return (all.length?`${up.length?`<div class="bd-list">${up.map(row).join('')}</div>`:''}${past.length?`<h2 class="bd-h">Finished</h2><div class="bd-list">${past.map(row).join('')}</div>`:''}`
+    :`<div class="empty"><h3>${S.bd.arch?'No archived batches':'No batches yet'}</h3><p>${S.bd.arch?'':'Press <b>New batch</b> and fill in the details from the training schedule.'}</p></div>`)
+    +(narch||S.bd.arch?`<p class="small" style="margin-top:14px"><button class="btn sm ghost" data-act="bdShowArch">${S.bd.arch?'Back to current batches':`Archived batches (${narch})`}</button></p>`:'')}
+function bdDetail(b){const ss=S.bd.sets.filter(x=>x.batch_id===b.id),cur=ss.find(x=>x.status!=='replaced'),old=ss.filter(x=>x.status==='replaced'),C=BD_C[b.course],D=bdDates(b),loc=b.lang!=='en';
+  const kv=(k,v)=>`<div><dt>${k}</dt><dd>${v}</dd></div>`,p=S.bd.prog;
+  const facts=`<dl class="bd-kv">${kv('Course',esc(C.name))}${kv('City',esc(b.city)+(b.state?', '+esc(b.state):''))}${b.label?kv('Batch',esc(b.label)):''}
+    ${kv('Dates',`<b>${esc(D.pam)}</b> <span class="muted">· ${D.n} day${D.n>1?'s':''}, ${esc(D.days)}</span>`)}${kv('Timing',esc(b.timing))}
+    ${kv('Venue',`${esc(b.venue)}<div class="small muted">${bdAddr(b)?esc(bdAddr(b))+', ':''}${esc(b.city)} - ${esc(b.pin)}</div>`)}
+    ${loc?kv(`Venue in ${BD_L[b.lang]}`,b.venue_local?`${esc(b.venue_local)}<div class="small ${b.venue_local_checked_at?'muted':'bd-bad'}">${b.venue_local_checked_at?`Checked by ${esc(b.venue_local_checked_by)} on ${esc(fmtD(b.venue_local_checked_at))}`:'Not checked by a native speaker yet'}</div>`:'<span class="bd-bad">Missing</span>'):''}
+    ${kv('Fee',`<b>Rs.${Number(b.fee).toLocaleString('en-IN')}/-</b> ${b.fee_gst?'incl. GST':'<span class="muted">(GST not mentioned)</span>'}`)}${kv('Phones',b.phones.map(x=>esc(bdPhone(x)||x)).join('<br>'))}
+    ${kv('Languages','English'+(loc?' + '+BD_L[b.lang]:' only'))}${b.campaign_id&&camp(b.campaign_id)?kv('Program',esc(camp(b.campaign_id).name)):''}
+    ${kv('Payment QR',b.qr_url?`<img class="bd-qr" src="${esc(b.qr_url)}" alt="Payment QR code">`:'<span class="bd-bad">Not uploaded yet</span>')}</dl>`;
+  let right;
+  if(!cur)right=`<div class="bd-none"><p>${old.length?'The batch details changed after the last designs were made, so they were replaced. Make them again for the owner to approve.':'No designs for this batch yet.'}</p><button class="btn primary" data-act="bdMake" data-id="${b.id}">${ic('image')}Make designs</button></div>`;
+  else{const un=bdUnchecked(b,cur),ok=cur.status==='approved',ks=cur.no_ads?['pam','rem']:['pam','ad45','ad916','rem'];
+    right=`<div class="bd-sethead"><div><span class="pill bd-st ${ok?'ok':'draft'}">${ok?'Approved':'Waiting for approval'}</span>
+      <span class="small muted">Made ${esc(fmtDT(cur.made_at))} by ${esc(nameOf(cur.made_by))}${ok?` · approved ${esc(fmtDT(cur.approved_at))} by ${esc(nameOf(cur.approved_by))}`:''}</span></div>
+      <div class="row">${ok?`<button class="btn primary" data-act="bdZip" data-id="${cur.id}">${ic('down')}Download zip</button>`:`${isAdmin()?`<button class="btn primary" data-act="bdApprove" data-id="${cur.id}"${un.length?' disabled title="Everything in the list must be checked first"':''}>Approve</button>`:''}<button class="btn" data-act="bdZip" data-id="${cur.id}">${ic('down')}Download draft</button>`}
+      <button class="btn ghost" data-act="bdMake" data-id="${b.id}" data-v="${ok?'approved':''}">Make again</button></div></div>
+      ${!ok?`<div class="bd-checks">${un.length?`<b>Before the owner can approve</b><ul>${un.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><span class="small muted">${isAdmin()?'Wording: Design wording. Venue: Edit batch.':'The owner records the native speaker’s check in Design wording; the venue check is in Edit batch.'}</span>`:`<b>Ready for approval.</b> <span class="small muted">${isAdmin()?'Look at every design next to the batch details, then approve.':'The owner looks at the designs and approves them.'}</span>`}</div>`:''}
+      ${cur.no_ads?`<p class="small muted bd-noads">${esc(cur.no_ads)}</p>`:''}
+      <p class="small" id="bdMsg" aria-live="polite">${p&&p.set===cur.id?esc(p.msg):''}</p>
+      <div class="bd-prev">${ks.map(k=>`<figure class="bd-fig bd-${k}"><button class="bd-thumb" data-act="bdView" data-v="${k}" id="bdT-${k}" aria-label="${BD_KINDS[k][3]}, larger"><span class="small muted">Drawing…</span></button><figcaption>${BD_KINDS[k][3]}${k==='pam'||k==='rem'?' · with QR':''}</figcaption></figure>`).join('')}</div>
+      ${ok&&cur.files?`<p class="small muted">Files: ${cur.files.map(f=>`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(' · ')}</p>`:''}`}
+  const hist=old.length?`<details class="bd-hist"><summary>Earlier sets (${old.length}) · kept, marked replaced</summary><ul>${old.map(x=>`<li><span>Made ${esc(fmtDT(x.made_at))} by ${esc(nameOf(x.made_by))}${x.approved_at?` · approved ${esc(fmtDT(x.approved_at))} by ${esc(nameOf(x.approved_by))}`:' · not approved'} · replaced ${esc(fmtDT(x.replaced_at))}</span>${x.files?`<span class="small">${x.files.map(f=>`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(' · ')}</span>`:''}</li>`).join('')}</ul></details>`:'';
+  return `<div class="row" style="margin-bottom:12px"><button class="btn sm ghost" data-act="bdBack">← All batches</button><span class="spacer"></span><button class="btn sm" data-act="bdEdit" data-id="${b.id}">${ic('edit')}Edit batch</button><button class="btn sm ghost" data-act="bdArch" data-id="${b.id}" data-v="${b.archived?'0':'1'}">${b.archived?'Bring back':'Archive'}</button></div>
+    <div class="bd-wrap"><section class="card bd-facts"><h2>${esc(C.name)} · ${esc(b.city)}${b.label?' · '+esc(b.label):''}</h2><p class="small muted" style="margin:-6px 0 10px">Check the dates and fee against these details again on the day you post.</p>${facts}</section>
+    <section class="card bd-sets"><h2>Designs</h2>${right}${hist}</section></div>`}
+// previews: an approved set shows its stored files; a draft is drawn small, with the DRAFT mark
+async function bdPreviews(){const b=bdBatch(S.bd.cur),cur=b&&S.bd.sets.find(x=>x.batch_id===b.id&&x.status!=='replaced');if(!cur)return;
+  const ks=cur.no_ads?['pam','rem']:['pam','ad45','ad916','rem'],show=(k,src)=>{const el=$('#bdT-'+k);if(el){el.innerHTML=`<img src="${esc(src)}" alt="">`;el.dataset.src=src}};
+  if(cur.status==='approved'&&cur.files){for(const k of ks){const f=cur.files.find(x=>x.kind===k);if(f)show(k,f.url)}return}
+  const key=cur.id+'|'+bdUnchecked(b,cur).length,P=S.bd.prev[key]||(S.bd.prev[key]={});
+  try{const data=await bdSetData(cur),mark=bdUnchecked(b,cur).length?'DRAFT – NOT CHECKED':'DRAFT';
+    for(const k of ks){if(!P[k]){const cv=await bdShot(k,data,{scale:k==='rem'?.4:.45,mark});P[k]=cv.toDataURL('image/jpeg',.85)}if(S.bd.cur!==b.id)return;show(k,P[k])}}
+  catch(err){fail(err);for(const k of ks){const el=$('#bdT-'+k);if(el&&!el.dataset.src)el.innerHTML='<span class="small bd-bad">Could not draw</span>'}}}
+async function bdSetData(set){if(S.bd.data[set.id])return S.bd.data[set.id];const {data}=await R(sb.from('design_sets').select('data').eq('id',set.id).single());return S.bd.data[set.id]=data.data}
+function bdView(t){const src=t.dataset.src;if(!src)return;modal(`<h2>${esc(BD_KINDS[t.dataset.v][3])}</h2><img src="${esc(src)}" alt="" style="width:100%;height:auto;border:1px solid var(--line);border-radius:8px;margin-top:8px">`)}
+async function bdMake(id,btn){const b=bdBatch(id);const err=bdCheck(b,true);if(err)return toast(err);
+  const data=bdCompose(b),noAds=bdAdsSkip(b),lab=btn.innerHTML;btn.disabled=true;btn.textContent='Making…';
+  let sid;try{sid=await rpc('design_set_new',{p_batch:id,p_data:data,p_scopes:bdScopes(b),p_no_ads:noAds||null})}catch(er){btn.disabled=false;btn.innerHTML=lab;throw er}
+  S.bd.data[sid]=data;await bdLoad();S.bd.cur=id;bdDraw();toast(noAds?'Designs made. '+noAds:'Designs made. They show a DRAFT mark until the owner approves them.')}
+function bdMsg(set,msg){S.bd.prog=msg?{set,msg}:null;const el=$('#bdMsg');if(el)el.textContent=msg||''}
+async function bdApprove(sid){const set=S.bd.sets.find(x=>x.id===sid),b=bdBatch(set.batch_id);const un=bdUnchecked(b,set);if(un.length)return toast(un[0]);
+  try{const files=await bdFiles({...set,data:await bdSetData(set)},'',m=>bdMsg(sid,m)),up=[];
+    for(let i=0;i<files.length;i++){const f=files[i];bdMsg(sid,`Saving ${f.name}…`);const ext=f.kind==='pdf'?'pdf':'png',path=`designs/${b.id}/${sid}/${Date.now()}-${i+1}-${f.kind}.${ext}`;
+      const {error}=await sb.storage.from('wa-media').upload(path,f.blob,{contentType:ext==='pdf'?'application/pdf':'image/png',upsert:false});if(error)throw error;
+      up.push({kind:f.kind,name:f.name,url:sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl})}
+    bdMsg(sid,'Approving…');await rpc('design_approve',{p_set:sid,p_files:up});bdMsg(sid,'');await bdLoad();bdDraw();toast('Approved. Staff can download the zip now.')}
+  catch(err){bdMsg(sid,'');throw err}}
+async function bdZip(sid,btn){const set=S.bd.sets.find(x=>x.id===sid),b=bdBatch(set.batch_id),data=await bdSetData(set),N=data.names;btn.disabled=true;
+  try{let files;if(set.status==='approved'&&set.files){files=[];for(const f of set.files){bdMsg(sid,`Fetching ${f.name}…`);const r=await fetch(f.url);if(!r.ok)throw new Error('Could not fetch '+f.name);files.push({name:f.name,data:new Uint8Array(await r.arrayBuffer())})}}
+    else{const fs=await bdFiles({...set,data},bdUnchecked(b,set).length?'DRAFT – NOT CHECKED':'DRAFT',m=>bdMsg(sid,m));files=[];for(const f of fs)files.push({name:f.name,data:new Uint8Array(await f.blob.arrayBuffer())})}
+    bdMsg(sid,'');dlBlob(N.zip+(set.status==='approved'?'':' - DRAFT')+'.zip',bdZipBlob(files))}
+  finally{bdMsg(sid,'');btn.disabled=false}}
+
+/* New / Edit batch */
+function bdForm(id){const b=id?bdBatch(id):{course:'ga',lang:'ta',fee_gst:true,phones:[]};S.bdQr=null;
+  const camps=(S.campaigns||[]).filter(c=>c.active!==false||c.id===b.campaign_id);
+  const f=(k,lab,v,extra='')=>`<label class="field"><span>${lab}</span><input class="input" id="bdf-${k}" value="${esc(v??'')}" ${extra}></label>`;
+  modal(`<h2>${id?'Edit batch':'New batch'}</h2><p class="small muted" style="margin-top:-6px">Fill this in from the training schedule. Dialpro writes the dates, days, fee and venue lines on the designs from it.</p>
+  <form id="bdForm" class="bd-form">
+    <div class="grid2"><label class="field"><span>Course</span><select class="input" id="bdf-course">${Object.entries(BD_C).map(([k,c])=>opt(k,c.name,b.course)).join('')}</select></label>
+      <label class="field"><span>Class language</span><select class="input" id="bdf-lang">${Object.entries(BD_L).map(([k,l])=>opt(k,l,b.lang)).join('')}</select></label></div>
+    <div class="grid2">${f('city','City',b.city,'required maxlength="40"')}${f('state','State',b.state,'maxlength="40"')}</div>
+    <div class="grid2">${f('label','Batch label (only if the city has two batches)',b.label,'placeholder="Batch 2" maxlength="20"')}${f('timing','Timing',b.timing,'placeholder="11.00 am to 5.00 pm" required')}</div>
+    <div class="grid2">${f('starts','Start date',b.starts,'type="date" required')}${f('ends','End date',b.ends,'type="date" required')}</div>
+    ${f('venue','Venue name',b.venue,'required maxlength="120" placeholder="Residency Hotel"')}
+    <div class="grid2">${f('address','Venue address',b.address,'required maxlength="200"')}${f('pin','PIN code',b.pin,'inputmode="numeric" maxlength="6" required')}</div>
+    <div id="bdf-locbox" class="grid2"${b.lang==='en'?' hidden':''}>${f('vlocal','Venue in the class language (for the reminder)',b.venue_local,'maxlength="160"')}
+      <label class="field"><span>Checked by (a native speaker)</span><input class="input" id="bdf-vchk" value="${esc(b.venue_local_checked_by||'')}" data-was="${esc(b.venue_local_checked_by||'')}" maxlength="60" placeholder="Name"></label></div>
+    <div class="grid2">${f('fee','Fee (Rs.)',b.fee,'inputmode="numeric" placeholder="25000" required')}<label class="field bd-check"><input type="checkbox" id="bdf-gst"${b.fee_gst!==false?' checked':''}><span>Fee includes GST</span></label></div>
+    <div class="grid3">${[0,1,2].map(i=>f('ph'+i,`Phone ${i+1}${i?' (optional)':''}`,b.phones[i]?bdPhone(b.phones[i])||b.phones[i]:'','inputmode="tel" maxlength="16"')).join('')}</div>
+    <label class="field"><span>Program in Dialpro (optional)</span><select class="input" id="bdf-camp">${opt('','None',b.campaign_id||'')}${camps.map(c=>opt(c.id,c.name,b.campaign_id||'')).join('')}</select></label>
+    <div class="bd-qrbox"><div id="bdf-qrprev">${b.qr_url?`<img src="${esc(b.qr_url)}" alt="Payment QR code">`:'<span class="small muted">No QR yet</span>'}</div>
+      <div><b>Payment QR</b><p class="small muted">Printed on the pamphlet and the reminder only, never on the ads. Dialpro trims it to a square with an even white border.</p>
+      <div class="row"><button class="btn sm" type="button" data-act="bdQrFile">${ic('image')}Upload QR picture</button><button class="btn sm" type="button" data-act="bdQrProg">Use the program’s payment link</button></div>
+      <div class="row" style="margin-top:6px"><input class="input mono" id="bdf-qrlink" placeholder="or paste a payment link: https://…" style="flex:1;min-width:200px"><button class="btn sm" type="button" data-act="bdQrLink">${ic('qr')}Make QR</button></div></div></div>
+    <p class="small" id="bdf-msg"></p>
+    <div class="row"><button class="btn primary" type="submit">${id?'Save':'Save batch'}</button><button class="btn" type="button" data-act="closeMd">Cancel</button></div></form>`);
+  $('#bdForm').onsubmit=e=>{e.preventDefault();const t=e.submitter||$('#bdForm button[type=submit]');bdSave(id,t).catch(err=>{fail(err);t.disabled=false})}}
+function bdQrShow(cv){S.bdQr=cv;const p=$('#bdf-qrprev');if(p)p.innerHTML=`<img src="${cv.toDataURL('image/png')}" alt="Payment QR code">`}
+// trim a QR picture to the code itself, then put it on a square with an even white border
+async function bdQrTrim(src){const img=src instanceof HTMLCanvasElement?src:await createImageBitmap(src),w=img.width,h=img.height;
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d',{willReadFrequently:true});g.fillStyle='#fff';g.fillRect(0,0,w,h);g.drawImage(img,0,0);
+  const px=g.getImageData(0,0,w,h).data;let x0=w,y0=h,x1=-1,y1=-1;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;if(px[i]*.3+px[i+1]*.59+px[i+2]*.11<110){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}
+  if(x1<0)throw new Error('No QR code found in that picture');
+  const bw=x1-x0+1,bh=y1-y0+1,s=Math.max(bw,bh);if(Math.min(bw,bh)/s<.9)throw new Error('That picture has more than the QR code in it. Crop it to just the QR code and upload it again.');
+  const N=1000,m=Math.round(N*.06),out=document.createElement('canvas');out.width=out.height=N;const o=out.getContext('2d');o.fillStyle='#fff';o.fillRect(0,0,N,N);o.imageSmoothingEnabled=s<N-2*m?false:true;
+  o.drawImage(c,(x0+x1+1)/2-s/2,(y0+y1+1)/2-s/2,s,s,m,m,N-2*m,N-2*m);return out}
+async function bdQrFromLink(link){if(!/^(https?:\/\/|upi:)\S+$/i.test(link||''))throw new Error('Paste the full payment link, starting with https://');return bdQrTrim(await qrCanvas(await qrCode(link),1000,null))}
+async function bdSave(id,btn){const g=k=>String($('#bdf-'+k)?.value||'').trim(),old=id?bdBatch(id):null;
+  const r={course:g('course'),lang:g('lang'),city:g('city'),state:g('state')||null,label:g('label')||null,starts:g('starts'),ends:g('ends'),timing:g('timing'),venue:g('venue'),address:g('address'),
+    pin:g('pin').replace(/\s/g,''),venue_local:g('vlocal')||null,fee:Number(g('fee').replace(/rs\.?|₹|,|\/-|\s/gi,'')),fee_gst:!!$('#bdf-gst')?.checked,phones:[0,1,2].map(i=>g('ph'+i)).filter(Boolean),campaign_id:g('camp')||null};
+  const err=bdCheck(r,false);if(err)return toast(err);r.phones=r.phones.map(bdPhone);
+  const chk=g('vchk');
+  if(r.lang==='en'){r.venue_local=null;r.venue_local_checked_by=null;r.venue_local_checked_at=null}
+  else if(!r.venue_local||!chk){r.venue_local_checked_by=null;r.venue_local_checked_at=null}
+  else if(!old||old.venue_local!==r.venue_local||old.venue_local_checked_by!==chk||!old.venue_local_checked_at){r.venue_local_checked_by=chk;r.venue_local_checked_at=new Date().toISOString()}
+  btn.disabled=true;
+  if(S.bdQr){$('#bdf-msg').textContent='Saving the QR…';const path=`designs/qr/${Date.now()}-${Math.random().toString(36).slice(2,8)}.png`;
+    const {error}=await sb.storage.from('wa-media').upload(path,await bdBlob(S.bdQr),{contentType:'image/png',upsert:false});if(error)throw error;r.qr_url=sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl}
+  const res=id?await R(sb.from('design_batches').update(r).eq('id',id).select().single()):await R(sb.from('design_batches').insert(r).select().single());
+  S.bdQr=null;closeModal();await bdLoad();S.bd.cur=res.data.id;bdDraw();
+  const changed=id&&S.bd.sets.some(x=>x.batch_id===id&&x.status==='replaced'&&x.replaced_at&&now()-ts(x.replaced_at)<60000);
+  toast(changed?'Saved. The designs were made from the old details, so they are marked replaced. Make them again.':'Saved')}
+
+/* Design wording (admin): the fixed lines per course and language, with who checked each language */
+function bdWordsModal(scope){const W=S.bd.words,scopes=Object.keys(W).sort(bdScopeSort);scope=W[scope]?scope:W[S.bdWs]?S.bdWs:scopes[0];S.bdWs=scope;
+  const w=W[scope],en=scope.endsWith(':en'),lang=en?'':BD_L[scope.split(':').pop()];
+  modal(`<h2>Design wording</h2><p class="small muted" style="margin-top:-6px">The fixed lines on every design. Changing a line removes its native-speaker check, and designs made with unchecked lines carry a DRAFT mark and can’t be approved. Fill-ins: {timing} English timing · {time} local timing · {days} local weekdays. Only &lt;b&gt; for bold.</p>
+  <div class="row" style="margin:10px 0"><select class="input" id="bdwSc" style="flex:1;min-width:220px">${scopes.map(s=>opt(s,bdScopeName(s)+(s.endsWith(':en')?'':W[s].checked_at?' · checked':' · not checked'),scope)).join('')}</select><button class="btn sm" data-act="bdwAdd">Add a language for a course</button></div>
+  <div class="bd-wstat ${en||w.checked_at?'':'bd-bad'} small">${en?'English: no native check needed.':w.checked_at?`Checked by ${esc(w.checked_by)} on ${esc(fmtD(w.checked_at))}.`:'Not checked by a native speaker yet.'}</div>
+  <div class="bd-wgrid">${bdKeys(scope).map(k=>`<label class="field"><span>${esc(BD_KN[k]||k)}</span><input class="input bdw" data-k="${k}" value="${esc(w.data[k]??'')}"${/^(months|days)$/.test(k)?'':' maxlength="160"'}></label>`).join('')}</div>
+  ${en?'':`<label class="field" style="margin-top:10px"><span>Checked by (a native ${esc(lang)} speaker)</span><input class="input" id="bdwBy" value="${esc(w.checked_by||'')}" maxlength="60"></label>`}
+  <div class="row" style="margin-top:12px"><button class="btn primary" data-act="bdwSave">Save</button>${en?'':'<button class="btn" data-act="bdwSave" data-v="chk">Save and mark checked</button>'}<button class="btn" data-act="closeMd">Close</button></div>`)}
+async function bdwSave(v,btn){const scope=S.bdWs,w=S.bd.words[scope],data={...w.data};$$('.bdw').forEach(el=>data[el.dataset.k]=el.value.trim());
+  if(scope.startsWith('lang:')&&(data.months.split(',').length!==12||data.days.split(',').length!==7))return toast('Write 12 month names and 7 weekday names, separated by commas');
+  if(scope.endsWith(':en')){const bl=bdBlocked(Object.entries(data).filter(([k])=>k!=='job').map(([k,x])=>[BD_KN[k]||k,x]));if(bl)return toast(bl)}
+  const up={data};if(v==='chk'){const by=String($('#bdwBy')?.value||'').trim();if(!by)return toast('Write the name of the native speaker who checked it');up.checked_by=by;up.checked_at=new Date().toISOString()}
+  btn.disabled=true;await R(sb.from('design_wording').update(up).eq('scope',scope));await bdLoad();bdWordsModal(scope);if(S.view==='designs'&&S.bd.cur)bdDraw();
+  toast(v==='chk'?'Saved and marked checked':JSON.stringify(data)!==JSON.stringify(w.data)&&!scope.endsWith(':en')?'Saved. It needs a native speaker’s check again.':'Saved')}
+function bdwAddModal(){const W=S.bd.words,miss=[];for(const c of Object.keys(BD_C))for(const l of ['ta','te','kn','hi'])if(!W[`course:${c}:${l}`])miss.push([`course:${c}:${l}`,`${BD_C[c].name} · ${BD_L[l]}`]);
+  modal(`<h2>Add a language for a course</h2>${miss.length?`<label class="field"><span>Course and language</span><select class="input" id="bdwNew">${miss.map(([s,l])=>opt(s,l)).join('')}</select></label><p class="small muted">You then write the course lines in that language; a native speaker checks them before any design with them can be approved.</p>
+  <div class="row" style="margin-top:12px"><button class="btn primary" data-act="bdwCreate">Add</button><button class="btn" data-act="bdWords">Back</button></div>`:'<p>Every course already has all four languages.</p>'}`)}
+async function bdwCreate(btn){const scope=$('#bdwNew')?.value;if(!scope)return;btn.disabled=true;await R(sb.from('design_wording').insert({scope,data:Object.fromEntries(BD_KCR.map(k=>[k,'']))}));await bdLoad();bdWordsModal(scope)}
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;if(!/^bdw?[A-Z]/.test(a))return;const id=t.dataset.id,v=t.dataset.v;
+  try{switch(a){
+    case'bdNew':bdForm();break;case'bdEdit':bdForm(id);break;
+    case'bdOpen':S.bd.cur=id;bdDraw();window.scrollTo(0,0);break;case'bdBack':S.bd.cur=null;bdDraw();break;
+    case'bdShowArch':S.bd.arch=!S.bd.arch;bdDraw();break;
+    case'bdArch':arm(t,async()=>{await R(sb.from('design_batches').update({archived:v==='1'}).eq('id',id));await bdLoad();if(v==='1')S.bd.cur=null;bdDraw();toast(v==='1'?'Archived. Its designs are kept.':'Brought back')},v==='1'?'Click again to archive':'Click again to bring back');break;
+    case'bdQrFile':{const inp=document.createElement('input');inp.type='file';inp.accept='image/png,image/jpeg';inp.onchange=async()=>{const fl=inp.files[0];if(!fl)return;if(fl.size>8*1024*1024)return toast('That picture is bigger than 8 MB');try{bdQrShow(await bdQrTrim(fl))}catch(er){fail(er)}};inp.click();break}
+    case'bdQrProg':{const c=camp($('#bdf-camp')?.value);if(!c)return toast('Pick the program first');const l=cDet(c).pay_link;if(!l)return toast('That program has no payment link yet (Campaigns → Payment QR)');bdQrShow(await bdQrFromLink(l));break}
+    case'bdQrLink':bdQrShow(await bdQrFromLink(String($('#bdf-qrlink')?.value||'').trim()));break;
+    case'bdMake':if(v==='approved')arm(t,()=>bdMake(id,t).catch(er=>{t.disabled=false;throw er}),'Click again: replaces the approved set');else await bdMake(id,t);break;
+    case'bdApprove':arm(t,()=>bdApprove(id),'Click again to approve');break;
+    case'bdZip':await bdZip(id,t);break;
+    case'bdView':bdView(t);break;
+    case'bdWords':await bdLoad();bdWordsModal();break;
+    case'bdwSave':await bdwSave(v,t);break;case'bdwAdd':bdwAddModal();break;case'bdwCreate':await bdwCreate(t);break;
+  }}catch(err){fail(err);t.disabled=false}});
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='bdwSc')bdWordsModal(t.value);if(t.id==='bdf-lang'){const bx=$('#bdf-locbox');if(bx)bx.hidden=t.value==='en'}});
+document.addEventListener('input',e=>{if(e.target.id==='bdf-vlocal'){const c=$('#bdf-vchk');if(c&&c.value&&c.value===c.dataset.was)c.value=''}});
+
+
 /* CAMPAIGNS */
 V.campaigns={mount(){
   return head('Campaigns','Group leads by product or ad. Each campaign has its own call script and can use its own AI agent.',isMgr()?`<button class="btn primary" data-act="campEdit">${ic('plus')}New campaign</button>`:'')+`<div id="vb">${loadingHTML}</div>`;
@@ -1910,14 +2237,14 @@ async function exportCalls(){toast('Preparing export…');try{
 function exportAgents(){const st=S.repStats;if(!st)return;saveCSV(`caller-summary-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.csv`,[['Caller','Calls','Connected','Connect %','Talk time (min)','Avg call (sec)','Interested','Converted','Follow-ups set'],...[...S.team.map(m=>[m.name,st.by_agent?.[m.id]]),['AI agent',st.by_agent?.ai]].filter(x=>x[1]).map(([n,s])=>[n,s.n,s.conn,Math.round(s.n?s.conn/s.n*100:0),Math.round(s.talk/60),Math.round(s.conn?s.talk/s.conn:0),s.intr,s.conv,s.fus])])}
 
 /* ---------- navigation & render ---------- */
-const NAV=[['home','Dashboard','home'],['leads','Leads','leads'],['dialer','Calling mode','phone'],['followups','Follow-ups','clock'],['wa','WhatsApp','msg'],['chat','Team chat','team'],['pipeline','Pipeline','cols'],['campaigns','Campaigns','flag'],['training','Training calendar','cal'],['ai','AI calling','spark'],['team','Team','team'],['reports','Reports','chart'],['settings','Settings','gear']];
+const NAV=[['home','Dashboard','home'],['leads','Leads','leads'],['dialer','Calling mode','phone'],['followups','Follow-ups','clock'],['wa','WhatsApp','msg'],['chat','Team chat','team'],['pipeline','Pipeline','cols'],['campaigns','Campaigns','flag'],['training','Training calendar','cal'],['designs','Batch designs','image'],['ai','AI calling','spark'],['team','Team','team'],['reports','Reports','chart'],['settings','Settings','gear']];
 const TABS=['home','leads','dialer','followups','wa'];
 const DAILY=[...TABS,'chat'];
 function renderNav(){
   const badge=v=>v==='chat'&&S.tcUnread?`<span class="badge chat">${S.tcUnread>99?'99+':S.tcUnread}</span>`:v==='followups'&&S.badge?`<span class="badge">${S.badge>99?'99+':S.badge}</span>`:v==='wa'&&S.wa&&S.wa.unread?`<span class="badge wa">${S.wa.unread>99?'99+':S.wa.unread}</span>`:'';
   const cur=v=>S.view===v?' aria-current="page"':'';
   const btn=([v,l,i])=>`<button class="nav-btn" data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${l}</span>${badge(v)}</button>`;
-  $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(btn).join('')}<div class="nav-group">Manage</div>${NAV.filter(n=>!DAILY.includes(n[0])).map(btn).join('')}`;
+  $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(btn).join('')}<div class="nav-group">Manage</div>${NAV.filter(n=>!DAILY.includes(n[0])&&(n[0]!=='designs'||isMgr())).map(btn).join('')}`;
   $('#tabNav').innerHTML=TABS.map(v=>{const[,l,i]=NAV.find(n=>n[0]===v);return `<button data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${v==='dialer'?'Call':v==='followups'?'Follow-ups':l}</span>${badge(v)}</button>`}).join('')+`<button data-act="moreNav"${TABS.includes(S.view)?'':' aria-current="page"'}>${ic('more')}<span>More</span>${S.tcUnread?`<span class="badge" style="background:var(--s2)">${S.tcUnread>99?'99+':S.tcUnread}</span>`:''}</button>`;
   $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm')}<span>${esc(S.me.name||'')}</span>`:'';$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);
 }
@@ -2047,7 +2374,7 @@ document.addEventListener('click',async e=>{
     case'tcUnfile':{if(S.tc.file?.prev)URL.revokeObjectURL(S.tc.file.prev);S.tc.file=null;tcShareBar();break}
     case'fltTog':{S.fltOpen=!S.fltOpen;const tb=t.closest('.toolbar');tb.classList.toggle('open',S.fltOpen);t.setAttribute('aria-expanded',String(S.fltOpen));break}
     case'setTab':{S.setTab=v;const b=$('.set-body');if(b)b.dataset.cur=v;$$('.set-tabs button').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));window.scrollTo(0,0);break}
-    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
+    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&(k!=='designs'||isMgr())).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
     case'authMode':S.authMode=v;showAuth();break;
     case'authForgot':{const email=($('#aEmail')?.value||'').trim(),m=$('#aMsg');if(!email){m.className='small prio-hot';m.textContent='Type your email above, then press Forgot password.';break}
       m.className='small muted';m.textContent='Please wait…';const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
