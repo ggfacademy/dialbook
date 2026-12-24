@@ -46,6 +46,7 @@ cols:'<rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="
 flag:'<path d="M5 21V4h11l-2 4 2 4H5"/>',
 team:'<circle cx="12" cy="7" r="3.5"/><path d="M5 21a7 7 0 0 1 14 0"/>',
 chart:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM21 14v.01M14 21h.01M17 21h4v-4"/>',
 gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
 plus:'<path d="M12 5v14M5 12h14"/>',
 up:'<path d="M12 16V4M6 10l6-6 6 6M4 20h16"/>',
@@ -842,9 +843,61 @@ V.campaigns={mount(){
     ${c.description?`<p class="muted small">${esc(c.description)}</p>`:''}
     ${(()=>{const d=cDet(c),bits=[d.course,d.fee,d.duration,d.timing,d.dates].filter(Boolean);return bits.length?`<p class="small" style="margin:6px 0 0">${bits.map(esc).join(' · ')}</p>`:''})()}
     <div class="grid3" style="margin:12px 0"><div><div class="small muted">Leads</div><b class="num">${s.n}</b></div><div><div class="small muted">Interested</div><b class="num">${s.intr}</b></div><div><div class="small muted">Converted</div><b class="num">${s.won}</b></div></div>
-    <div class="small muted">${s.called} of ${s.n} called · ${s.due} follow-ups due${c.ai_agent_id?' · own AI agent':''}</div><div class="progress" style="margin:6px 0 12px"><div style="width:${s.n?s.called/s.n*100:0}%"></div></div>
-    <div class="row"><button class="btn sm call" data-act="campDial" data-id="${c.id}">${ic('phone')}Start calling</button><button class="btn sm" data-act="campLeads" data-id="${c.id}">View leads</button>${isMgr()?`<button class="btn sm ghost" data-act="campEdit" data-id="${c.id}">${ic('edit')}Edit</button>`:''}</div></div>`}).join('')}</div>`;
+    <div class="small muted">${s.called} of ${s.n} called · ${s.due} follow-ups due${c.ai_agent_id?' · own AI agent':''}${cDet(c).pay_qr_at?' · payment QR from '+fmtD(cDet(c).pay_qr_at):''}</div><div class="progress" style="margin:6px 0 12px"><div style="width:${s.n?s.called/s.n*100:0}%"></div></div>
+    <div class="row"><button class="btn sm call" data-act="campDial" data-id="${c.id}">${ic('phone')}Start calling</button><button class="btn sm" data-act="campLeads" data-id="${c.id}">View leads</button>${isMgr()?`<button class="btn sm ghost" data-act="campQr" data-id="${c.id}">${ic('qr')}Payment QR</button><button class="btn sm ghost" data-act="campEdit" data-id="${c.id}">${ic('edit')}Edit</button>`:''}</div></div>`}).join('')}</div>`;
 }};
+/* Payment QR (Campaigns → Payment QR). Each month a program gets a new payment link: paste it, Dialpro draws the QR,
+   and "Use this QR" saves the picture (wa-media/qr/…) and calls set_program_payment (supabase/payment-qr.sql), which keeps
+   the link on the program and puts the picture on the program's payment WhatsApp message (its Payment-stage auto message).
+   Downloads, drawn from the link: a 2400 px PNG for print, an SVG for designers, and the WhatsApp picture. */
+const QR_LIB='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+async function qrCode(link){const Q=await loadScript(QR_LIB,'qrcode');if(Q.stringToBytesFuncs&&Q.stringToBytesFuncs['UTF-8'])Q.stringToBytes=Q.stringToBytesFuncs['UTF-8'];const q=Q(0,'Q');q.addData(link);q.make();return q}
+const qrCap=c=>{const d=cDet(c);return[c?.name||'Payment',d.fee?'Scan to pay · '+d.fee:'Scan to pay']};
+function qrFit(g,txt,w,px,wt){let p=px;for(;p>12;p-=2){g.font=`${wt} ${p}px Poppins,"Segoe UI",sans-serif`;if(g.measureText(txt).width<=w)break}}
+async function qrCanvas(q,size,cap){   // cap: two lines printed under the code (the WhatsApp picture); none for print
+  const n=q.getModuleCount(),capH=cap?Math.round(size*.16):0,box=size-capH,m=Math.floor(box/(n+8)),left=Math.floor((size-m*n)/2),top=Math.floor((box-m*n)/2);
+  const cv=document.createElement('canvas');cv.width=size;cv.height=size;const g=cv.getContext('2d');
+  g.fillStyle='#fff';g.fillRect(0,0,size,size);g.fillStyle='#000';
+  for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.isDark(r,k))g.fillRect(left+k*m,top+r*m,m,m);
+  if(cap){try{await document.fonts.load(`500 ${Math.round(size*.04)}px Poppins`)}catch(_){}
+    g.textAlign='center';g.fillStyle='#23201c';qrFit(g,cap[0],size*.9,Math.round(size*.044),500);g.fillText(cap[0],size/2,box+capH*.3);
+    g.fillStyle='#4d4841';qrFit(g,cap[1],size*.9,Math.round(size*.034),400);g.fillText(cap[1],size/2,box+capH*.66)}
+  return cv}
+function qrSvg(q){const n=q.getModuleCount(),z=4,w=n+2*z;let d='';for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.isDark(r,k))d+=`M${k+z} ${r+z}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${w}" width="${w*20}" height="${w*20}" shape-rendering="crispEdges"><rect width="${w}" height="${w}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`}
+const cvBlob=cv=>new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('Could not make the picture')),'image/png'));
+function dlBlob(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+async function qrModal(id){const c=camp(id);if(!c)return;const d=cDet(c);S.qr=null;
+  modal(`<h2>Payment QR</h2><p class="muted small">${esc(c.name)}</p>
+  <p class="small" style="margin-top:10px">Paste this month's payment link and press <b>Make QR code</b>. Scan it with your phone to check it, then press <b>Use this QR</b>. From then on Dialpro sends it in this program's payment WhatsApp message, and you can download it for brochures, ads and pamphlets.</p>
+  <form id="qrForm" class="row" style="gap:8px;margin-top:12px;align-items:flex-end;flex-wrap:wrap"><label class="field" style="flex:1;min-width:240px"><span>Payment link</span><input class="input mono" id="qrLink" value="${esc(d.pay_link||'')}" placeholder="https://…" autocomplete="off"></label><button class="btn primary" type="submit">${ic('qr')}Make QR code</button></form>
+  <div id="qrOut" style="margin-top:16px"></div><p class="small muted" id="qrSeq" style="margin-top:14px"></p>`);
+  $('#qrForm').onsubmit=e=>{e.preventDefault();const v=($('#qrLink').value||'').trim();
+    if(!/^(https?:\/\/|upi:)\S+$/i.test(v)){toast('Paste the full payment link, starting with https://');return}qrShow(id,v,v===cDet(camp(id)).pay_link&&!!cDet(camp(id)).pay_qr)};
+  qrShow(id,d.pay_link||'',!!(d.pay_link&&d.pay_qr));
+  const sid=S.cfg.autoMsg?.campStages?.[id]?.negotiation,el=$('#qrSeq');
+  if(!sid){el&&(el.textContent='This program has no payment WhatsApp message yet (Settings → Auto messages → its Payment stage), so the QR is only kept here for downloads.');return}
+  try{const {data}=await sb.from('nurture_sequences').select('name').eq('id',sid).maybeSingle();el&&data&&(el.textContent=`Sent automatically in the “${data.name}” WhatsApp message when a lead of this program moves to Payment.`)}catch(_){}}
+async function qrShow(id,link,saved){const out=$('#qrOut');if(!out)return;const c=camp(id),d=cDet(c);
+  if(!link){out.innerHTML='<p class="small muted">No payment QR for this program yet.</p>';return}
+  out.innerHTML='<p class="small muted">Drawing the QR code…</p>';
+  try{const q=await qrCode(link),cv=await qrCanvas(q,720,qrCap(c));S.qr={id,link,q};
+    out.innerHTML=`<div class="row" style="gap:16px;align-items:flex-start;flex-wrap:wrap"><img src="${cv.toDataURL('image/png')}" alt="Payment QR code" style="width:200px;height:200px;border:1px solid var(--line);border-radius:10px;background:#fff">
+    <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px">
+      ${saved?`<div class="small"><b>In use</b>${d.pay_qr_at?' since '+esc(fmtD(d.pay_qr_at)):''}</div>`:`<div class="small"><b>Not in use yet.</b> Scan it with your phone first and check it opens the right payment page.</div><div><button class="btn primary" data-act="qrUse" data-id="${id}">Use this QR</button></div>`}
+      <div class="small muted mono" style="word-break:break-all">${esc(link)}</div>
+      <div><div class="small muted" style="margin-bottom:6px">Download</div><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-act="qrDl" data-v="png">${ic('down')}PNG for print</button><button class="btn sm" data-act="qrDl" data-v="svg">${ic('down')}SVG for designers</button><button class="btn sm" data-act="qrDl" data-v="wa">${ic('down')}WhatsApp picture</button></div></div>
+    </div></div>`}catch(err){out.innerHTML='';fail(err)}}
+async function qrUse(id,btn){const Q=S.qr;if(!Q||Q.id!==id)return;btn&&(btn.disabled=true);
+  try{const c=camp(id),blob=await cvBlob(await qrCanvas(Q.q,1080,qrCap(c))),path=`qr/${id}-${Date.now()}.png`;
+    const {error}=await sb.storage.from('wa-media').upload(path,blob,{contentType:'image/png',upsert:false});if(error)throw error;
+    const url=sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl,r=await rpc('set_program_payment',{p_campaign:id,p_link:Q.link,p_qr:url});
+    c.details={...cDet(c),pay_link:Q.link,pay_qr:url,pay_qr_at:new Date().toISOString()};
+    toast(r?.sequences?.length?`Saved. “${r.sequences.join('”, “')}” now sends this QR.`:'Saved. This program has no payment WhatsApp message yet, so the QR is kept for downloads.');
+    qrShow(id,Q.link,true)}catch(err){btn&&(btn.disabled=false);fail(err)}}
+async function qrDl(kind){const Q=S.qr;if(!Q)return;const c=camp(Q.id),base='payment-qr-'+String(shortProg(c?.name||'program')).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'-'+new Date().toISOString().slice(0,7);
+  try{if(kind==='svg')dlBlob(base+'.svg',new Blob([qrSvg(Q.q)],{type:'image/svg+xml'}));
+    else dlBlob(base+(kind==='wa'?'-whatsapp':'')+'.png',await cvBlob(await qrCanvas(Q.q,kind==='wa'?1080:2400,kind==='wa'?qrCap(c):null)))}catch(err){fail(err)}}
 function campModal(id){
   const c=id?camp(id):{name:'',description:'',script:'',ai_agent_id:'',active:true};
   modal(`<h2>${id?'Edit campaign':'New campaign'}</h2><form id="campForm" style="display:flex;flex-direction:column;gap:12px;margin-top:14px">
@@ -862,7 +915,7 @@ function campModal(id){
   <label class="row"><input type="checkbox" id="cActive" ${c.active?'checked':''}> Active</label>
   <div class="row"><button class="btn primary" type="submit">Save campaign</button><button class="btn" type="button" data-act="closeMd">Cancel</button>${id?`<span class="spacer"></span><button class="btn danger" type="button" data-act="campDel" data-id="${id}">Delete</button>`:''}</div></form>`);
   $('#campForm').onsubmit=async e=>{e.preventDefault();const d={name:$('#cName').value.trim(),description:$('#cDesc').value.trim(),script:$('#cScript').value,ai_agent_id:$('#cAgent').value.trim(),language:$('#cLang').value,active:$('#cActive').checked};if(!d.name)return;
-    const det={};[...CDET.map(([k])=>k),'form'].forEach(k=>{const v=($('#cd-'+k)?.value||'').trim();if(v)det[k]=v});if(Object.keys(det).length||Object.keys(cDet(c)).length)d.details=det;
+    const det={};['pay_link','pay_qr','pay_qr_at'].forEach(k=>{if(cDet(c)[k])det[k]=cDet(c)[k]});[...CDET.map(([k])=>k),'form'].forEach(k=>{const v=($('#cd-'+k)?.value||'').trim();if(v)det[k]=v});if(Object.keys(det).length||Object.keys(cDet(c)).length)d.details=det;
     try{let cid=id;if(id)await R(sb.from('campaigns').update(d).eq('id',id));else{const {data:nc}=await R(sb.from('campaigns').insert(d).select('id').single());cid=nc.id}
       const kw=$('#cKw');if(kw&&isAdmin()&&kw.value.trim()!==((S.cfg.waKeywords||{})[id]||'')){const {data:cur}=await R(sb.from('settings').select('data').eq('id',1).single());const sd=cur.data||{};sd.waKeywords={...(sd.waKeywords||{})};if(kw.value.trim())sd.waKeywords[cid]=kw.value.trim();else delete sd.waKeywords[cid];await R(sb.from('settings').update({data:sd,updated_at:iso(now())}).eq('id',1))}
       await loadBase();closeModal();toast('Campaign saved');render()}catch(err){if(/details/.test(err?.message||''))toast('Course details need a one-time update: ask your admin to run supabase/courses.sql in Supabase.');else fail(err)}};
@@ -2076,6 +2129,7 @@ document.addEventListener('click',async e=>{
     case'aiStart':{const n=Math.max(1,+$('#aiN').value||1);S.ai={camp:$('#aiCamp').value,queue:$('#aiQueue').value,n};t.disabled=true;$('#aiMsg').textContent='Starting calls…';
       try{const r=await fn({action:'call',filter:{campaign:S.ai.camp||null,queue:S.ai.queue},limit:n});$('#aiMsg').textContent=`${r.queued} calls started.${r.errors.length?' '+r.errors.length+' failed: '+r.errors.slice(0,2).join('; '):''}`;V.ai.load()}catch(err){$('#aiMsg').textContent=err.message}t.disabled=false;break}
     case'campEdit':campModal(id);break;
+case'campQr':qrModal(id);break;case'qrUse':qrUse(id,t);break;case'qrDl':qrDl(v);break;
     case'campDel':arm(t,async()=>{await R(sb.from('campaigns').delete().eq('id',id));await loadBase();closeModal();toast('Campaign deleted. Its leads were kept.');render()});break;
     case'lfDates':S.lf.from='';S.lf.to='';S.page=0;S.sel.clear();render();break;
     case'ltab':{const tb=LTABS().find(x=>x[0]===v);if(!tb)break;S.lf={...S.lf,fu:'',prio:'',stage:'',scr:'',...tb[2]};S.page=0;S.sel.clear();render();break}
