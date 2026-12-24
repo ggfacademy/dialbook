@@ -832,8 +832,8 @@ function tbLinkModal(){modal(`<h2>Training calendar link</h2><p class="small mut
   <div class="row" style="margin-top:10px"><button class="btn primary" data-act="tbSave">Save and sync now</button><button class="btn" data-act="closeMd">Cancel</button></div>`)}
 
 /* BATCH DESIGNS (developer brief "Dialpro: batch designs from the training schedule", 24 Dec 2026)
-   Staff fill in a batch; Dialpro draws its square pamphlet (with the payment QR), two ad images (4:5 and 9:16, no QR) and the
-   Day-1 reminder (PNG and PDF, with the QR) in the browser from the templates in web/designs/, and the owner (admin) approves the set.
+   Admins only: an admin fills in a batch; Dialpro draws its square pamphlet (with the payment QR), two ad images (4:5 and 9:16, no QR) and the
+   Day-1 reminder (PNG and PDF, with the QR) in the browser from the templates in web/designs/, and an admin approves the set.
    Downloads only: nothing here posts, sends or broadcasts anything. Database: supabase/batch-designs.sql. */
 const BD_C={ga:{name:'Gold Appraisal',code:'GAC',slug:'gold-appraisal'},gaa:{name:'Gold Audit & Appraisal',code:'GAA',slug:'gold-audit-appraisal'},spi:{name:'Solar Power Installation',code:'SPI',slug:'solar-power-installation'}};
 const BD_L={ta:'Tamil',te:'Telugu',kn:'Kannada',hi:'Hindi',en:'English only'};
@@ -994,10 +994,10 @@ async function bdFiles(set,mark,prog){const D=set.data,N=D.names,sfx=mark?' - DR
 
 /* page */
 V.designs={mount(){
-  if(!isMgr())return head('Batch designs')+'<div class="empty"><h3>For managers and admins</h3><p>Ask your admin for access.</p></div>';
-  return head('Batch designs','Pamphlet, ad images and Day-1 reminder for each training batch, made from the batch details. The owner approves each set; staff download it.',
+  if(!isAdmin())return head('Batch designs')+'<div class="empty"><h3>For admins only</h3><p>Ask an admin for the designs.</p></div>';
+  return head('Batch designs','Pamphlet, ad images and Day-1 reminder for each training batch, made from the batch details. An admin approves each set, then it downloads as one zip.',
     `${isAdmin()?`<button class="btn" data-act="bdWords">${ic('edit')}Design wording</button>`:''}<button class="btn primary" data-act="bdNew">${ic('plus')}New batch</button>`)+`<div id="vb">${loadingHTML}</div>`;
-},async load(){if(!isMgr())return;const rv=S.rv;
+},async load(){if(!isAdmin())return;const rv=S.rv;
   try{await bdLoad()}catch(err){if(rv!==S.rv)return;const vb=$('#vb');if(vb)vb.innerHTML=`<div class="empty"><h3>Not switched on yet</h3><p>Ask your admin to run <b>supabase/batch-designs.sql</b> in Supabase.</p></div>`;console.error(err);return}
   if(rv!==S.rv)return;bdDraw()}};
 async function bdLoad(){const [b,s,w]=await Promise.all([sb.from('design_batches').select('*').order('starts'),sb.from('design_sets').select('id,batch_id,status,sig,scopes,no_ads,files,made_by,made_at,approved_by,approved_at,replaced_at').order('made_at',{ascending:false}),sb.from('design_wording').select('*')]);
@@ -1059,7 +1059,7 @@ async function bdApprove(sid){const set=S.bd.sets.find(x=>x.id===sid),b=bdBatch(
     for(let i=0;i<files.length;i++){const f=files[i];bdMsg(sid,`Saving ${f.name}…`);const ext=f.kind==='pdf'?'pdf':'png',path=`designs/${b.id}/${sid}/${Date.now()}-${i+1}-${f.kind}.${ext}`;
       const {error}=await sb.storage.from('wa-media').upload(path,f.blob,{contentType:ext==='pdf'?'application/pdf':'image/png',upsert:false});if(error)throw error;
       up.push({kind:f.kind,name:f.name,url:sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl})}
-    bdMsg(sid,'Approving…');await rpc('design_approve',{p_set:sid,p_files:up});bdMsg(sid,'');await bdLoad();bdDraw();toast('Approved. Staff can download the zip now.')}
+    bdMsg(sid,'Approving…');await rpc('design_approve',{p_set:sid,p_files:up});bdMsg(sid,'');await bdLoad();bdDraw();toast('Approved. The zip is ready to download.')}
   catch(err){bdMsg(sid,'');throw err}}
 async function bdZip(sid,btn){const set=S.bd.sets.find(x=>x.id===sid),b=bdBatch(set.batch_id),data=await bdSetData(set),N=data.names;btn.disabled=true;
   try{let files;if(set.status==='approved'&&set.files){files=[];for(const f of set.files){bdMsg(sid,`Fetching ${f.name}…`);const r=await fetch(f.url);if(!r.ok)throw new Error('Could not fetch '+f.name);files.push({name:f.name,data:new Uint8Array(await r.arrayBuffer())})}}
@@ -2244,7 +2244,7 @@ function renderNav(){
   const badge=v=>v==='chat'&&S.tcUnread?`<span class="badge chat">${S.tcUnread>99?'99+':S.tcUnread}</span>`:v==='followups'&&S.badge?`<span class="badge">${S.badge>99?'99+':S.badge}</span>`:v==='wa'&&S.wa&&S.wa.unread?`<span class="badge wa">${S.wa.unread>99?'99+':S.wa.unread}</span>`:'';
   const cur=v=>S.view===v?' aria-current="page"':'';
   const btn=([v,l,i])=>`<button class="nav-btn" data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${l}</span>${badge(v)}</button>`;
-  $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(btn).join('')}<div class="nav-group">Manage</div>${NAV.filter(n=>!DAILY.includes(n[0])&&(n[0]!=='designs'||isMgr())).map(btn).join('')}`;
+  $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(btn).join('')}<div class="nav-group">Manage</div>${NAV.filter(n=>!DAILY.includes(n[0])&&(n[0]!=='designs'||isAdmin())).map(btn).join('')}`;
   $('#tabNav').innerHTML=TABS.map(v=>{const[,l,i]=NAV.find(n=>n[0]===v);return `<button data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${v==='dialer'?'Call':v==='followups'?'Follow-ups':l}</span>${badge(v)}</button>`}).join('')+`<button data-act="moreNav"${TABS.includes(S.view)?'':' aria-current="page"'}>${ic('more')}<span>More</span>${S.tcUnread?`<span class="badge" style="background:var(--s2)">${S.tcUnread>99?'99+':S.tcUnread}</span>`:''}</button>`;
   $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm')}<span>${esc(S.me.name||'')}</span>`:'';$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);
 }
@@ -2374,7 +2374,7 @@ document.addEventListener('click',async e=>{
     case'tcUnfile':{if(S.tc.file?.prev)URL.revokeObjectURL(S.tc.file.prev);S.tc.file=null;tcShareBar();break}
     case'fltTog':{S.fltOpen=!S.fltOpen;const tb=t.closest('.toolbar');tb.classList.toggle('open',S.fltOpen);t.setAttribute('aria-expanded',String(S.fltOpen));break}
     case'setTab':{S.setTab=v;const b=$('.set-body');if(b)b.dataset.cur=v;$$('.set-tabs button').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));window.scrollTo(0,0);break}
-    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&(k!=='designs'||isMgr())).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
+    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&(k!=='designs'||isAdmin())).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
     case'authMode':S.authMode=v;showAuth();break;
     case'authForgot':{const email=($('#aEmail')?.value||'').trim(),m=$('#aMsg');if(!email){m.className='small prio-hot';m.textContent='Type your email above, then press Forgot password.';break}
       m.className='small muted';m.textContent='Please wait…';const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
