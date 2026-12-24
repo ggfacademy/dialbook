@@ -47,3 +47,9 @@ end $$;
 
 revoke all on function public.set_program_payment(uuid, text, text) from public, anon;
 grant execute on function public.set_program_payment(uuid, text, text) to authenticated;
+
+-- 24 Dec 2026: "Payment - MYS" and "Payment - MUM" had no picture link of their own, so they sent the template's sample
+-- picture (for Mysuru an old copy kept by Interakt). Both now point at the files in web/media, like the other programs:
+-- update nurture_sequences s set steps = (select jsonb_agg(st || jsonb_build_object('header_url', 'https://ggfacademy.github.io/dialbook/media/' ||
+--   case s.name when 'Payment - MYS' then 'qr-mysuru-payment.png' else 'qr-mumbai-payment.png' end) order by o)
+--   from jsonb_array_elements(s.steps) with ordinality x(st, o)) where s.name in ('Payment - MYS', 'Payment - MUM');
