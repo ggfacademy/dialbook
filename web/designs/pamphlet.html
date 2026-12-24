@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Pamphlet</title>
+<link href="fonts/fonts.css" rel="stylesheet">
+<style>
+* { box-sizing:border-box; margin:0; padding:0; }
+html, body { width:1250px; height:1250px; }
+:root { --navy:#0b1838; --navy2:#13285a; --gold:#d6a63a; --gold2:#f6d77e; --red:#d0262d; --ink:#14213d; }
+body { font-family:'Poppins', sans-serif; color:var(--ink); background:var(--navy); }
+.r { font-family:var(--rfont); }
+.page { position:relative; width:1250px; height:1250px; overflow:hidden; background:radial-gradient(ellipse at 30% 60%, #1a3170 0%, #0b1838 60%, #070f26 100%); }
+svg.deco { position:absolute; left:0; top:0; }
+.abs { position:absolute; }
+
+.logos { left:30px; top:26px; width:640px; display:flex; justify-content:center; align-items:center; gap:34px; }
+.logos img { display:block; }
+.org { left:30px; top:182px; width:640px; text-align:center; font-family:'Barlow Condensed'; font-weight:800; color:var(--navy); font-size:45px; line-height:1.0; letter-spacing:.3px; }
+.org .gov { display:flex; align-items:center; justify-content:center; gap:14px; font-family:'Barlow Condensed'; font-weight:700; font-size:26px; margin-top:10px; letter-spacing:.2px; }
+.org .gov i { display:block; width:50px; height:3px; background:linear-gradient(90deg, transparent, var(--gold)); }
+.org .gov i:last-child { background:linear-gradient(90deg, var(--gold), transparent); }
+
+.cert { right:30px; top:40px; width:470px; border:5px solid var(--gold); border-radius:18px; overflow:hidden; box-shadow:0 14px 34px rgba(0,0,0,.45); background:#f3efe6; }
+.cert .wrap { position:relative; width:100%; aspect-ratio:1913/1215; }
+.cert img { width:100%; height:100%; display:block; }
+.cert .hide { position:absolute; backdrop-filter:blur(3px); background:rgba(236,229,208,.45); border-radius:2px; }
+.cert .cap { position:absolute; left:10px; bottom:10px; background:rgba(11,24,56,.85); color:var(--gold2); font-weight:600; font-size:13px; letter-spacing:1.5px; padding:4px 10px; border-radius:6px; }
+
+.title { left:40px; top:398px; width:680px; text-align:center; }
+.t1 { font-family:'Cinzel'; font-weight:900; font-size:116px; line-height:1; white-space:nowrap; background:linear-gradient(180deg,#fff3c4 0%,#f2cf6c 35%,#c58f22 70%,#f6d77e 100%); -webkit-background-clip:text; background-clip:text; color:transparent; filter:drop-shadow(0 4px 0 #5a3d07) drop-shadow(0 8px 14px rgba(0,0,0,.5)); }
+.t2 { font-weight:900; font-size:96px; line-height:1.02; color:#fff; white-space:nowrap; letter-spacing:1px; text-shadow:0 5px 14px rgba(0,0,0,.5); margin-top:4px; }
+.ribbon { margin:8px auto 0; width:620px; height:70px; position:relative; display:flex; align-items:center; justify-content:center; font-family:'Barlow Condensed'; font-weight:800; font-size:56px; color:var(--navy); letter-spacing:1.5px; background:linear-gradient(180deg,#fbe39a,#e0ac3e 55%,#c48b24); clip-path:polygon(0 0,100% 0,96% 50%,100% 100%,0 100%,4% 50%); white-space:nowrap; }
+.banner { margin-top:10px; display:flex; align-items:center; justify-content:center; gap:20px; font-family:'Barlow Condensed'; font-weight:700; font-size:36px; color:var(--gold2); letter-spacing:1px; white-space:nowrap; }
+.banner b { color:var(--gold); font-size:34px; }
+.banner .r { font-family:var(--rfont); font-size:24px; font-weight:700; letter-spacing:0; }
+
+.info { left:40px; top:758px; width:680px; height:326px; background:#fff; border-radius:20px; border:3px solid var(--gold); padding:14px 26px 10px; box-shadow:0 10px 26px rgba(0,0,0,.35); }
+.row { display:flex; align-items:flex-start; gap:18px; padding:6px 0; border-bottom:2px solid #c9d3ea; }
+.row .ic { width:44px; flex:none; display:flex; justify-content:center; }
+.row .k { width:104px; flex:none; font-family:'Barlow Condensed'; font-weight:700; font-size:30px; color:var(--navy2); line-height:40px; }
+.row .v { flex:1; font-weight:500; font-size:22px; line-height:40px; }
+.row .v.red { color:var(--red); font-weight:600; }
+.row .v .vn { color:var(--red); font-weight:700; font-family:'Barlow Condensed'; font-size:28px; line-height:1.1; display:block; padding-top:5px; }
+.row .v .va { font-size:19px; line-height:1.3; display:block; }
+.row .tag { display:inline-block; background:var(--navy); color:var(--gold2); font-size:15px; font-weight:600; letter-spacing:1.5px; border-radius:6px; padding:0 10px; line-height:28px; margin-left:10px; vertical-align:2px; }
+.feerow { display:flex; align-items:center; margin-top:8px; }
+.feerow .fee { flex:1; display:flex; gap:14px; align-items:center; }
+.feerow .fee .rs { width:62px; height:62px; border-radius:50%; background:var(--navy); color:#fff; display:flex; align-items:center; justify-content:center; font-size:36px; font-weight:700; flex:none; }
+.feerow .k { font-family:'Barlow Condensed'; font-weight:700; font-size:28px; color:var(--navy2); line-height:1; }
+.feerow .amt { color:var(--red); font-weight:700; font-size:30px; line-height:1.1; }
+.feerow .note { font-size:15px; line-height:1.25; }
+.feerow .sep { width:2px; height:84px; background:#c9d3ea; margin:0 18px; }
+.feerow .pay { display:flex; align-items:center; gap:12px; }
+.feerow .pay .k2 { font-family:'Barlow Condensed'; font-weight:800; font-size:30px; color:var(--navy2); line-height:1; }
+.feerow .pay .s { font-size:14px; font-weight:600; border-bottom:2px solid var(--navy2); margin-top:4px; }
+.feerow .pay img { width:96px; height:96px; display:block; }
+
+.why { right:30px; top:350px; width:470px; height:730px; background:linear-gradient(180deg,#fffdf6,#f6efdc); border-radius:22px; border:4px solid var(--gold); box-shadow:0 10px 26px rgba(0,0,0,.4); padding:62px 22px 10px; }
+.why .hd { position:absolute; left:-4px; right:-4px; top:-4px; height:62px; border-radius:20px 20px 0 0; background:linear-gradient(180deg,#fbe39a,#d9a23a); display:flex; align-items:center; justify-content:center; font-family:'Barlow Condensed'; font-weight:800; font-size:36px; color:var(--navy); letter-spacing:.5px; }
+.it { display:flex; gap:16px; align-items:center; padding:9px 0; border-bottom:2px solid #e3d6b4; }
+.it:last-child { border-bottom:0; }
+.it .ic { width:78px; height:78px; border-radius:50%; flex:none; background:radial-gradient(circle at 35% 30%, #23407f, #0b1838); border:3px solid var(--gold); display:flex; align-items:center; justify-content:center; }
+.it .a { font-weight:600; font-size:21px; line-height:1.2; color:var(--ink); }
+.it .b { font-size:16px; line-height:1.3; color:#3c4660; margin-top:2px; }
+.it .c { font-family:var(--rfont); font-size:16px; font-weight:600; line-height:1.4; color:#5a3d07; margin-top:2px; }
+
+.call { left:30px; top:1098px; width:1190px; height:84px; border-radius:44px; background:linear-gradient(180deg,#14285a,#0b1838); border:3px solid var(--gold); display:flex; align-items:center; padding:0 30px 0 8px; gap:20px; box-shadow:0 8px 20px rgba(0,0,0,.4); }
+.call .ph { width:68px; height:68px; border-radius:50%; background:radial-gradient(circle at 35% 30%, #fbe39a, #c48b24); display:flex; align-items:center; justify-content:center; flex:none; }
+.call .cn { font-family:'Barlow Condensed'; font-weight:800; font-size:50px; color:#fff; letter-spacing:.5px; white-space:nowrap; }
+.call .bar { width:3px; height:52px; background:var(--gold); flex:none; }
+.call .nums { flex:1; min-width:0; overflow:hidden; text-align:center; font-weight:700; font-size:40px; color:var(--gold2); white-space:nowrap; }
+.foot { left:30px; top:1192px; width:1190px; height:48px; display:flex; align-items:center; justify-content:center; gap:28px; color:#fff; font-size:22px; }
+.foot span { display:flex; align-items:center; gap:10px; }
+.foot .bar { color:var(--gold); }
+
+/* "One course, three opportunities" set (?set=one) */
+.paths { right:30px; top:350px; width:470px; height:730px; background:linear-gradient(180deg,#fffdf6,#f6efdc); border-radius:22px; border:4px solid var(--gold); box-shadow:0 10px 26px rgba(0,0,0,.4); padding:94px 18px 12px; }
+.paths .hd { position:absolute; left:-4px; right:-4px; top:-4px; height:94px; border-radius:20px 20px 0 0; background:linear-gradient(180deg,#fbe39a,#d9a23a); text-align:center; color:var(--navy); padding-top:8px; }
+.paths .hd .e { font-family:'Barlow Condensed'; font-weight:800; font-size:38px; line-height:1.05; letter-spacing:.5px; }
+.paths .hd .r { font-family:var(--rfont); font-weight:700; font-size:20px; line-height:1.5; }
+.pc { position:relative; display:flex; gap:14px; align-items:center; background:#fff; border:2px solid #e3d6b4; border-radius:16px; padding:12px 12px 12px 10px; margin-top:12px; }
+.pc .n { position:absolute; left:-10px; top:-10px; width:34px; height:34px; border-radius:50%; background:var(--red); color:#fff; font-weight:800; font-size:20px; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.3); }
+.pc .ic { width:84px; height:84px; border-radius:50%; flex:none; background:radial-gradient(circle at 35% 30%, #23407f, #0b1838); border:3px solid var(--gold); display:flex; align-items:center; justify-content:center; }
+.pc .a { font-family:'Barlow Condensed'; font-weight:800; font-size:29px; line-height:1.0; color:var(--navy); }
+.pc .b { font-size:15.5px; line-height:1.3; color:#3c4660; margin-top:4px; }
+.pc .c { font-family:var(--rfont); font-size:16px; font-weight:700; line-height:1.45; color:#8a1c1f; margin-top:3px; }
+.paths .all { margin:16px auto 0; font-size:30px; text-align:center; font-family:'Barlow Condensed'; font-weight:800; font-size:26px; color:#fff; background:var(--navy); border-radius:30px; padding:6px 14px; letter-spacing:.5px; }
+.paths .all b { color:var(--gold2); }
+.paths .note { font-size:13px; line-height:1.3; color:#5b5b5b; text-align:center; margin-top:8px; }
+.why .c:empty { display:none; }
+</style></head>
+<body>
+<div class="page" id="page"></div>
+<script>
+// Dialpro passes the batch as JSON after the # in the address (see web/app.js, "Batch designs"); without it the samples below are shown (?b=mum).
+var EXT = null; try { if (location.hash.length > 1) EXT = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch (e) {}
+var LANG = { ta:"'Noto Sans Tamil'", te:"'Noto Sans Telugu'", kn:"'Noto Sans Kannada'", hi:"'Noto Sans Devanagari'" };
+var CERT_GOI = "GOVT. OF INDIA CERTIFICATE";
+var GAC_TA = [
+ ["No experience needed", "Age 18+ · 8th standard or above", "அனுபவம் தேவையில்லை · 18 வயது மேல், 8ஆம் வகுப்பு"],
+ ["Hands-on practical training", "Touchstone, purity testing & fake jewellery detection", "உரைகல், தரம் சோதனை, போலி நகை கண்டறிதல்"],
+ ["Govt. of India certificate", "Issued by MSME TDC, Chennai to successful candidates", "மத்திய அரசு சான்றிதழ் வழங்கப்படும்"],
+ ["Skills for jewellery, pawn & gold-loan work", "Gold quality checks and net weight calculation", "நகைக்கடை, அடகு, தங்கக் கடன் பணிக்கான திறன்"],
+ ["Just 4 days · mornings only", "10.00 am to 1.00 pm", "4 நாட்கள் · காலை 10 – மதியம் 1"]
+];
+var GAC_TE = [
+ ["No experience needed", "Age 18+ · 8th standard or above", "అనుభవం అవసరం లేదు · 18 ఏళ్లు పైబడినవారు, 8వ తరగతి"],
+ ["Hands-on practical training", "Touchstone, purity testing & fake jewellery detection", "గీటురాయి, స్వచ్ఛత పరీక్ష, నకిలీ ఆభరణాల గుర్తింపు"],
+ ["Govt. of India certificate", "Issued by MSME TDC, Chennai to successful candidates", "విజయవంతమైన అభ్యర్థులకు భారత ప్రభుత్వ సర్టిఫికెట్"],
+ ["Skills for jewellery, pawn & gold-loan work", "Gold quality checks and net weight calculation", "ఆభరణాలు, కుదువ, గోల్డ్ లోన్ పనికి నైపుణ్యాలు"],
+ ["Just 4 days · mornings only", "10.00 am to 1.00 pm", "4 రోజులు మాత్రమే · ఉదయం 10 – మధ్యాహ్నం 1"]
+];
+var PH_TN = "96526 11011 / 88077 00611 / 88077 00655 / 86789 02000"; // 21 Dec 2026: Chennai + Trichy, Gold Appraisal + Solar. 88077 00688, 88077 00699 and 86789 06000 removed (owner).
+var PH_TG = "86789 02000 / 96526 11011 / 96526 11022";
+var CHN = { vn:"GLOBAL GOLD FOUNDATION PVT LTD,", va:"No.369 and 370, 8th Main Road, Phase 1, Nolambur, Mogappair West, <span style=\"white-space:nowrap\">Chennai - 600037.</span>" };
+var TRY = { vn:"THE TIRUCHIRAPPALLI DISTRICT CHAMBER OF COMMERCE,", va:"167, Madurai Road, Trichy - 8." };
+var GACTA = { lang:"ta", t1:"GOLD", t2:"APPRAISAL", rib:"TRAINING PROGRAM", banner:CERT_GOI, time:"10.00 am to 1.00 pm", fee:"Rs.15,000/-", note:"incl. GST<br>(Cash Deposit Not Allowed)", phones:PH_TN, why:GAC_TA };
+var GACTE = { lang:"te", t1:"GOLD", t2:"APPRAISAL", rib:"TRAINING PROGRAM", banner:CERT_GOI, time:"10.00 am to 1.00 pm", fee:"Rs.15,000/-", note:"(Cash Deposit Not Allowed)", phones:PH_TG, why:GAC_TE };
+function X(){ var o={}; for (var i=0;i<arguments.length;i++) for (var k in arguments[i]) o[k]=arguments[i][k]; return o; }
+var B = {
+ chn1: X(GACTA, CHN, { date:"6 Jan to 9 Jan 2027", tag:"BATCH 1" }),
+ chn2: X(GACTA, CHN, { date:"18 Jan to 21 Jan 2027", tag:"BATCH 2" }),
+ try:  X(GACTA, TRY, { date:"27 Jan to 30 Jan 2027" }),
+ hyd:  X(GACTE, { date:"27 Jan to 30 Jan 2027", vn:"FEDERATION OF TELANGANA CHAMBERS OF COMMERCE & INDUSTRY (FTCCI),", va:"House 11-6-841, Red Hills, Hyderabad - 4." }),
+ vjw:  X(GACTE, { date:"20 Jan to 23 Jan 2027", vn:"VIJAYAWADA CHAMBER OF COMMERCE & INDUSTRY,", va:"Chamber Road, Gandhi Nagar, <span style=\"white-space:nowrap\">Vijayawada - 520 003.</span>" }),
+ mys:  { lang:"kn", t1:"GOLD AUDIT &", t2:"APPRAISAL", rib:"TRAINING PROGRAM", banner:"GOVT. CERTIFICATE", date:"23 Jan & 24 Jan 2027", tag:"SAT & SUN", time:"11.00 am to 5.00 pm",
+   vn:"HOTEL THE PRESIDENT,", va:"Bangalore-Nilgiri Road, Near Hardinge Circle, <span style=\"white-space:nowrap\">Mysuru - 570010.</span>", fee:"Rs.25,000/-", note:"incl. GST<br>(Cash Deposit Not Allowed)", phones:"88077 00655",
+   why:[
+    ["No experience needed", "Age 18+ · 8th standard or above", "ಅನುಭವ ಅಗತ್ಯವಿಲ್ಲ · 18 ವರ್ಷ ಮೇಲ್ಪಟ್ಟವರು, 8ನೇ ತರಗತಿ"],
+    ["Hands-on practical training", "Purity testing, fake & fraud detection, gold audit", "ಶುದ್ಧತೆ ಪರೀಕ್ಷೆ, ನಕಲಿ ಆಭರಣ ಗುರುತಿಸುವಿಕೆ, ಆಡಿಟ್"],
+    ["Government certificate", "Issued by MSME TDC, Chennai to candidates", "ಅಭ್ಯರ್ಥಿಗಳಿಗೆ ಸರ್ಕಾರಿ ಪ್ರಮಾಣಪತ್ರ ನೀಡಲಾಗುವುದು"],
+    ["Skills for jewellery, pawn & gold-loan audit", "Net weight calculation and gold quality audit", "ಆಭರಣ, ಗಿರವಿ, ಚಿನ್ನದ ಸಾಲದ ಆಡಿಟ್ ಕೌಶಲ್ಯ"],
+    ["Just 2 days · weekend batch", "11.00 am to 5.00 pm", "ಕೇವಲ 2 ದಿನ · ಶನಿವಾರ ಮತ್ತು ಭಾನುವಾರ"]
+   ] },
+ // Mumbai 9-10 Jan 2027 (owner, 24 Dec 2026: venue, fee, time and Hindi same as December; phones 88077 00611 / 88077 00655; new payment QR to follow, so assets/qr-mum.png is a placeholder). Hindi lines need a native check before posting.
+ mum:  { lang:"hi", t1:"GOLD AUDIT &", t2:"APPRAISAL", rib:"TRAINING PROGRAM", banner:"GOVT. CERTIFICATE", date:"9 Jan & 10 Jan 2027", tag:"SAT & SUN", time:"11.00 am to 5.00 pm",
+   vn:"RESIDENCY HOTEL,", va:"Suren Road, Andheri-Kurla Road, Andheri (East), <span style=\"white-space:nowrap\">Mumbai - 400093.</span>", fee:"Rs.25,000/-", note:"incl. GST<br>(Cash Deposit Not Allowed)", phones:"88077 00611 / 88077 00655",
+   why:[
+    ["No experience needed", "Age 18+ · 8th standard or above", "अनुभव की आवश्यकता नहीं · 18 वर्ष या अधिक, न्यूनतम 8वीं कक्षा"],
+    ["Hands-on practical training", "Purity testing, fake & fraud detection, gold audit", "सोने की शुद्धता, कपटपूर्ण एवं नकली आभूषणों की पहचान, स्वर्ण ऑडिट"],
+    ["Government certificate", "Issued by MSME TDC, Chennai to candidates", "अभ्यर्थियों को सरकारी प्रमाणपत्र दिया जाएगा"],
+    ["Skills for jewellery, pawn & gold-loan audit", "Net weight calculation and gold quality audit", "आभूषण, गिरवी एवं गोल्ड लोन ऑडिट के लिए कौशल"],
+    ["Just 2 days · weekend batch", "11.00 am to 5.00 pm", "केवल 2 दिन · शनिवार एवं रविवार"]
+   ] },
+ spi:  X(TRY, { lang:"ta", t1:"SOLAR POWER", t2:"INSTALLATION", rib:"TRAINING PROGRAM", banner:CERT_GOI, date:"22 Jan to 24 Jan 2027", tag:"FRI - SUN", time:"10.00 am to 5.00 pm",
+   fee:"Rs.9,000/-", note:"incl. GST<br>(Cash Deposit Not Allowed)", phones:PH_TN,
+   why:[
+    ["No experience needed", "Entrepreneurs, job seekers, engineers, retired people", "அனுபவம் தேவையில்லை · 8ஆம் வகுப்பு முதல்"],
+    ["Hands-on practical training", "Panels, batteries, charge controllers & inverters", "சோலார் பேனல், பேட்டரி, இன்வெர்ட்டர் பயிற்சி"],
+    ["Govt. of India certificate", "Issued by MSME TDC, Chennai to successful candidates", "மத்திய அரசு சான்றிதழ் வழங்கப்படும்"],
+    ["Load calculation & subsidy schemes", "Power formulas, market rates, central & state policies", "லோடு கணக்கீடு, அரசு மானியத் திட்டங்கள்"],
+    ["Just 3 days", "10.00 am to 5.00 pm", "3 நாட்கள் மட்டும் · வெள்ளி – ஞாயிறு"]
+   ] })
+};
+var key = new URLSearchParams(location.search).get('b') || 'chn1', d = EXT ? EXT.d : B[key];
+var CRS = d.course || (key == 'spi' ? 'spi' : (key == 'mys' || key == 'mum') ? 'gaa' : 'ga');
+document.documentElement.style.setProperty('--rfont', (LANG[d.lang] || "'Poppins'") + ", 'Poppins', sans-serif");
+var W = '#f6d77e', N = '#0b1838';
+var IC = {
+ user:'<svg width="40" height="40" viewBox="0 0 24 24" fill="'+W+'"><circle cx="12" cy="8" r="4.2"/><path d="M3.5 21c.8-4.6 4.2-7 8.5-7s7.7 2.4 8.5 7z"/></svg>',
+ gold:'<svg width="44" height="44" viewBox="0 0 24 24" fill="'+W+'"><path d="M4 18l2-5h5l2 5zM11 18l2-5h5l2 5zM7.5 11l2-5h5l2 5z"/></svg>',
+ cert:'<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="'+W+'" stroke-width="1.8"><rect x="4" y="3" width="14" height="17" rx="1.5"/><path d="M7.5 7h7M7.5 10h7M7.5 13h4"/><circle cx="16.5" cy="16" r="3" fill="'+N+'"/><path d="M15 18.6 14.4 22l2.1-1 2.1 1-.6-3.4"/></svg>',
+ brief:'<svg width="40" height="40" viewBox="0 0 24 24" fill="'+W+'"><path d="M9 4h6a1 1 0 0 1 1 1v2h4a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a1 1 0 0 1 1-1h4V5a1 1 0 0 1 1-1zm1 2v1h4V6z"/></svg>',
+ sun:'<svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="'+W+'" stroke-width="1.8"><rect x="3" y="11" width="18" height="9" rx="1"/><path d="M9 11v9M15 11v9M3 15.5h18M12 2v3M5.5 4.5l1.6 1.6M18.5 4.5l-1.6 1.6"/></svg>',
+ clock:'<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="'+W+'" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 6.5V12l3.5 2.5"/></svg>',
+ cal:'<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="'+N+'" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7 14h2M11 14h2M15 14h2M7 17h2M11 17h2"/></svg>',
+ time:'<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="'+N+'" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+ pin:'<svg width="38" height="38" viewBox="0 0 24 24" fill="'+N+'"><path d="M12 2a7 7 0 0 0-7 7c0 5.3 7 13 7 13s7-7.7 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>',
+ coins:'<svg width="58" height="58" viewBox="0 0 24 24" fill="'+N+'"><ellipse cx="8" cy="6" rx="5" ry="2"/><path d="M3 6v3c0 1.1 2.2 2 5 2s5-.9 5-2V6c0 1.1-2.2 2-5 2S3 7.1 3 6zm0 4.5v3c0 1.1 2.2 2 5 2s5-.9 5-2v-3c0 1.1-2.2 2-5 2s-5-.9-5-2z"/><ellipse cx="16" cy="12" rx="5" ry="2"/><path d="M11 12v3c0 1.1 2.2 2 5 2s5-.9 5-2v-3c0 1.1-2.2 2-5 2s-5-.9-5-2zm0 4.5v3c0 1.1 2.2 2 5 2s5-.9 5-2v-3c0 1.1-2.2 2-5 2s-5-.9-5-2z"/></svg>',
+ phone:'<svg width="36" height="36" viewBox="0 0 24 24" fill="'+N+'"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.6 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.6 3.6a1 1 0 0 1-.25 1z"/></svg>',
+ ph2:'<svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.6 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.6 3.6a1 1 0 0 1-.25 1z"/></svg>',
+ mail:'<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3.5 6l8.5 7 8.5-7"/></svg>',
+ web:'<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg>'
+};
+var whyIcons = CRS == 'spi' ? [IC.user, IC.sun, IC.cert, IC.brief, IC.clock] : [IC.user, IC.gold, IC.cert, IC.brief, IC.clock];
+// ---- "One course, three opportunities" set ----
+var SET = new URLSearchParams(location.search).get('set') || '';
+var PIC = {
+ appr:'<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="'+W+'" stroke-width="1.9"><circle cx="10" cy="10" r="6"/><path d="M14.5 14.5 20 20"/><path d="M7.5 11.5l2-4 2 4z" fill="'+W+'"/></svg>',
+ shop:'<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="'+W+'" stroke-width="1.8"><path d="M3 9l1.6-5h14.8L21 9"/><path d="M3 9c0 1.5 1.2 2.5 2.5 2.5S8 10.5 8 9c0 1.5 1.2 2.5 2.5 2.5S13 10.5 13 9c0 1.5 1.2 2.5 2.5 2.5S18 10.5 18 9c0 1.5 1.2 2.5 2.5 2.5"/><path d="M4.5 11.5V20h15v-8.5"/><path d="M10 20v-5h4v5"/></svg>',
+ trade:'<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="'+W+'" stroke-width="1.8"><path d="M4 8h13l-3-3M20 16H7l3 3"/><path d="M8.5 12.5l1.2-2.5h4.6l1.2 2.5z" fill="'+W+'" stroke="none"/></svg>'
+};
+var PATHS = {
+ ta: { hd:"ஒரே பயிற்சி – மூன்று வாய்ப்புகள்", p:[
+   "தங்க மதிப்பீட்டாளராக பணியாற்ற தேவையான திறன்",
+   "சொந்த அடகுக் கடை தொடங்க உதவும்",
+   "பழைய தங்கம் வாங்கி விற்கும் தொழில் தொடங்க உதவும்"] },
+ te: { hd:"ఒకే కోర్సు – మూడు అవకాశాలు", p:[
+   "గోల్డ్ అప్రైజర్‌గా పనిచేయడానికి అవసరమైన నైపుణ్యం",
+   "సొంత తాకట్టు దుకాణం ప్రారంభించడానికి సహాయపడుతుంది",
+   "పాత బంగారం కొనుగోలు, అమ్మకం వ్యాపారానికి సహాయపడుతుంది"] },
+ kn: { hd:"ಒಂದೇ ಕೋರ್ಸ್ – ಮೂರು ಅವಕಾಶಗಳು", p:[
+   "ಚಿನ್ನದ ಮೌಲ್ಯಮಾಪಕರಾಗಿ ಕೆಲಸ ಮಾಡಲು ಬೇಕಾದ ಕೌಶಲ್ಯ",
+   "ಸ್ವಂತ ಗಿರವಿ ಅಂಗಡಿ ಪ್ರಾರಂಭಿಸಲು ಸಹಾಯಕ",
+   "ಹಳೆಯ ಚಿನ್ನ ಖರೀದಿ ಮತ್ತು ಮಾರಾಟ ವ್ಯಾಪಾರಕ್ಕೆ ಸಹಾಯಕ"] },
+ hi: { hd:"एक कोर्स – तीन अवसर", p:[
+   "स्वर्ण मूल्यांकनकर्ता (गोल्ड अप्रेज़र) के रूप में काम करने के लिए आवश्यक कौशल",
+   "अपनी गिरवी (पॉन ब्रोकर) दुकान शुरू करने में सहायक",
+   "पुराने सोने की खरीद-बिक्री का व्यवसाय शुरू करने में सहायक"] }
+};
+function pathsPanel(){
+  var L = PATHS[d.lang], days = CRS == 'gaa' ? '2-day' : '4-day';
+  var E = [
+   [PIC.appr, CRS == 'gaa' ? "Work as a Gold Appraiser &amp; Auditor" : "Work as a Gold Appraiser", "Purity testing, fake detection, net weight &amp; loan value"],
+   [PIC.shop, "Start your own Pawn Broker Shop*", "Check pledged gold yourself before you lend"],
+   [PIC.trade, "Start an Old Gold Buying &amp; Selling Business", "Check purity &amp; weight before you buy, and avoid fake or plated gold"]
+  ];
+  return '<div class="abs paths"><div class="hd"><div class="e">ONE COURSE · 3 OPPORTUNITIES</div><div class="r">'+L.hd+'</div></div>' +
+    E.map(function(e, i){ return '<div class="pc"><div class="n">'+(i+1)+'</div><div class="ic">'+e[0]+'</div><div><div class="a">'+e[1]+'</div><div class="b">'+e[2]+'</div><div class="c">'+L.p[i]+'</div></div></div>'; }).join('') +
+    '<div class="all">ALL 3 IN <b>ONE '+days.toUpperCase()+' COURSE</b></div>' +
+    '<div class="note">No experience needed · 8th standard or above<br>*A pawnbroking business needs a licence under your state\'s law.</div></div>';
+}
+var deco = '<svg class="deco" width="1250" height="1250" viewBox="0 0 1250 1250">' +
+ '<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#8a5f12"/><stop offset=".5" stop-color="#f6d77e"/><stop offset="1" stop-color="#a87418"/></linearGradient></defs>' +
+ '<path d="M0 0 H760 C735 170 650 320 470 352 C300 380 140 372 0 392 Z" fill="#fbf8f0"/>' +
+ '<path d="M0 404 C150 384 300 392 476 362 C660 330 748 180 772 0" fill="none" stroke="url(#g)" stroke-width="8"/>' +
+ '<path d="M0 420 C160 400 310 408 486 376 C676 342 764 186 790 0" fill="none" stroke="url(#g)" stroke-width="2.5" opacity=".7"/>' +
+ '<path d="M0 1250 V1060 C300 1010 900 1120 1250 1040 V1250 Z" fill="#070f26" opacity=".55"/>' +
+ '<path d="M0 1070 C320 1020 900 1130 1250 1050" fill="none" stroke="url(#g)" stroke-width="3" opacity=".8"/>' +
+ '</svg>';
+var html = deco +
+ '<div class="abs logos"><img src="assets/msme-seal.png" style="height:132px"><img src="assets/national-emblem.png" style="height:140px"><img src="assets/cfti.png" style="height:136px"></div>' +
+ '<div class="abs org">MSME TECHNOLOGY<br>DEVELOPMENT CENTRE CHENNAI<div class="gov"><i></i>Government of India Autonomous Body<i></i></div></div>' +
+ '<div class="abs cert"><div class="wrap"><img src="assets/certificate-sample.png">' +
+   '<div class="hide" style="left:24.2%;top:57.3%;width:9.6%;height:2.9%"></div>' +
+   '<div class="hide" style="left:10.0%;top:20.7%;width:13.0%;height:2.6%"></div>' +
+   '<div class="hide" style="left:26.0%;top:81.6%;width:5.2%;height:7.6%"></div>' +
+   '<div class="cap">SAMPLE CERTIFICATE</div></div></div>' +
+ '<div class="abs title"><div class="t1 fit">'+d.t1+'</div><div class="t2 fit">'+d.t2+'</div><div class="ribbon">'+d.rib+'</div>' +
+   '<div class="banner"><b>★</b>'+d.banner+'<b>★</b></div></div>' +
+ '<div class="abs info">' +
+   '<div class="row"><div class="ic">'+IC.cal+'</div><div class="k">DATE</div><div class="v red">'+d.date+(d.tag?'<span class="tag">'+d.tag+'</span>':'')+'</div></div>' +
+   '<div class="row"><div class="ic">'+IC.time+'</div><div class="k">TIME</div><div class="v">'+d.time+'</div></div>' +
+   '<div class="row"><div class="ic">'+IC.pin+'</div><div class="k">VENUE</div><div class="v"><span class="vn">'+d.vn+'</span><span class="va">'+d.va+'</span></div></div>' +
+   '<div class="feerow"><div class="fee"><div class="rs">₹</div><div><div class="k">FEES</div><div class="amt">'+d.fee+'</div><div class="note">'+d.note+'</div></div></div><div class="sep"></div>' +
+   '<div class="pay">'+IC.coins+'<div><div class="k2">PAYMENT</div><div class="s">Scan Here &gt;</div></div><img src="'+(d.qr || 'assets/qr-placeholder.png')+'"></div></div>' +
+ '</div>' +
+ (SET == 'one' ? pathsPanel() :
+ '<div class="abs why"><div class="hd">WHY CHOOSE THIS TRAINING?</div>' +
+   d.why.map(function(w, i){ return '<div class="it"><div class="ic">'+whyIcons[i]+'</div><div><div class="a">'+w[0]+'</div><div class="b">'+w[1]+'</div><div class="c">'+w[2]+'</div></div></div>'; }).join('') +
+ '</div>') +
+ '<div class="abs call"><div class="ph">'+IC.phone+'</div><div class="cn">CALL NOW</div><div class="bar"></div><div class="nums fit">'+d.phones+'</div></div>' +
+ '<div class="abs foot"><span>'+IC.ph2+'044 22501529/27</span><span class="bar">|</span><span>'+IC.mail+'msmetdc@cftichennai.in</span><span class="bar">|</span><span>'+IC.web+'www.cftichennai.in</span></div>';
+document.getElementById('page').innerHTML = html;
+function fit(){
+  document.querySelectorAll('.fit').forEach(function(el){
+    var max = el.clientWidth, s = parseFloat(getComputedStyle(el).fontSize);
+    while (el.scrollWidth > max && s > 14) { s -= 1; el.style.fontSize = s + 'px'; }
+  });
+  // venue name: shrink if the info card overflows
+  var info = document.querySelector('.info'), vn = document.querySelector('.vn'), va = document.querySelector('.va'), s = 28, a = 19;
+  while (info.scrollHeight > info.clientHeight + 2 && s > 18) { s -= 1; a = Math.max(15, a - 0.5); vn.style.fontSize = s + 'px'; va.style.fontSize = a + 'px'; }
+  var why = document.querySelector('.why') || document.querySelector('.paths'), its = why.querySelectorAll('.it, .pc, .all, .note'), f = 1;
+  while (why.scrollHeight > why.clientHeight + 2 && f > 0.8) { f -= 0.02; its.forEach(function(it){ it.style.zoom = f; }); }
+  document.documentElement.setAttribute('data-ready', '1');
+}
+document.fonts.ready.then(function(){ setTimeout(fit, 300); });
+</script>
+</body></html>

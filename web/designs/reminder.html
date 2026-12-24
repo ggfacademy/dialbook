@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Batch reminder</title>
+
+<link href="fonts/fonts.css" rel="stylesheet">
+<style>
+@page { size: 1413px 2000px; margin: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1413px; height: 2000px; background: #fff; }
+:root { --green:#0e3b2c; --green2:#14503b; --gold:#c9a24a; --gold2:#e4c77d; --cream:#f8f5ee; --ink:#1d2b25; --muted:#5d6b64; --red:#b3261e; }
+body { font-family: 'Poppins', sans-serif; color: var(--ink); }
+.r { font-family: var(--rfont); }
+.page { width:1413px; height:2000px; display:flex; flex-direction:column; overflow:hidden; position:relative; }
+.page > * { flex:none; }
+.rr, .vn.r, .sub .r, .p .r, .note .r, .item .en + .rr, .org .s.r, .card .mon.r, .card .b, .fee .q .r, .qr .s2, .cash .r { line-height:var(--rlh,1.3); }
+.rr, .vn.r, .sub .r, .p .r, .org .s.r, .card .mon.r, .card .b, .t2, .item .note .r, .qr .s2, .card .days .r { padding-top:var(--rpad,0); }
+.venue .vn { text-wrap:balance; }
+.fee .fl { min-width:0; }
+
+/* header */
+.hd { height:190px; display:flex; align-items:center; justify-content:space-between; padding:0 80px; background:#fff; }
+.logos { display:flex; align-items:center; gap:26px; }
+.logos img { display:block; }
+.logos .sep { width:2px; height:96px; background:#d9d2c0; }
+.org { text-align:right; }
+.org .n { font-family:'Barlow Semi Condensed'; font-weight:700; font-size:30px; color:var(--green); letter-spacing:.2px; }
+.org .s { font-size:19px; color:var(--muted); line-height:1.35; margin-top:6px; }
+.org .s.r { font-size:21px; line-height:1.2; margin-top:0; }
+.rule { height:7px; background:var(--gold); }
+
+/* hero */
+.hero { background:var(--green); color:#fff; position:relative; padding:34px 80px 0; overflow:hidden; flex:none; }
+.hero svg.bg { position:absolute; right:-170px; top:-170px; width:900px; height:900px; opacity:.55; pointer-events:none; }
+.top { display:flex; justify-content:space-between; align-items:flex-start; position:relative; }
+.left { width:880px; }
+.pill { display:inline-flex; align-items:center; gap:14px; border:2px solid var(--gold); border-radius:40px; padding:9px 28px; color:var(--gold2); font-weight:600; font-size:19px; letter-spacing:4px; }
+.pill .r { letter-spacing:0; font-size:23px; font-weight:700; }
+.t1 { font-weight:700; font-size:82px; line-height:1.05; margin-top:20px; white-space:nowrap; letter-spacing:-1px; }
+.t1 .amp { color:var(--gold); }
+.t2 { color:var(--gold); font-weight:800; font-size:56px; line-height:1.25; margin-top:8px; white-space:nowrap; }
+.sub { margin-top:16px; font-size:25px; line-height:1.35; color:#e8efe9; }
+.sub .r { display:block; font-size:25px; font-weight:500; }
+.card { width:336px; border:2px solid var(--gold); border-radius:24px; background:rgba(8,40,30,.55); padding:28px 22px 26px; text-align:center; }
+.card .days { color:var(--gold2); font-weight:600; font-size:18px; letter-spacing:4px; }
+.card .days .r { display:block; margin-top:4px; }
+.card .days .r { letter-spacing:0; font-size:21px; font-weight:700; }
+.card .big { font-weight:800; font-size:80px; line-height:1.05; margin-top:10px; letter-spacing:-2px; }
+.card .mon { font-weight:600; font-size:22px; letter-spacing:4px; margin-top:8px; }
+.card .mon.r { letter-spacing:0; font-size:23px; margin-top:2px; font-weight:700; }
+.card hr { border:0; border-top:2px solid rgba(201,162,74,.6); margin:16px 6px 14px; }
+.card .tm { display:block; text-align:center; }
+.card .tm svg { width:24px; height:24px; vertical-align:-4px; margin-right:8px; }
+.card .tm .b { white-space:nowrap; }
+.card .tm .a { font-weight:600; font-size:21px; }
+.card .tm .b { font-size:21px; font-weight:600; line-height:1.15; }
+.venue { position:relative; margin-top:20px; padding:16px 0 18px; border-top:1px solid rgba(255,255,255,.18); display:flex; align-items:center; gap:28px; }
+.venue .vl { display:flex; gap:22px; align-items:flex-start; width:640px; flex:none; }
+.venue .vl > div { min-width:0; flex:1; }
+.venue .lab { color:var(--gold2); font-weight:600; font-size:16px; letter-spacing:4px; }
+.venue .lab .r { letter-spacing:0; font-size:19px; font-weight:700; }
+.venue .vn { font-weight:600; font-size:24px; line-height:1.2; margin-top:6px; }
+.venue .vn.r { font-weight:700; font-size:24px; margin-top:2px; white-space:nowrap; }
+.venue .vsep { width:2px; height:76px; background:rgba(255,255,255,.22); flex:none; }
+.venue .addr { font-size:20px; color:#dfe8e2; line-height:1.4; }
+
+/* body */
+.body { background:var(--cream); flex:1 1 auto !important; min-height:0; padding:22px 80px 0; position:relative; }
+.sh { display:flex; align-items:baseline; gap:20px; padding-bottom:10px; border-bottom:2px solid var(--green); }
+.sh .no { color:var(--gold); font-weight:700; font-size:21px; letter-spacing:2px; }
+.sh .en { color:var(--green); font-weight:700; font-size:33px; white-space:nowrap; flex:none; }
+.sh .r { color:var(--gold); font-weight:700; font-size:30px; white-space:nowrap; }
+.item { display:flex; align-items:center; gap:30px; padding:var(--ip,12px) 0; border-bottom:2px solid #e6e0d2; }
+.item .no { width:46px; color:var(--gold); font-weight:700; font-size:22px; }
+.item .ic { width:62px; height:62px; border-radius:50%; background:#ece5d3; display:flex; align-items:center; justify-content:center; flex:none; }
+.item .tx { flex:1; }
+.item .en { font-weight:600; font-size:26px; line-height:1.2; }
+.item .rr { font-size:24px; font-weight:600; line-height:1.25; }
+.item .note { font-size:18px; color:var(--muted); margin-top:2px; }
+.item .note .r { font-size:20px; }
+.tag { display:inline-block; background:#e3ecdf; color:var(--green); font-weight:700; font-size:14px; letter-spacing:2.5px; border-radius:6px; padding:3px 10px; margin-left:12px; vertical-align:4px; }
+.tag.r { letter-spacing:0; font-size:16px; }
+.box { width:40px; height:40px; border:2.5px solid var(--gold); border-radius:8px; flex:none; }
+
+.fee { margin-top:18px; background:#fff; border:2px solid #e3dccb; border-radius:22px; padding:20px 40px; display:flex; gap:40px; align-items:center; }
+.fee .fl { flex:1; }
+.fee .k { color:var(--gold); font-weight:700; font-size:17px; letter-spacing:4px; }
+.fee .k .r { letter-spacing:0; font-size:19px; }
+.fee .q { color:var(--green); font-weight:700; font-size:31px; margin-top:8px; white-space:nowrap; }
+.fee .q .r { font-size:.97em; }
+.fee .p { font-size:21px; margin-top:8px; line-height:1.4; }
+.fee .p .r { display:block; font-size:22px; }
+.fee .dash { border-top:2px dashed #d8d0bd; margin:12px 0 8px; }
+.fee .amt { display:flex; align-items:baseline; gap:18px; flex-wrap:wrap; }
+.fee .amt .lb { font-size:16px; letter-spacing:3.5px; color:var(--muted); font-weight:600; }
+.fee .amt .lb .r { letter-spacing:0; font-size:19px; }
+.fee .amt .v { font-weight:800; font-size:44px; color:var(--green); }
+.fee .amt .g { font-size:19px; color:var(--muted); }
+.cash { margin-top:10px; background:#f7e7e4; border-left:6px solid var(--red); border-radius:10px; padding:10px 22px; display:flex; gap:20px; align-items:center; }
+.cash .c1 { color:var(--red); font-weight:700; font-size:22px; }
+.cash .c2 { font-size:18px; }
+.qr { width:292px; text-align:center; flex:none; }
+.qr .frame { position:relative; width:236px; height:236px; margin:0 auto; padding:14px; }
+.qr .frame img { width:100%; height:100%; display:block; }
+.qr .frame i { position:absolute; width:44px; height:44px; border:4px solid var(--green); }
+.qr .frame i:nth-child(2){ left:0; top:0; border-right:0; border-bottom:0; border-radius:8px 0 0 0; }
+.qr .frame i:nth-child(3){ right:0; top:0; border-left:0; border-bottom:0; border-radius:0 8px 0 0; }
+.qr .frame i:nth-child(4){ left:0; bottom:0; border-right:0; border-top:0; border-radius:0 0 0 8px; }
+.qr .frame i:nth-child(5){ right:0; bottom:0; border-left:0; border-top:0; border-radius:0 0 8px 0; }
+.qr .s1 { font-weight:700; font-size:19px; letter-spacing:4px; color:var(--green); margin-top:14px; }
+.qr .s2 { font-weight:700; font-size:21px; color:var(--green); white-space:nowrap; }
+
+/* footer */
+.ft { flex:none; background:var(--green); border-top:7px solid var(--gold); color:#fff; padding:18px 80px 20px; display:flex; flex-direction:column; justify-content:center; }
+.cert { display:flex; align-items:center; gap:18px; color:var(--gold2); font-weight:600; font-size:23px; padding-bottom:14px; border-bottom:1px solid rgba(255,255,255,.18); flex-wrap:nowrap; white-space:nowrap; }
+.cert .r { font-size:24px; font-weight:700; }
+.cert .bar { color:rgba(255,255,255,.4); }
+.call { display:flex; align-items:center; gap:26px; padding-top:14px; }
+.call .ph { width:64px; height:64px; border-radius:50%; background:var(--gold); display:flex; align-items:center; justify-content:center; flex:none; }
+.call .lab { color:var(--gold2); font-weight:600; font-size:16px; letter-spacing:4px; }
+.call .lab .r { letter-spacing:0; font-size:19px; font-weight:700; }
+.nums { display:grid; gap:2px 34px; margin-top:4px; font-weight:700; }
+</style></head>
+<body>
+<div class="page" id="page"></div>
+<script>
+// Dialpro passes the batch as JSON after the # in the address (see web/app.js, "Batch designs"); without it the samples below are shown (?b=mum).
+var EXT = null; try { if (location.hash.length > 1) EXT = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch (e) {}
+var L = {
+ ta: { font:"'Baloo Thambi 2'", reminder:"முக்கிய நினைவூட்டல்", govt:"இந்திய அரசின் தன்னாட்சி அமைப்பு", venue:"இடம்", month:"ஜனவரி 2027",
+   bring:"முதல் நாள் இவற்றைத் தவறாமல் கொண்டு வாருங்கள்", photo:"பாஸ்போர்ட் அளவு புகைப்படம்", aadhaar:"ஆதார் அட்டை", copy:"நகல்",
+   edu:"கல்வித் தகுதிச் சான்றிதழ்", eduNote:"8ஆம் வகுப்பு அல்லது அதற்கு மேல்", proof:"கட்டணம் செலுத்திய சான்று", proofNote:"QR கட்டண ரசீது அல்லது ஸ்கிரீன்ஷாட்",
+   feePay:"கட்டணம் செலுத்துதல்", notPaid:"இன்னும் கட்டணம் செலுத்தவில்லையா?", complete:"வகுப்பு தொடங்கும் <b>முன்பே</b> கட்டணத்தைச் செலுத்தி முடிக்கவும்.",
+   courseFee:"பயிற்சிக் கட்டணம்", gst:"GST உட்பட", cash:"ரொக்கம் ஏற்கப்படாது", qrOnly:"QR குறியீடு மூலம் மட்டுமே கட்டணம்", scan:"ஸ்கேன் செய்து செலுத்தவும்",
+   call:"மேலும் விவரங்களுக்கு அழைக்கவும்" },
+ te: { font:"'Baloo Tammudu 2'", reminder:"ముఖ్య గమనిక", govt:"భారత ప్రభుత్వ స్వయంప్రతిపత్తి సంస్థ", venue:"స్థలం", month:"జనవరి 2027",
+   bring:"మొదటి రోజు ఇవి తప్పక తీసుకురండి", photo:"పాస్‌పోర్ట్ సైజు ఫోటో", aadhaar:"ఆధార్ కార్డు", copy:"జిరాక్స్ కాపీ",
+   edu:"విద్యార్హత సర్టిఫికెట్", eduNote:"8వ తరగతి లేదా అంతకంటే ఎక్కువ", proof:"ఫీజు చెల్లింపు రుజువు", proofNote:"QR చెల్లింపు రసీదు లేదా స్క్రీన్‌షాట్",
+   feePay:"ఫీజు చెల్లింపు", notPaid:"ఇంకా ఫీజు చెల్లించలేదా?", complete:"తరగతి ప్రారంభానికి <b>ముందే</b> చెల్లింపు పూర్తి చేయండి.",
+   courseFee:"కోర్సు ఫీజు", gst:null, cash:"నగదు స్వీకరించబడదు", qrOnly:"QR కోడ్ ద్వారా మాత్రమే చెల్లింపు", scan:"స్కాన్ చేసి చెల్లించండి",
+   call:"మరిన్ని వివరాలకు కాల్ చేయండి" },
+ kn: { font:"'Baloo Tamma 2'", reminder:"ಪ್ರಮುಖ ಜ್ಞಾಪನೆ", govt:"ಭಾರತ ಸರ್ಕಾರದ ಸ್ವಾಯತ್ತ ಸಂಸ್ಥೆ", venue:"ಸ್ಥಳ", month:"ಜನವರಿ 2027",
+   bring:"ಮೊದಲ ದಿನ ಇವುಗಳನ್ನು ತಪ್ಪದೇ ತನ್ನಿ", photo:"ಪಾಸ್‌ಪೋರ್ಟ್ ಅಳತೆಯ ಭಾವಚಿತ್ರ", aadhaar:"ಆಧಾರ್ ಕಾರ್ಡ್", copy:"ಜೆರಾಕ್ಸ್ ಪ್ರತಿ",
+   edu:"ಶೈಕ್ಷಣಿಕ ಅರ್ಹತಾ ಪ್ರಮಾಣಪತ್ರ", eduNote:"8ನೇ ತರಗತಿ ಅಥವಾ ಅದಕ್ಕಿಂತ ಹೆಚ್ಚು", proof:"ಶುಲ್ಕ ಪಾವತಿಯ ಪುರಾವೆ", proofNote:"QR ಪಾವತಿಯ ರಶೀದಿ ಅಥವಾ ಸ್ಕ್ರೀನ್‌ಶಾಟ್",
+   feePay:"ಶುಲ್ಕ ಪಾವತಿ", notPaid:"ಇನ್ನೂ ಶುಲ್ಕ ಪಾವತಿಸಿಲ್ಲವೇ?", complete:"ತರಗತಿ ಆರಂಭವಾಗುವ <b>ಮೊದಲೇ</b> ಪಾವತಿಯನ್ನು ಪೂರ್ಣಗೊಳಿಸಿ.",
+   courseFee:"ತರಬೇತಿ ಶುಲ್ಕ", gst:"GST ಸಹಿತ", cash:"ನಗದು ಸ್ವೀಕರಿಸಲಾಗುವುದಿಲ್ಲ", qrOnly:"QR ಕೋಡ್ ಮೂಲಕ ಮಾತ್ರ ಪಾವತಿಸಿ", scan:"ಸ್ಕ್ಯಾನ್ ಮಾಡಿ ಪಾವತಿಸಿ",
+   call:"ಹೆಚ್ಚಿನ ಮಾಹಿತಿಗೆ ಕರೆ ಮಾಡಿ" },
+ hi: { font:"'Baloo 2'", reminder:"महत्वपूर्ण सूचना", govt:"भारत सरकार का स्वायत्त निकाय", venue:"स्थान", month:"जनवरी 2027",
+   bring:"पहले दिन ये ज़रूर साथ लाएँ", photo:"पासपोर्ट साइज़ फोटो", aadhaar:"आधार कार्ड", copy:"फोटोकॉपी",
+   edu:"शैक्षणिक योग्यता प्रमाणपत्र", eduNote:"8वीं कक्षा या उससे अधिक", proof:"शुल्क भुगतान का प्रमाण", proofNote:"QR भुगतान की रसीद या स्क्रीनशॉट",
+   feePay:"शुल्क भुगतान", notPaid:"अभी तक शुल्क नहीं भरा?", complete:"कक्षा शुरू होने से <b>पहले</b> भुगतान पूरा करें।",
+   courseFee:"प्रशिक्षण शुल्क", gst:"GST सहित", cash:"नकद स्वीकार नहीं", qrOnly:"केवल QR कोड से भुगतान करें", scan:"स्कैन करके भुगतान करें",
+   call:"अधिक जानकारी के लिए कॉल करें" }
+};
+var PH_TN = ["96526 11011","88077 00611","88077 00655","86789 02000"]; // 21 Dec 2026: Chennai + Trichy, Gold Appraisal + Solar. 88077 00688, 88077 00699 and 86789 06000 removed (owner).
+var PH_TG = ["86789 02000","96526 11011","96526 11022"];
+var GAC_TA = { lang:"ta", en:"Gold Appraisal", reg:"தங்க நகை மதிப்பீட்டாளர் பயிற்சி", sub:"4-day practical &amp; theory training programme", subR:"4 நாள் செய்முறை மற்றும் கோட்பாட்டுப் பயிற்சித் திட்டம்",
+   time:"10:00 AM – 1:00 PM", timeR:"காலை 10:00 – மதியம் 1:00", fee:"₹15,000", phones:PH_TN,
+   cert:"Govt. of India certificate will be issued to successful candidates", certR:"மத்திய அரசு சான்றிதழ் வழங்கப்படும்" };
+var GAC_TE = { lang:"te", en:"Gold Appraisal", reg:"బంగారు ఆభరణాల వెలకట్టడం", sub:"4-day practical &amp; theory training programme", subR:"4 రోజుల ప్రాక్టికల్ మరియు థియరీ శిక్షణా కార్యక్రమం",
+   time:"10:00 AM – 1:00 PM", timeR:"ఉదయం 10:00 – మధ్యాహ్నం 1:00", fee:"₹15,000", phones:PH_TG,
+   cert:"Govt. of India certificate will be issued to successful candidates", certR:"విజయవంతమైన అభ్యర్థులకు భారత ప్రభుత్వ సర్టిఫికెట్ ఇవ్వబడుతుంది" };
+var V_CHN = { v:"Global Gold Foundation, Chennai", vR:"குளோபல் கோல்டு ஃபவுண்டேஷன், சென்னை", addr:"No: 369 &amp; 370, 8th Main Road, Phase 1, Nolambur, Mogappair West, Chennai – 600 037" };
+var V_TRY = { v:"The Tiruchirappalli District Chamber of Commerce", vR:"திருச்சிராப்பள்ளி மாவட்ட வர்த்தக சபை", addr:"167, Madurai Road, Trichy – 8" };
+function X(a,b){ var o={}; for (var k in a) o[k]=a[k]; for (var k in b) o[k]=b[k]; return o; }
+var B = {
+ chn1: X(X(GAC_TA,V_CHN), { sub:"4-day practical &amp; theory training programme · Batch 1", days:"WED – SAT", daysR:"புதன் – சனி", big:"6–9" }),
+ chn2: X(X(GAC_TA,V_CHN), { sub:"4-day practical &amp; theory training programme · Batch 2", days:"MON – THU", daysR:"திங்கள் – வியாழன்", big:"18–21" }),
+ try:  X(X(GAC_TA,V_TRY), { days:"WED – SAT", daysR:"புதன் – சனி", big:"27–30" }),
+ hyd:  X(GAC_TE, { days:"WED – SAT", daysR:"బుధ – శని", big:"27–30", v:"FTCCI, Red Hills, Hyderabad", vR:"FTCCI, రెడ్ హిల్స్, హైదరాబాద్", addr:"The Federation of Telangana Chambers of Commerce &amp; Industry, House 11-6-841, Red Hills, Hyderabad – 4" }),
+ vjw:  X(GAC_TE, { days:"WED – SAT", daysR:"బుధ – శని", big:"20–23", v:"Vijayawada Chamber of Commerce &amp; Industry", vR:"విజయవాడ ఛాంబర్ ఆఫ్ కామర్స్ & ఇండస్ట్రీ", addr:"Chamber Road, Gandhi Nagar, Vijayawada – 520 003" }),
+ mys:  { lang:"kn", en:"Gold Audit <span class='amp'>&amp;</span> Appraisal", reg:"ಚಿನ್ನದ ಆಡಿಟ್ ಮತ್ತು ಮೌಲ್ಯಮಾಪನ", sub:"2-day practical &amp; theory training programme", subR:"2 ದಿನಗಳ ಪ್ರಾಯೋಗಿಕ ಮತ್ತು ಸೈದ್ಧಾಂತಿಕ ತರಬೇತಿ ಕಾರ್ಯಕ್ರಮ",
+   days:"SAT · SUN", daysR:"ಶನಿ · ಭಾನು", big:"23–24", time:"11:00 AM – 5:00 PM", timeR:"ಬೆಳಿಗ್ಗೆ 11:00 – ಸಂಜೆ 5:00", fee:"₹25,000", phones:["88077 00655"],
+   v:"Hotel The President, Mysuru", vR:"ಹೋಟೆಲ್ ದಿ ಪ್ರೆಸಿಡೆಂಟ್, ಮೈಸೂರು", addr:"Bangalore-Nilgiri Road, Near Hardinge Circle, <span style=\"white-space:nowrap\">Mysuru – 570010</span>",
+   cert:"Government certificate will be issued to candidates", certR:"ಅಭ್ಯರ್ಥಿಗಳಿಗೆ ಸರ್ಕಾರಿ ಪ್ರಮಾಣಪತ್ರ ನೀಡಲಾಗುವುದು" },
+ // Mumbai 9-10 Jan 2027 (owner, 24 Dec 2026). New payment QR to follow: assets/qr-mum.png is a placeholder. Hindi lines need a native check.
+ mum:  { lang:"hi", en:"Gold Audit <span class='amp'>&amp;</span> Appraisal", reg:"स्वर्ण ऑडिट एवं मूल्यांकन", sub:"2-day practical &amp; theory training programme", subR:"2 दिवसीय प्रायोगिक एवं सैद्धांतिक प्रशिक्षण कार्यक्रम",
+   days:"SAT · SUN", daysR:"शनि · रवि", big:"9–10", time:"11:00 AM – 5:00 PM", timeR:"सुबह 11:00 – शाम 5:00", fee:"₹25,000", phones:["88077 00611","88077 00655"],
+   v:"Residency Hotel, Andheri (East)", vR:"रेसिडेंसी होटल, अंधेरी (पूर्व)", addr:"Suren Road, Andheri-Kurla Road, Andheri (East), <span style=\"white-space:nowrap\">Mumbai – 400093</span>",
+   cert:"Government certificate will be issued to candidates", certR:"अभ्यर्थियों को सरकारी प्रमाणपत्र दिया जाएगा" },
+ spi:  X(V_TRY, { lang:"ta", en:"Solar Power Installation", reg:"சோலார் பவர் இன்ஸ்டாலேஷன் பயிற்சி", sub:"3-day practical &amp; theory training programme", subR:"3 நாள் செய்முறை மற்றும் கோட்பாட்டுப் பயிற்சித் திட்டம்",
+   days:"FRI – SUN", daysR:"வெள்ளி – ஞாயிறு", big:"22–24", time:"10:00 AM – 5:00 PM", timeR:"காலை 10:00 – மாலை 5:00", fee:"₹9,000",
+   phones:PH_TN,
+   cert:"Govt. of India certificate will be issued to successful candidates", certR:"மத்திய அரசு சான்றிதழ் வழங்கப்படும்" })
+};
+var key = new URLSearchParams(location.search).get('b') || 'chn1';
+var d = EXT ? EXT.d : B[key], l = EXT ? EXT.l : L[d.lang];
+document.documentElement.style.setProperty('--rfont', l.font + ", 'Poppins', sans-serif");
+document.documentElement.style.setProperty('--rlh', '1.3');
+document.documentElement.style.setProperty('--rpad', d.lang=='te' ? '0.32em' : '0');
+var G = '#0e3b2c';
+var I = {
+ bell:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#e4c77d" stroke-width="2"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
+ clock:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#e4c77d" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+ pin:'<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#e4c77d" stroke-width="1.8"><path d="M12 22s7-7.2 7-12.5A7 7 0 0 0 5 9.5C5 14.8 12 22 12 22z"/><circle cx="12" cy="9.5" r="2.6"/></svg>',
+ photo:'<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="'+G+'" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18c1-2.5 2.6-3.5 4.5-3.5s3.5 1 4.5 3.5"/></svg>',
+ id:'<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="'+G+'" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="14" rx="2"/><circle cx="8" cy="11" r="2.2"/><path d="M4.8 16c.6-1.6 1.8-2.4 3.2-2.4s2.6.8 3.2 2.4M14 10h5M14 13h5M14 16h3"/></svg>',
+ cert:'<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="'+G+'" stroke-width="1.8"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 8.5h10M7 11.5h6"/><circle cx="16" cy="15" r="2.6"/><path d="M14.6 17.3 14 21l2-1 2 1-.6-3.7"/></svg>',
+ rupee:'<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="'+G+'" stroke-width="1.8"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 10h6M11.5 7c2.4 0 2.4 3 0 3H9l4 5"/></svg>',
+ nocash:'<svg width="50" height="50" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="1.6"><rect x="3" y="7" width="18" height="11" rx="2"/><circle cx="12" cy="12.5" r="2.4"/><path d="M3 4l18 17"/></svg>',
+ award:'<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#e4c77d" stroke-width="1.8"><circle cx="12" cy="9" r="6"/><path d="M9.5 9l1.8 1.8L15 7.3M8.5 14l-1.5 7 5-2.5 5 2.5-1.5-7"/></svg>',
+ phone:'<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="'+G+'" stroke-width="2"><path d="M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2"/></svg>'
+};
+function wavy(r, a, n){ var p=''; for (var i=0;i<=720;i++){ var t=i/720*2*Math.PI, rr=r+a*Math.sin(n*t); p+=(i?'L':'M')+(450+rr*Math.cos(t)).toFixed(1)+' '+(450+rr*Math.sin(t)).toFixed(1); } return '<path d="'+p+'Z" fill="none" stroke="#c9a24a" stroke-opacity=".28" stroke-width="2"/>'; }
+var bg = '<svg class="bg" viewBox="0 0 900 900">' + wavy(400,34,15) + wavy(300,22,22) + '<circle cx="450" cy="450" r="215" fill="none" stroke="#c9a24a" stroke-opacity=".22" stroke-width="2"/>' + wavy(170,14,26) + '</svg>';
+var n = d.phones.length, cols = n, fs = n==1 ? 50 : (n==3 ? 38 : (n==4 ? 32 : 25));
+var item = function(no, icon, en, r, extra){ return '<div class="item"><div class="no">0'+no+'</div><div class="ic">'+icon+'</div><div class="tx">'+en+r+(extra||'')+'</div><div class="box"></div></div>'; };
+document.getElementById('page').innerHTML =
+'<div class="hd"><div class="logos"><img src="assets/national-emblem.png" style="height:108px"><img src="assets/msme-seal.png" style="height:104px"><div class="sep"></div><img src="assets/cfti.png" style="height:104px"></div>' +
+ '<div class="org"><div class="n">MSME Technology Development Centre, Chennai</div><div class="s">Government of India Autonomous Body</div><div class="s r">'+l.govt+'</div><div class="s">CFTI, 65/1, G.S.T. Road, Guindy, Chennai – 600 032</div></div></div>' +
+'<div class="rule"></div>' +
+'<div class="hero">' + bg +
+ '<div class="top"><div class="left">' +
+   '<div class="pill">'+I.bell+'<span>IMPORTANT REMINDER</span><span>·</span><span class="r">'+l.reminder+'</span></div>' +
+   '<div class="t1 fit">'+d.en+'</div><div class="t2 r fit">'+d.reg+'</div>' +
+   '<div class="sub">'+d.sub+'<span class="r">'+d.subR+'</span></div>' +
+ '</div>' +
+ '<div class="card"><div class="days">'+d.days+'<span class="r fit">'+d.daysR+'</span></div><div class="big">'+d.big+'</div><div class="mon">'+(d.mon || 'JANUARY 2027')+'</div><div class="mon r">'+(d.monR || l.month)+'</div><hr>' +
+   '<div class="tm"><div class="a">'+I.clock+d.time+'</div><div class="b r fit">'+d.timeR+'</div></div></div></div>' +
+ '<div class="venue"><div class="vl">'+I.pin+'<div><div class="lab">VENUE · <span class="r">'+l.venue+'</span></div><div class="vn">'+d.v+'</div><div class="vn r fit">'+d.vR+'</div></div></div><div class="vsep"></div><div class="addr">'+d.addr+'</div></div>' +
+'</div>' +
+'<div class="body">' +
+ '<div class="sh"><span class="no">01</span><span class="en">Please bring these on Day 1</span><span class="r fit">'+l.bring+'</span></div>' +
+ item(1, I.photo, '<div class="en">Passport-size photograph</div>', '<div class="rr r">'+l.photo+'</div>') +
+ item(2, I.id, '<div class="en">Aadhaar card<span class="tag">PHOTOCOPY</span></div>', '<div class="rr r">'+l.aadhaar+'<span class="tag r">'+l.copy+'</span></div>') +
+ item(3, I.cert, '<div class="en">Educational qualification certificate<span class="tag">PHOTOCOPY</span></div>', '<div class="rr r">'+l.edu+'<span class="tag r">'+l.copy+'</span></div>', '<div class="note">8th standard or above · <span class="r">'+l.eduNote+'</span></div>') +
+ item(4, I.rupee, '<div class="en">Fee payment proof</div>', '<div class="rr r">'+l.proof+'</div>', '<div class="note">Receipt or screenshot of your QR payment · <span class="r">'+l.proofNote+'</span></div>') +
+ '<div class="fee"><div class="fl">' +
+   '<div class="k">02 &nbsp; FEE PAYMENT · <span class="r">'+l.feePay+'</span></div>' +
+   '<div class="q fit">Fee not paid yet? <span class="r" style="color:var(--gold)">·</span> <span class="r">'+l.notPaid+'</span></div>' +
+   '<div class="p">Please complete your payment <b>before the class begins.</b><span class="r">'+l.complete+'</span></div>' +
+   '<div class="dash"></div>' +
+   '<div class="amt"><span class="lb">COURSE FEE · <span class="r">'+l.courseFee+'</span></span><span class="v">'+d.fee+'</span>' + ((EXT ? d.gst : l.gst) ? '<span class="g">incl. GST' + (l.gst ? ' · <span class="r">'+l.gst+'</span>' : '') + '</span>' : '') + '</div>' +
+   '<div class="cash">'+I.nocash+'<div><div class="c1">Cash is not accepted · <span class="r">'+l.cash+'</span></div><div class="c2">Payment only through the QR code · <span class="r">'+l.qrOnly+'</span></div></div></div>' +
+ '</div><div class="qr"><div class="frame"><img src="'+(d.qr || 'assets/qr-placeholder.png')+'"><i></i><i></i><i></i><i></i></div><div class="s1">SCAN TO PAY</div><div class="s2 r fit">'+l.scan+'</div></div></div>' +
+'</div>' +
+'<div class="ft"><div class="cert">'+I.award+'<span class="fit2">'+d.cert+'</span><span class="bar">|</span><span class="r">'+d.certR+'</span></div>' +
+ '<div class="call"><div class="ph">'+I.phone+'</div><div><div class="lab">FOR DETAILS, CALL · <span class="r">'+l.call+'</span></div>' +
+ '<div class="nums" style="grid-template-columns:repeat('+cols+',auto);font-size:'+fs+'px">' + d.phones.map(function(p){return '<span>'+p+'</span>';}).join('') + '</div></div></div></div>';
+
+// English-only batch: drop the empty second-language lines and the dots or bars that lead into them
+if (d.lang == 'en') document.querySelectorAll('.r').forEach(function(el){
+  if (el.textContent.replace(/[·\s]/g, '')) return;
+  var p = el.previousSibling;
+  while (p && p.nodeType == 3 && !p.textContent.trim()) p = p.previousSibling;
+  if (p && p.nodeType == 3) p.textContent = p.textContent.replace(/\s*[·|]\s*$/, '');
+  else if (p && p.nodeType == 1 && /^[·|]$/.test(p.textContent.trim()) && !p.classList.contains('r')) p.remove();
+  el.remove();
+});
+function fitAll(){
+  document.querySelectorAll('.fit').forEach(function(el){
+    var max = el.parentElement.clientWidth - (el.classList.contains('r') && el.parentElement.classList.contains('sh') ? el.offsetLeft - el.parentElement.offsetLeft : 0);
+    var s = parseFloat(getComputedStyle(el).fontSize);
+    while (el.scrollWidth > max && s > 16) { s -= 1; el.style.fontSize = s + 'px'; }
+  });
+  var c = document.querySelector('.cert'), s = 23;
+  while (c.scrollWidth > c.clientWidth && s > 14) { s -= 0.5; c.style.fontSize = s + 'px'; c.querySelector('.r').style.fontSize = (s+1) + 'px'; }
+  // footer takes whatever the body leaves, and the page must not overflow
+  var body = document.querySelector('.body'), ft = document.querySelector('.ft');
+  var used = 0; Array.prototype.forEach.call(body.children, function(e){ used = Math.max(used, e.offsetTop + e.offsetHeight); });
+  var spare = body.clientHeight - used - 24; document.body.setAttribute('data-spare', spare);
+  if (spare > 0) { document.documentElement.style.setProperty('--ip', (12 + Math.min(14, Math.floor(spare/8))) + 'px'); }
+  else { var z = (body.clientHeight - 30) / used; Array.prototype.forEach.call(body.children, function(e){ e.style.zoom = z; }); }
+  var used2 = 0; Array.prototype.forEach.call(body.children, function(e){ used2 = Math.max(used2, e.offsetTop + e.offsetHeight); });
+  document.body.setAttribute('data-spare-after', body.clientHeight - used2);
+  document.documentElement.setAttribute('data-ready', '1');
+}
+document.fonts.ready.then(function(){ setTimeout(fitAll, 300); });
+</script>
+</body></html>
