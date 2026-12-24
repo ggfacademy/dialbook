@@ -250,6 +250,14 @@ td.r,th.r{text-align:right}
 .dispo-h::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--call);flex:none}
 .dispo-grp.no .dispo-h::before{background:var(--danger)}
 .dispo-grid{display:flex;flex-wrap:wrap;gap:6px}
+/* Lost: offer the next batch first; Interested: both call answers (app.js askLost / askScreen) */
+.lost-next{background:var(--accent-soft);border-radius:8px;padding:8px 12px;margin:0 0 12px;line-height:1.5}
+.lost-batches{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.lost-b{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;cursor:pointer;background:var(--surface)}
+.lost-b:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.lost-b input{margin-top:3px}
+.lost-offered{display:flex;align-items:flex-start;gap:8px;margin-top:12px;line-height:1.45}
+.lost-offered input{margin-top:3px}
 .dispo{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:99px;padding:5px 11px;font-size:.82rem;font-weight:500;line-height:1.2;cursor:pointer;font-family:inherit;transition:border-color .12s,background .12s}
 .dispo i{width:7px;height:7px;border-radius:50%;background:var(--sc,var(--line));flex:none}
 .dispo:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));background:color-mix(in srgb,var(--accent-soft) 40%,var(--surface))}

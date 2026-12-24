@@ -181,7 +181,8 @@ const HOT_STAGES=['interested','negotiation','won'];
 async function changeStage(l,to){if(!l||l.stage===to)return;const d={stage:to};
   if(HOT_STAGES.includes(to)&&!l.campaign_id&&!l.contact_only&&progList().length){const c=await askProgram(stage(to)?.name||to);if(!c)return false;
     await rpc('set_lead_program',{p_lead:l.id,p_campaign:c});l.campaign_id=c}
-  if(to==='lost'&&S.hasLost){const r=await askLost(1);if(r===null)return false;d.lost_reason=r}
+  if(!(await scrOk(l,to)))return false;
+  if(to==='lost'&&S.hasLost){const r=await askLost(1,l);if(r===null)return false;if(typeof r==='object'){const x=await changeStage(l,r.stage);return x===false?false:{kept:r.stage}}d.lost_reason=r}
   await R(sb.from('leads').update(d).eq('id',l.id));await addActivity(l.id,'stage',d.lost_reason?'Reason: '+d.lost_reason:'',{from:l.stage,to,reason:d.lost_reason||undefined})}
 /* Program for a lead moved to Interested / Payment pending / Converted: resolves with the campaign id, or null if closed */
 function askProgram(what){return new Promise(res=>{if(S.progRes)S.progRes(null);
@@ -190,14 +191,49 @@ function askProgram(what){return new Promise(res=>{if(S.progRes)S.progRes(null);
   <div class="row" style="margin-top:12px"><button class="btn primary" id="apSave">Save</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
   S.progRes=res;
   $('#apSave').onclick=()=>{const v=$('#apCamp').value;if(!v)return toast('Pick the program');const f=S.progRes;S.progRes=null;closeModal();if(f)f(v)}})}
-/* Lost reason: resolves with the reason, or null if the person closed the box */
-function askLost(n){return new Promise(res=>{if(S.lostRes)S.lostRes(null);
-  const rs=(S.cfg.lostReasons||[]).filter(Boolean);
+/* Lost reason: resolves with the reason, null if the box was closed, or {accepted:true,stage} when the lead agreed to an
+   upcoming batch instead. Before a lead is marked lost the caller offers the next batch from the Training calendar
+   (owner's decision, 24 Dec 2026, asked for by the ads team). Not asked for wrong numbers, unreachable leads, "do not
+   contact", fee and other reasons a later date can't fix. Several leads at once: the caller ticks that each was offered. */
+const LOST_SKIP=/wrong|not reachable|unreachable|switched off|asked not|not to be contacted|don.?t call|\bdnd\b|joined|already|complet|\bjob\b|placement|not enquired|mistake|language|fee|price|cost|expensive/i;
+const campKind=c=>{const n=String(c?.name||'').toLowerCase();return /solar/.test(n)?'spi':/gjsci/.test(n)?'gjsci':/audit/.test(n)?'gaa':'gac'};
+async function tbLoad(){if(S.tb&&S.tbAt&&now()-S.tbAt<30*60e3)return S.tb;const {data,error}=await sb.from('training_batches').select('*').order('starts');if(!error){S.tb=data||[];S.tbAt=now()}return S.tb||[]}
+// batches that haven't started yet: the lead's own program, or for "venue too far" the same course in the other cities that teach in its language
+function lostOffers(l,reason){const c=camp(l?.campaign_id);if(!c)return [];const t0=sod(now()),far=/far|venue|distance|travel|location/i.test(reason||''),k=campKind(c);
+  return (S.tb||[]).filter(x=>tbDay(x.starts)>t0).map(x=>({...x,i:tbInfo(x)})).filter(x=>far?x.i.kind===k&&!!x.i.camp&&x.i.camp.id!==c.id&&(!c.language||!x.i.camp.language||x.i.camp.language===c.language):x.i.camp?.id===c.id).slice(0,far?4:3)}
+const tbList=bs=>bs.map(x=>`<b>${esc(tbFmt(x.starts,x.ends))}</b>`).join(', ');
+function askLost(n,l){return new Promise(async res=>{if(S.lostRes)S.lostRes(null);S.lostRes=res;S.lostCtx={n,l:n===1&&l?l:null};
+  if(S.lostCtx.l?.campaign_id)await tbLoad().catch(()=>{});if(S.lostRes===res)lostReasonStep()})}
+function lostReasonStep(){const {n,l}=S.lostCtx||{},rs=(S.cfg.lostReasons||[]).filter(Boolean),nb=l?lostOffers(l,''):[];
   modal(`<h2>Why was ${n>1?`this group of ${n} leads`:'this lead'} lost?</h2><p class="small muted" style="margin-top:-6px">Pick the main reason. Reports → Lost reasons shows them, so you can see what to fix (fees, venue, dates…).</p>
+  ${nb.length?`<div class="lost-next small">Offer the next batch before marking lost: ${tbList(nb)}</div>`:''}
   <div class="dispo-grid">${rs.map(r=>`<button type="button" class="dispo" data-act="lostPick" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div>
   <label class="field" style="margin-top:12px"><span>Or type the reason</span><input class="input" id="lostOther" placeholder="e.g. Wants online classes"></label>
-  <div class="row" style="margin-top:12px"><button class="btn primary" data-act="lostPick" data-v="">Save reason</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
-  S.lostRes=res})}
+  ${n>1?`<label class="lost-offered small"><input type="checkbox" id="lostOffered"><span>I offered the next batch to each of these leads. Not needed for wrong numbers, unreachable leads or “do not contact”.</span></label>`:''}
+  <div class="row" style="margin-top:12px"><button class="btn primary" data-act="lostPick" data-v="">Save reason</button><button class="btn" data-act="closeMd">Cancel</button></div>`)}
+function lostOfferStep(reason,opts){const c=S.lostCtx,l=c.l,pc=camp(l.campaign_id),fee=cDet(pc).fee,sf=l.screen_fee||'';c.reason=reason;c.opts=opts;
+  modal(`<h2>Offer the next batch first</h2><p class="small muted" style="margin-top:-6px">Reason: <b>${esc(reason)}</b>. Before this lead is marked lost, offer ${opts.length>1?'these dates':'this batch'}. If they agree, the lead stays open.</p>
+  <div class="lost-batches">${opts.map((x,i)=>`<label class="lost-b"><input type="radio" name="loB" value="${i}"><span><b>${esc(tbFmt(x.starts,x.ends))}</b> · ${esc(x.i.course)}${x.i.city?' · '+esc(x.i.city):''}${x.i.camp.id!==pc.id?' <span class="muted">(another city)</span>':''}</span></label>`).join('')}</div>
+  <label class="field" style="margin-top:12px"><span>If they agree: is the fee${fee?' ('+esc(fee)+')':''} OK?</span><select class="input" id="loFee">${opt('','Pick…',sf)}${opt('yes','Yes',sf)}${opt('discuss','Wants to discuss it',sf)}${opt('no','No',sf)}</select></label>
+  <div class="row" style="margin-top:12px"><button class="btn primary" data-act="lostAccept">They agreed to this batch</button><button class="btn" data-act="lostDecline">Offered: still not interested</button><button class="btn ghost" data-act="lostBack">Back</button></div>`)}
+// "Not interested" on a call, but they agreed to a later batch: save the call as Interested (fee OK) or Call back later instead
+function lostToOutcome(o,a){const ds=S.cfg.dispositions||[];const m=ds.find(d=>d.connected&&d.stage===a.stage)||(a.stage==='negotiation'&&ds.find(d=>d.connected&&d.stage==='interested'))||ds.find(d=>d.connected&&d.stage==='followup')||ds.find(d=>d.connected&&d.stage!=='lost');
+  if(m){o.outcome=m.id;if(!o.fu&&m.fu)o.fu=fuTime('tmr')}o.askScr=false}
+/* Interested and Payment pending need both call answers (can they attend the dates, is the fee OK): the ads count a lead as
+   qualified only when a call confirms them (supabase/qualified-lead.sql). Owner's decision, 24 Dec 2026. */
+const SCR_STAGES=['interested','negotiation'];
+const scrMissing=o=>scrStage(o.outcome)&&o.askScr&&(!o.sd||!o.sf)?'Ask both and pick the answers: can they attend the dates, and is the fee OK':'';
+async function scrOk(l,to){if(!l||!SCR_STAGES.includes(to)||l.contact_only)return true;
+  if(l.screen_dates===undefined||l.screen_fee===undefined){const {data}=await sb.from('leads').select('screen_dates,screen_fee,contact_only').eq('id',l.id).maybeSingle();if(!data)return true;Object.assign(l,data);if(l.contact_only)return true}
+  if(l.screen_dates&&l.screen_fee)return true;return askScreen(l,stage(to)?.name||to)}
+function askScreen(l,what){return new Promise(async res=>{if(S.scrRes)S.scrRes(false);S.scrRes=res;S.scrLead=l;
+  if(l.campaign_id)await tbLoad().catch(()=>{});if(S.scrRes!==res)return;
+  const nb=lostOffers(l,''),fee=cDet(camp(l.campaign_id)).fee,sd=l.screen_dates||'',sf=l.screen_fee||'';
+  modal(`<h2>Before marking ${esc(what)}</h2><p class="small muted" style="margin-top:-6px">Ask both on the call and record the answers. The ads count a lead as qualified only when they can attend (these or the next dates) and the fee is OK.</p>
+  ${nb.length?`<div class="lost-next small">Upcoming batches: ${tbList(nb)}</div>`:''}
+  <div class="grid2" style="margin-top:12px"><label class="field"><span>Can they attend the dates?</span><select class="input" id="asSD">${opt('','Pick…',sd)}${opt('yes','Yes',sd)}${opt('next','Not these dates: next batch',sd)}${opt('no','No',sd)}</select></label>
+  <label class="field"><span>Is the fee${fee?' ('+esc(fee)+')':''} OK?</span><select class="input" id="asSF">${opt('','Pick…',sf)}${opt('yes','Yes',sf)}${opt('discuss','Wants to discuss it',sf)}${opt('no','No',sf)}</select></label></div>
+  <div class="row" style="margin-top:12px"><button class="btn primary" data-act="scrSave">Save and continue</button><button class="btn" data-act="closeMd">Cancel</button></div>`)})}
 const lostDispo=id=>{const d=dispo(id);return !!S.hasLost&&!!d&&d.stage==='lost'&&id!=='dnd'&&!/wrong/i.test(d.name)};
 async function assignLeads(ids,to){if(!ids.length)return;for(const c of chunk(ids,200)){await R(sb.from('leads').update({assigned_to:to||null}).in('id',c));await R(sb.from('activities').insert(c.map(id=>({lead_id:id,actor_id:S.me.id,kind:'assign',data:{to:to||''}}))))}}
 async function roundRobin(ids,agentIds){if(!agentIds.length)return toast('Pick at least one person');for(let k=0;k<agentIds.length;k++)await assignLeads(ids.filter((_,i)=>i%agentIds.length===k),agentIds[k]);toast(`${ids.length} leads shared between ${agentIds.length} people`)}
@@ -1756,7 +1792,7 @@ function setDecor(){
 }
 /* ---------- modal & drawer ---------- */
 function modal(html){histMark('md');$('#md').innerHTML=`<div class="overlay modal-ov" data-act="closeMd"></div><div class="modal" role="dialog" aria-modal="true"><button class="btn sm ghost x" data-act="closeMd" aria-label="Close">${ic('x')}</button>${html}</div>`;setTimeout(()=>$('#md .modal input:not([type=checkbox]),#md .modal select')?.focus(),30)}
-function closeModal(){$('#md').innerHTML='';if(S.lostRes){const f=S.lostRes;S.lostRes=null;f(null)}if(S.progRes){const f=S.progRes;S.progRes=null;f(null)}}
+function closeModal(){$('#md').innerHTML='';if(S.lostRes){const f=S.lostRes;S.lostRes=null;f(null)}if(S.progRes){const f=S.progRes;S.progRes=null;f(null)}if(S.scrRes){const f=S.scrRes;S.scrRes=null;f(false)}}
 function fuTime(v){const d=new Date();const at11=n=>{d.setDate(d.getDate()+n);d.setHours(11,0,0,0);return d.getTime()};return v==='1h'?now()+36e5:v==='3h'?now()+3*36e5:v==='tmr'?at11(1):v==='2d'?at11(2):v==='7d'?at11(7):null}
 function outcomeForm(p,noTimer,lead){const ds=S.cfg.dispositions;
   const btn=d=>{const sn=d.stage?stage(d.stage)?.name||'':'';return `<button type="button" class="dispo" data-act="pick" data-p="${p}" data-v="${d.id}" aria-pressed="false" title="${d.connected?'Connected':'Not connected'}${sn?' · moves the lead to '+esc(sn):''}"${sn?` style="--sc:${stageColor(d.stage)}"`:''}><i></i>${esc(d.name)}</button>`};
@@ -1977,7 +2013,10 @@ function leadModal(id){
       if(!id||pkey(d.phone)!==pkey(S.lead.phone)){const ex=await rpc('lead_lookup',{p_phone:d.phone});
         if(ex&&ex.id!==id){if(id){$('#fMsg').textContent=`${ex.name||'Another lead'} already has this number${ex.agent?` (${ex.agent})`:''}. Two leads can't share a number.`;return}
           return dupLeadModal(ex,d)}}
-      if(id){const o=S.lead;await R(sb.from('leads').update(d).eq('id',id));if(o.stage!==d.stage)await addActivity(id,'stage','',{from:o.stage,to:d.stage});if(d.stage==='lost'&&o.stage!=='lost'&&S.hasLost){closeModal();const r=await askLost(1);if(r)await rpc('set_lost_reason',{p_lead:id,p_reason:r})}if(isMgr()&&(o.assigned_to||null)!==(d.assigned_to||null))await addActivity(id,'assign','',{to:d.assigned_to||''});closeModal();toast('Lead updated');loadDrawer()}
+      if(id){const o=S.lead,ol={...o,campaign_id:d.campaign_id||o.campaign_id};let why=null;
+        if(d.stage==='lost'&&o.stage!=='lost'&&S.hasLost){const r=await askLost(1,ol);if(r===null)d.stage=o.stage;else if(typeof r==='object'){d.stage=r.stage;d.campaign_id=ol.campaign_id}else why=r}
+        if(o.stage!==d.stage&&!(await scrOk(ol,d.stage)))d.stage=o.stage;
+        await R(sb.from('leads').update(d).eq('id',id));if(o.stage!==d.stage)await addActivity(id,'stage','',{from:o.stage,to:d.stage});if(why)await rpc('set_lost_reason',{p_lead:id,p_reason:why});if(isMgr()&&(o.assigned_to||null)!==(d.assigned_to||null))await addActivity(id,'assign','',{to:d.assigned_to||''});closeModal();toast('Lead updated');loadDrawer()}
       else{d.created_by=S.me.id;const {data}=await R(sb.from('leads').insert(d).select('id').single());await addActivity(data.id,'created',d.source);closeModal();toast('Lead added');openLead(data.id);if(S.view==='leads')V.leads.load()}
     }catch(err){fail(err)}
   };
@@ -1996,10 +2035,12 @@ function dupLeadModal(ex,d){
   <div class="row" style="margin-top:8px"><button class="btn primary" id="dxSave">${co?'Make it my lead':'Update this lead'}</button>${ex.can_open?'<button class="btn" id="dxOpen">Open lead</button>':''}<button class="btn" data-act="closeMd">Cancel</button></div>`);
   if($('#dxOpen'))$('#dxOpen').onclick=()=>{closeModal();openLead(ex.id)};
   $('#dxSave').onclick=async()=>{
-    const stage=$('#dxStage').value,btn=$('#dxSave');
+    let stage=$('#dxStage').value;const btn=$('#dxSave');
     const patch={name:d.name,source:d.source,source_detail:d.source_detail||'',campaign_id:d.campaign_id||'',city:d.city,email:d.email,language:d.language};
     if(co&&isMgr()&&d.assigned_to)patch.assigned_to=d.assigned_to;
-    if(stage==='lost'&&ex.stage!=='lost'&&S.hasLost){const r=await askLost(1);if(r===null)return;patch.lost_reason=r}
+    const exl={...ex,campaign_id:d.campaign_id||ex.campaign_id||null};
+    if(stage==='lost'&&ex.stage!=='lost'&&S.hasLost){const r=await askLost(1,exl);if(r===null)stage=ex.stage;else if(typeof r==='object'){stage=r.stage;patch.campaign_id=exl.campaign_id||''}else patch.lost_reason=r}
+    if(stage!==ex.stage&&!(await scrOk(exl,stage)))stage=ex.stage;
     if(btn)btn.disabled=true;
     try{const r=await rpc('lead_update_existing',{p_lead:ex.id,p_stage:stage===ex.stage?null:stage,p_patch:patch});closeModal();
       toast(r.can_open?'Lead updated':`Status updated. The lead stays with ${r.agent||'its telecaller'}.`);
@@ -2078,7 +2119,8 @@ async function saveCall(p){
   const leadId=p==='dc'?S.dialLead?.id:S.openLead;if(!leadId)return;
   const o=readOutcome(p);if(!o.outcome)return toast('Pick a call outcome first');
   if(progMissing(o))return toast(progMissing(o));
-  let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return}
+  if(scrMissing(o))return toast(scrMissing(o));
+  let why=null;if(lostDispo(o.outcome)){why=await askLost(1,p==='dc'?S.dialLead:S.lead);if(why===null)return;if(typeof why==='object'){lostToOutcome(o,why);why=null}}
   tStop(p);
   try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why});await saveProg(leadId,o);await saveScr(leadId,o)}catch(e){return fail(e)}
   toast('Call saved'+(o.fu?' · follow-up '+fmtDT(o.fu):''));
@@ -2408,7 +2450,7 @@ document.addEventListener('click',async e=>{
     case'histDl':histDownload();break;
     case'addLead':leadModal();break;
     case'editLead':leadModal(S.openLead);break;
-    case'dwStage':{const l=S.lead;if(!l||v===l.stage)break;const r=await changeStage(l,v);if(r!==false)toast('Saved');loadDrawer();break}
+    case'dwStage':{const l=S.lead;if(!l||v===l.stage)break;const r=await changeStage(l,v);if(r!==false&&!r?.kept)toast('Saved');loadDrawer();break}
     case'pg':S.page=Math.max(0,S.page+(+v));S.sel.clear();V.leads.load().catch(fail);window.scrollTo(0,0);break;
     case'bkClear':S.sel.clear();V.leads.load();break;
     case'bkDel':arm(t,async()=>{const ids=[...S.sel];for(const c of chunk(ids,200))await R(sb.from('leads').delete().in('id',c));S.sel.clear();toast(ids.length+' leads deleted');V.leads.load()},`Delete ${S.sel.size}? Click again`);break;
@@ -2430,9 +2472,29 @@ document.addEventListener('click',async e=>{
     case'fuq':$('#'+p+'Fu').value=v==='none'?'':toLocalInput(fuTime(v));break;
     case'saveCall':saveCall(p);break;
     case'logPending':S.pick.pm=null;pendingModal(id);break;
-    case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');if(progMissing(o))return toast(progMissing(o));let why=null;if(lostDispo(o.outcome)){why=await askLost(1);if(why===null)return toast('Not saved: pick a reason, or a different outcome')}
+    case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');if(progMissing(o))return toast(progMissing(o));if(scrMissing(o))return toast(scrMissing(o));let why=null;if(lostDispo(o.outcome)){why=await askLost(1,S.lead);if(why===null)return toast('Not saved: pick a reason, or a different outcome');if(typeof why==='object'){lostToOutcome(o,why);why=null}}
       await rpc('set_call_outcome',{p_call:id,p_outcome:o.outcome,p_note:o.note,p_follow_up:o.fu?iso(o.fu):null});if(why&&S.hasLost&&S.lead)await rpc('set_lost_reason',{p_lead:S.lead.id,p_reason:why});if(S.lead){await saveProg(S.lead.id,o);await saveScr(S.lead.id,o)}closeModal();toast('Outcome saved');loadDrawer();break}
-    case'lostPick':{const r=v||($('#lostOther')?.value||'').trim();if(!r)return toast('Pick or type a reason');const f=S.lostRes;S.lostRes=null;closeModal();if(f)f(r);break}
+    case'lostPick':{const r=v||($('#lostOther')?.value||'').trim();if(!r)return toast('Pick or type a reason');const c=S.lostCtx||{};
+      if(!LOST_SKIP.test(r)){if(c.n>1&&!$('#lostOffered')?.checked)return toast('Offer the next batch to each of these leads first, then tick the box');
+        const opts=c.l?lostOffers(c.l,r):[];if(opts.length){lostOfferStep(r,opts);break}}
+      const f=S.lostRes;S.lostRes=null;closeModal();if(f)f(r);break}
+    case'lostBack':lostReasonStep();break;
+    case'lostDecline':{const c=S.lostCtx||{};t.disabled=true;
+      if(c.l)await addActivity(c.l.id,'note',`Offered the next batch (${(c.opts||[]).map(x=>tbFmt(x.starts,x.ends)).join(', ')}): still not interested`,{offer:'declined'}).catch(()=>{});
+      const f=S.lostRes;S.lostRes=null;closeModal();if(f)f(c.reason);break}
+    case'lostAccept':{const c=S.lostCtx||{},l=c.l,i=$('input[name=loB]:checked')?.value,fee=$('#loFee')?.value||'';
+      if(!l)break;if(i==null)return toast('Pick the batch they agreed to');if(!fee)return toast('Pick whether the fee is OK');
+      const b=c.opts[+i],own=b.i.camp.id===l.campaign_id,first=lostOffers(l,'')[0],dates=own&&first&&first.uid===b.uid?'yes':'next';
+      t.disabled=true;
+      try{if(!own){await rpc('set_lead_program',{p_lead:l.id,p_campaign:b.i.camp.id});l.campaign_id=b.i.camp.id}
+        await rpc('set_lead_screening',{p_lead:l.id,p_dates:dates,p_fee:fee});l.screen_dates=dates;l.screen_fee=fee;
+        await addActivity(l.id,'note',`Offered the next batch: agreed to ${tbFmt(b.starts,b.ends)}${b.i.city?' in '+b.i.city:''} · fee ${fee==='yes'?'OK':fee==='discuss'?'to discuss':'not OK'}`,{offer:'accepted',batch:b.uid})}
+      catch(er){t.disabled=false;return fail(er)}
+      const to=fee==='yes'?(l.stage==='negotiation'?'negotiation':'interested'):'followup';
+      const f=S.lostRes;S.lostRes=null;closeModal();toast(fee==='yes'?'Kept open as Interested: they agreed to a batch':'Kept open for follow-up: they agreed to a batch');if(f)f({accepted:true,stage:to});break}
+    case'scrSave':{const l=S.scrLead,sd=$('#asSD')?.value||'',sf=$('#asSF')?.value||'';if(!l)break;if(!sd||!sf)return toast('Pick both answers');
+      t.disabled=true;try{await rpc('set_lead_screening',{p_lead:l.id,p_dates:sd,p_fee:sf});l.screen_dates=sd;l.screen_fee=sf}catch(er){t.disabled=false;return fail(er)}
+      const f=S.scrRes;S.scrRes=null;closeModal();if(f)f(true);break}
     case'playRec':{const {data,error}=await sb.storage.from('recordings').createSignedUrl(v,3600);if(error)throw error;const box=t.parentElement;box.innerHTML=`<audio controls autoplay src="${esc(data.signedUrl)}"></audio>`;break}
     case'addNote':{const tx=$('#dwNoteAdd').value.trim();if(!tx||!S.openLead)return;await addActivity(S.openLead,'note',tx);$('#dwNoteAdd').value='';loadDrawer();break}
     case'expTransfers':saveCSV(`lead-transfers-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.csv`,[['Date & time','Lead','Phone','From','To','By','Reason'],...(S.repTransfers||[]).map(a=>[new Date(a.created_at).toLocaleString('en-IN'),a.lead?.name||'',a.lead?.phone||'',nameOf(a.data.from),nameOf(a.data.to),nameOf(a.actor_id),a.data.note||''])]);break;
@@ -2470,7 +2532,7 @@ case'campQr':qrModal(id);break;case'qrUse':qrUse(id,t);break;case'qrDl':qrDl(v);
       try{await rpc('training_cal_set_url',{p_url:u});closeModal();toast('Saved. Reading the calendar…');setTimeout(()=>{if(S.view==='training')V.training.load().catch(fail)},6000)}catch(e){t.disabled=false;fail(e)}break}
     case'fuTab':S.fuTab=v;S.fuLim=200;V.followups.load().catch(fail);break;
     case'fuMore':S.fuLim=(S.fuLim||200)+200;V.followups.load().catch(fail);break;
-    case'rmStage':{$('#rowMenu')?.remove();const l=rmLead(id);if(!l)break;if(await changeStage(l,v)===false)break;toast(`${l.name||'Lead'} moved to ${stage(v)?.name||v}`);rmReload();break}
+    case'rmStage':{$('#rowMenu')?.remove();const l=rmLead(id);if(!l)break;const r=await changeStage(l,v);if(r===false)break;if(!r?.kept)toast(`${l.name||'Lead'} moved to ${stage(v)?.name||v}`);rmReload();break}
     case'rmFu':{$('#rowMenu')?.remove();const l=rmLead(id);if(!l)break;const tt=+v;
       await R(sb.from('leads').update({next_follow_up_at:tt?iso(tt):null}).eq('id',id));await addActivity(id,'note',tt?'Follow-up set for '+fmtDT(tt):'Follow-up cleared');toast(tt?'Follow-up '+fmtDT(tt):'Follow-up cleared');rmReload();break}
     case'rmPrio':{$('#rowMenu')?.remove();await R(sb.from('leads').update({priority:v}).eq('id',id));toast(v?'Marked '+v[0].toUpperCase()+v.slice(1):'Priority cleared');rmReload();break}
@@ -2521,8 +2583,12 @@ document.addEventListener('change',async e=>{
   if(t.classList.contains('selOne')){t.checked?S.sel.add(t.dataset.id):S.sel.delete(t.dataset.id);return V.leads.load()}
   if(id==='bk-agent'||id==='bk-stage'||id==='bk-camp'){const v=t.value;if(!v)return;const ids=[...S.sel];t.disabled=true;
     if(id==='bk-agent'){if(v==='_rr'){let ag=agents().filter(m=>m.role==='telecaller').map(m=>m.id);if(!ag.length)ag=agents().map(m=>m.id);await roundRobin(ids,ag)}else{await assignLeads(ids,v==='_none'?null:v);toast(`${ids.length} leads assigned`)}}
-    if(id==='bk-stage'){const d={stage:v};if(v==='lost'&&S.hasLost){const r=await askLost(ids.length);if(r===null){t.disabled=false;t.value='';return}d.lost_reason=r}
-      for(const c of chunk(ids,200)){await R(sb.from('leads').update(d).in('id',c));await R(sb.from('activities').insert(c.map(x=>({lead_id:x,actor_id:S.me.id,kind:'stage',data:{to:v}}))))}toast(`${ids.length} leads moved`)}
+    if(id==='bk-stage'){const d={stage:v};let todo=ids;
+      if(SCR_STAGES.includes(v)){todo=[];for(const c of chunk(ids,200)){const {data}=await R(sb.from('leads').select('id,screen_dates,screen_fee,contact_only').in('id',c));todo.push(...(data||[]).filter(x=>x.contact_only||(x.screen_dates&&x.screen_fee)).map(x=>x.id))}
+        if(!todo.length){t.disabled=false;t.value='';return toast(`None of these leads has both call answers (dates and fee). Open each lead and record them before marking ${stage(v)?.name||v}.`)}}
+      if(v==='lost'&&S.hasLost){let one=null;if(ids.length===1){const {data}=await sb.from('leads').select('id,stage,campaign_id,screen_dates,screen_fee').eq('id',ids[0]).maybeSingle();one=data}
+        const r=await askLost(ids.length,one);if(r===null){t.disabled=false;t.value='';return}if(typeof r==='object')d.stage=r.stage;else d.lost_reason=r}
+      for(const c of chunk(todo,200)){await R(sb.from('leads').update(d).in('id',c));await R(sb.from('activities').insert(c.map(x=>({lead_id:x,actor_id:S.me.id,kind:'stage',data:{to:d.stage}}))))}toast(`${todo.length} leads moved`+(todo.length<ids.length?` · ${ids.length-todo.length} left as they were: no dates or fee answer yet`:''))}
     if(id==='bk-camp'){for(const c of chunk(ids,200))await R(sb.from('leads').update({campaign_id:v==='_none'?null:v}).in('id',c));toast(`${ids.length} leads updated`)}
     S.sel.clear();return V.leads.load()}
   if(id==='fuAgent'){S.fuAgent=t.value;S.fuTab='';return V.followups.load()}
@@ -2549,7 +2615,7 @@ let dragId=null;
 document.addEventListener('dragstart',e=>{const c=e.target.closest&&e.target.closest('.kcard');if(!c)return;dragId=c.dataset.id;try{e.dataTransfer.setData('text/plain',dragId);e.dataTransfer.effectAllowed='move'}catch(_){}});
 document.addEventListener('dragover',e=>{const c=e.target.closest&&e.target.closest('.col[data-stage]');if(!c||!dragId)return;e.preventDefault();$$('.col.over').forEach(x=>x!==c&&x.classList.remove('over'));c.classList.add('over')});
 document.addEventListener('drop',async e=>{const c=e.target.closest&&e.target.closest('.col[data-stage]');$$('.col.over').forEach(x=>x.classList.remove('over'));if(!c||!dragId)return;e.preventDefault();const lid=dragId;dragId=null;
-  try{const {data:l}=await R(sb.from('leads').select('id,stage,name,campaign_id,contact_only').eq('id',lid).single());if(l.stage!==c.dataset.stage){if(await changeStage(l,c.dataset.stage)===false)return;toast(`${l.name} moved to ${stage(c.dataset.stage)?.name}`);V.pipeline.load()}}catch(err){fail(err)}});
+  try{const {data:l}=await R(sb.from('leads').select('id,stage,name,campaign_id,contact_only').eq('id',lid).single());if(l.stage!==c.dataset.stage){const r=await changeStage(l,c.dataset.stage);if(r===false)return V.pipeline.load();if(!r?.kept)toast(`${l.name} moved to ${stage(c.dataset.stage)?.name}`);V.pipeline.load()}}catch(err){fail(err)}});
 document.addEventListener('dragend',()=>{dragId=null;$$('.col.over').forEach(x=>x.classList.remove('over'))});
 
 
