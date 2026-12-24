@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f6f9fb" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0d1626" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f5fc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141219" media="(prefers-color-scheme: dark)">
 <title>Dialbook Pro</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1249,32 +1249,33 @@ th{font-size:.78rem;font-weight:500}
    Colour is kept for meaning only: red = overdue / error, green = call, gold = converted / connected.
    --l-* hold the palette (light here, dark below); the block after maps them onto the app's own variables. */
 :root{
-  --l-bg:#f6f4ef; --l-surface:#fffefb; --l-surface2:#f1eee7; --l-surface3:#e9e5dc; --l-side:#fbfaf6; --l-nav-on:#efebe2;
-  --l-line:rgba(35,32,28,.10); --l-line-strong:rgba(35,32,28,.18);
-  --l-fg:#23201c; --l-fg2:#4d4841; --l-muted:#6e685f;
-  --l-accent:#8c6418; --l-accent-fg:#ffffff; --l-accent-soft:#f3ead6; --l-accent-ink:#7a5512;
-  --l-primary:#23201c; --l-primary-fg:#fffefb; --l-primary-hover:#3a3631;
-  --l-call:#2f6e45; --l-danger:#a8321f; --l-danger-soft:#f7e9e5; --l-warn:#8c6418;
-  --l-chart-a:#23201c; --l-chart-b:#b8862b; --l-bar-quiet:#c9c2b5; --l-bar-faint:#e6e1d7;
-  --l-shadow:0 1px 2px rgba(35,32,28,.05),0 8px 24px rgba(35,32,28,.08);
+  /* Lavender (owner's choice, 24 Dec 2026): pale lilac pages, deep violet buttons */
+  --l-bg:#f7f5fc; --l-surface:#fefdff; --l-surface2:#efebf8; --l-surface3:#e4def2; --l-side:#fbfaff; --l-nav-on:#ebe5f8;
+  --l-line:rgba(45,30,80,.10); --l-line-strong:rgba(45,30,80,.18);
+  --l-fg:#231e33; --l-fg2:#4a4363; --l-muted:#6a6486;
+  --l-accent:#7a5bc7; --l-accent-fg:#ffffff; --l-accent-soft:#ece4fb; --l-accent-ink:#6243b0;
+  --l-primary:#4e3891; --l-primary-fg:#fefdff; --l-primary-hover:#5e48a6;
+  --l-call:#2f6e45; --l-danger:#b3261e; --l-danger-soft:#fae5e3; --l-warn:#9a5b14;
+  --l-chart-a:#4e3891; --l-chart-b:#ab94ea; --l-bar-quiet:#cfc6e6; --l-bar-faint:#ebe6f6;
+  --l-shadow:0 1px 2px rgba(45,30,80,.05),0 8px 24px rgba(45,30,80,.08);
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --l-bg:#151412; --l-surface:#1d1b18; --l-surface2:#262320; --l-surface3:#2f2b27; --l-side:#191715; --l-nav-on:#2a2622;
-  --l-line:rgba(255,248,235,.09); --l-line-strong:rgba(255,248,235,.17);
-  --l-fg:#eeeae2; --l-fg2:#c7c0b4; --l-muted:#9d968b;
-  --l-accent:#d4a443; --l-accent-fg:#1c1a17; --l-accent-soft:#3a2f1a; --l-accent-ink:#e0b55c;
-  --l-primary:#eeeae2; --l-primary-fg:#1c1a17; --l-primary-hover:#ffffff;
+  --l-bg:#141219; --l-surface:#1c1924; --l-surface2:#25212f; --l-surface3:#2e293a; --l-side:#17151d; --l-nav-on:#2b2539;
+  --l-line:rgba(240,235,255,.09); --l-line-strong:rgba(240,235,255,.17);
+  --l-fg:#ece9f5; --l-fg2:#c5bfd8; --l-muted:#9c95b2;
+  --l-accent:#b59cf2; --l-accent-fg:#1a1526; --l-accent-soft:#2f2648; --l-accent-ink:#c7b4f8;
+  --l-primary:#cbb9f9; --l-primary-fg:#1a1526; --l-primary-hover:#ddd0fc;
   --l-call:#7cc493; --l-danger:#ec8a78; --l-danger-soft:#3c221d; --l-warn:#e0b55c;
-  --l-chart-a:#eeeae2; --l-chart-b:#d4a443; --l-bar-quiet:#5c564d; --l-bar-faint:#38332d;
+  --l-chart-a:#cbb9f9; --l-chart-b:#8a6fd6; --l-bar-quiet:#544c6b; --l-bar-faint:#332e42;
   --l-shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35)}}
 :root[data-theme="dark"]{
-  --l-bg:#151412; --l-surface:#1d1b18; --l-surface2:#262320; --l-surface3:#2f2b27; --l-side:#191715; --l-nav-on:#2a2622;
-  --l-line:rgba(255,248,235,.09); --l-line-strong:rgba(255,248,235,.17);
-  --l-fg:#eeeae2; --l-fg2:#c7c0b4; --l-muted:#9d968b;
-  --l-accent:#d4a443; --l-accent-fg:#1c1a17; --l-accent-soft:#3a2f1a; --l-accent-ink:#e0b55c;
-  --l-primary:#eeeae2; --l-primary-fg:#1c1a17; --l-primary-hover:#ffffff;
+  --l-bg:#141219; --l-surface:#1c1924; --l-surface2:#25212f; --l-surface3:#2e293a; --l-side:#17151d; --l-nav-on:#2b2539;
+  --l-line:rgba(240,235,255,.09); --l-line-strong:rgba(240,235,255,.17);
+  --l-fg:#ece9f5; --l-fg2:#c5bfd8; --l-muted:#9c95b2;
+  --l-accent:#b59cf2; --l-accent-fg:#1a1526; --l-accent-soft:#2f2648; --l-accent-ink:#c7b4f8;
+  --l-primary:#cbb9f9; --l-primary-fg:#1a1526; --l-primary-hover:#ddd0fc;
   --l-call:#7cc493; --l-danger:#ec8a78; --l-danger-soft:#3c221d; --l-warn:#e0b55c;
-  --l-chart-a:#eeeae2; --l-chart-b:#d4a443; --l-bar-quiet:#5c564d; --l-bar-faint:#38332d;
+  --l-chart-a:#cbb9f9; --l-chart-b:#8a6fd6; --l-bar-quiet:#544c6b; --l-bar-faint:#332e42;
   --l-shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35)}
 /* html:root:root outranks every earlier light and dark :root block */
 html:root:root{
