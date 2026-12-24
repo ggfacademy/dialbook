@@ -2,7 +2,7 @@
 -- (developer brief "Dialpro: batch designs from the training schedule", 24 Dec 2026).
 -- Dialpro draws the designs in the browser from the templates in web/designs/ and only makes files to
 -- download: nothing here posts, sends or broadcasts anything.
---   design_batches  one row per batch, filled in with the New batch form (managers and admins)
+--   design_batches  one row per batch, filled in with the New batch form (admins only)
 --   design_sets     each time "Make designs" runs: a draft, then approved by the owner (admin), later replaced
 --   design_wording  the fixed wording per course and language, with who checked each language and when
 -- Nothing is deleted automatically: a set whose batch details change is marked "replaced" and kept.
@@ -116,15 +116,15 @@ alter table public.design_batches enable row level security;
 alter table public.design_sets enable row level security;
 alter table public.design_wording enable row level security;
 drop policy if exists design_batches_sel on public.design_batches;
-create policy design_batches_sel on public.design_batches for select to authenticated using (public.is_mgr());
+create policy design_batches_sel on public.design_batches for select to authenticated using (public.is_admin());
 drop policy if exists design_batches_ins on public.design_batches;
-create policy design_batches_ins on public.design_batches for insert to authenticated with check (public.is_mgr());
+create policy design_batches_ins on public.design_batches for insert to authenticated with check (public.is_admin());
 drop policy if exists design_batches_upd on public.design_batches;
-create policy design_batches_upd on public.design_batches for update to authenticated using (public.is_mgr()) with check (public.is_mgr());
+create policy design_batches_upd on public.design_batches for update to authenticated using (public.is_admin()) with check (public.is_admin());
 drop policy if exists design_sets_sel on public.design_sets;
-create policy design_sets_sel on public.design_sets for select to authenticated using (public.is_mgr());
+create policy design_sets_sel on public.design_sets for select to authenticated using (public.is_admin());
 drop policy if exists design_wording_sel on public.design_wording;
-create policy design_wording_sel on public.design_wording for select to authenticated using (public.is_mgr());
+create policy design_wording_sel on public.design_wording for select to authenticated using (public.is_admin());
 drop policy if exists design_wording_ins on public.design_wording;
 create policy design_wording_ins on public.design_wording for insert to authenticated with check (public.is_admin());
 drop policy if exists design_wording_upd on public.design_wording;
@@ -139,7 +139,7 @@ create or replace function public.design_set_new(p_batch uuid, p_data jsonb, p_s
 returns uuid language plpgsql security definer set search_path = public as $$
 declare b design_batches; nid uuid;
 begin
-  if not public.is_mgr() then raise exception 'Only managers and admins can make designs'; end if;
+  if not public.is_admin() then raise exception 'Only admins can make designs'; end if;
   select * into b from design_batches where id = p_batch;
   if not found or b.archived then raise exception 'Batch not found'; end if;
   if b.qr_url is null then raise exception 'Upload the payment QR first'; end if;
