@@ -108,6 +108,7 @@ more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle c
 edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',
 play:'<path d="M7 4l13 8-13 8z"/>',
 bldg:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 21v-4h6v4M8.5 7h.01M12 7h.01M15.5 7h.01M8.5 11h.01M12 11h.01M15.5 11h.01"/>',
+pause:'<path d="M9 5v14M15 5v14"/>',
 mobile:'<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/>'
 };
 const ic=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
@@ -928,13 +929,14 @@ function ikDownload(){const k=S.ik;if(!k)return;const w=$('input[name=ikWho]:che
   toast(`Downloaded ${rows.length.toLocaleString('en-IN')} ${rows.length===1?'person':'people'}. Next: upload the file in Interakt (steps below).`)}
 
 // Try again for those WhatsApp held back ("healthy ecosystem": too many promotional messages from all businesses)
-const annRetryAt=()=>sod(now())+2*DAY+10*36e5;   // in 2 days, 10 am
-function annRetryModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid),st=S.annSt?.[uid];if(!x||!st?.held)return;const i=tbInfo(x),later=annRetryAt(),start=tbDay(x.starts);
+function annRetryModal(uid){const x=(S.tb||[]).find(b=>b.uid===uid),st=S.annSt?.[uid];if(!x||!st?.held)return;const i=tbInfo(x),n=st.held,soon=tbDay(x.starts)-sod(now())<=8*DAY;   // a week's pause may not end in time
+  const wait=`<button class="btn${soon?'':' primary'}" data-act="annRetryGo" data-v="${esc(uid)}" data-when="wait">${ic('clock')}Try each when their week is over</button>`,all=`<button class="btn${soon?' primary':''}" data-act="annRetryGo" data-v="${esc(uid)}" data-when="now">${ic('send')}Try everyone now</button>`;
   modal(`<h2>Try again for people WhatsApp held back</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(tbFmt(x.starts,x.ends))}</p>
-  <p><b>${st.held.toLocaleString('en-IN')} ${st.held>1?'people':'person'}</b> did not get this announcement because WhatsApp limits how many promotional messages one person gets from all businesses. A few days later it often goes through.</p>
-  <p class="small muted">Only these people get it again, with the announcement's latest wording and picture. Nobody who received it gets it twice. Each delivered message is a paid marketing message, so check the Interakt wallet.</p>
-  <div class="row" style="margin-top:12px">${later<start?`<button class="btn primary" data-act="annRetryGo" data-v="${esc(uid)}" data-when="later">${ic('send')}Try again on ${esc(fmtD(later))} at 10 am</button>`:''}<button class="btn${later<start?'':' primary'}" data-act="annRetryGo" data-v="${esc(uid)}" data-when="now">Try again now</button><button class="btn ghost" data-act="closeMd">Cancel</button></div>
-  ${later<start?'<p class="small muted" style="margin-top:8px">Best: 2 days from now. WhatsApp is less likely to hold it back again.</p>':''}`)}
+  <p><b>${n.toLocaleString('en-IN')} ${n>1?'people':'person'}</b> did not get this announcement because WhatsApp limits how many marketing messages one person gets from all businesses.</p>
+  <ul class="small" style="margin:8px 0 0;padding-left:18px;line-height:1.6"><li><b>Try each when their week is over:</b> each person gets it a week after WhatsApp last blocked them. People whose week ends too close to the batch are left out.</li>
+  <li><b>Try everyone now:</b> about half are usually blocked again. Blocked messages are not charged.${soon?' The batch starts soon, so this reaches more people.':''}</li></ul>
+  <p class="small muted">Only these people get it again, with the announcement's latest wording and picture. Each delivered message is a paid marketing message, so check the Interakt wallet.</p>
+  <div class="row" style="margin-top:12px">${soon?all+wait:wait+all}<button class="btn ghost" data-act="closeMd">Cancel</button></div>`)}
 const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
@@ -968,10 +970,10 @@ document.addEventListener('click',async e=>{
   if(a==='annRetry')return annRetryModal(v);
   if(a==='tbIk')return tbIkModal(v).catch(er=>fail(er));
   if(a==='ikGo')return ikDownload();
-  if(a==='annRetryGo'){t.disabled=true;const at=t.dataset.when==='later'?annRetryAt():null;
-    try{const x=await rpc('batch_announce_retry',{p_uid:v,p_at:at?iso(at):null});closeModal();
-      toast(x.retried?`${x.retried.toLocaleString('en-IN')} will get the announcement again ${at?'on '+fmtD(at)+' from 10 am':'from now'}`:'No one to try again: everyone has received it or is already waiting');if(S.view==='training')V.training.load()}
-    catch(er){fail(/batch_announce_retry/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er);t.disabled=false}return}
+  if(a==='annRetryGo'){t.disabled=true;const force=t.dataset.when==='now';
+    try{const x=await rpc('batch_announce_retry',{p_uid:v,p_at:null,p_force:force});closeModal();
+      toast(x.retried?`${x.retried.toLocaleString('en-IN')} will get the announcement again ${force?'from now':'once their week is over'}`:'No one to try again: everyone has received it or is already waiting');if(S.view==='training')V.training.load()}
+    catch(er){fail(/batch_announce_retry/.test(er?.message||'')?{message:'Run supabase/wa-marketing-pause.sql in Supabase first.'}:er);t.disabled=false}return}
   if(a==='annRange'){const l=$('#annL');l.checked=true;$('#annFrom').disabled=$('#annTo').disabled=$('#annLost').disabled=$('#annBusy').disabled=false;
     $('#annFrom').value=v==='all'?'2000-01-01':toDateInput(sod(now())-(+v)*DAY);$('#annTo').value=toDateInput(now());$('#annMsg').textContent='';
     $$('[data-act=annRange]').forEach(b=>b.setAttribute('aria-pressed',b===t?'true':'false'));return}
@@ -2911,8 +2913,8 @@ function waErrHTML(err){const e=String(err||'');let why='The provider did not ac
   else if(/balance|credit|wallet|insufficient/i.test(e))why='Not enough balance in the WhatsApp provider account.';
   else if(/param|variable|placeholder/i.test(e))why='The template values do not match the template (number of {{1}}, {{2}}… values).';
   else if(/unauth|token|api key|401|403/i.test(e))why='The WhatsApp provider rejected the API key. Check Settings → WhatsApp.';
-  else if(/ecosystem|131049/i.test(e))why='WhatsApp held this back: this person has had many marketing messages lately (from all businesses). Call them, or try again after a few days.';
-  else if(/experiment|130472/i.test(e))why='WhatsApp is testing “no marketing messages” on this number. Call them instead.';
+  else if(/ecosystem|131049/i.test(e))why='WhatsApp held this back: this person has had many marketing messages lately (from all businesses). Please call them. After a block, Dialpro pauses automatic marketing messages to that person for a week.';
+  else if(/experiment|130472/i.test(e))why='WhatsApp is testing “no marketing messages” on this number. Please call them. Dialpro pauses automatic marketing messages to that person for 30 days.';
   else if(/undeliverable|user not found|not available for the organization|131026/i.test(e))why='This number does not seem to be on WhatsApp, or cannot receive messages.';
   else if(/stop receiving marketing|opted.?out|131050/i.test(e))why='This person has turned off marketing messages from us on WhatsApp.';
   else if(/something went wrong|503|upstream|timeout/i.test(e))why='WhatsApp or the provider had a problem at that moment. Send it again.';
@@ -2931,7 +2933,7 @@ V.wa={mount(){
   const f=S.wa.f;
   return head('WhatsApp',(isMgr()?'Every chat your team has with leads, in one place.':'Your chats with your leads.')+(waBothKinds()?`<span class="wa-legend">${waChanTag(S.wa.accounts.find(a=>a.provider!=='qr'))}${waChanTag({provider:'qr',owner_id:''})}</span>`:''),`<button class="btn" data-act="nav" data-v="settings">${ic('gear')}WhatsApp settings</button>`)+setupHint+
   `<div class="wa-wrap ${S.wa.lead?'wa-open':''}" id="waWrap"><div class="wa-list"><div class="wa-tools"><input class="input" id="waQ" type="search" placeholder="Search name or number" value="${esc(f.q)}" aria-label="Search chats">
-    <div class="row"><button class="chip-toggle" data-act="waUnread" aria-pressed="${f.unread}">Unread only</button>${isMgr()?`<select class="input" id="waAgent" style="width:auto;flex:1" aria-label="Employee">${agentOpts(f.agent,'All employees')}</select>`:''}</div>
+    <div class="row wa-frow"><div class="wa-seg" role="group" aria-label="Which chats to show"><button type="button" data-act="waShow" data-v="all" aria-pressed="${!f.unread}">All</button><button type="button" data-act="waShow" data-v="unread" aria-pressed="${!!f.unread}">Unread</button></div>${isMgr()?`<select class="input" id="waAgent" style="width:auto;flex:1" aria-label="Employee">${agentOpts(f.agent,'All employees')}</select>`:''}</div>
     ${S.wa.accounts.length>1?`<select class="input" id="waAccF" aria-label="WhatsApp number">${opt('','All numbers',f.acc)}${S.wa.accounts.map(a=>opt(a.id,a.provider==='qr'?`${a.owner_id===S.me.id?'My':nameOf(a.owner_id).split(' ')[0]+"'s"} WhatsApp`:`${a.name}${a.phone?' · '+a.phone:''}`,f.acc)).join('')}</select>`:''}</div>
     <div id="waConvs">${S.wa.convHTML&&S.wa.convKey===waConvKey()?S.wa.convHTML:loadingHTML}</div></div>
     <div class="wa-thread" id="waThread">${S.wa.lead?loadingHTML:'<div class="empty" style="margin:16px">Pick a chat on the left, or press WhatsApp on any lead to start one.</div>'}</div></div>`;
@@ -2945,15 +2947,16 @@ V.wa={mount(){
     return `<button class="wa-conv ${S.wa.lead===c.lead_id?'on':''}${c.unread?' unread':''}" data-act="waOpen" data-id="${c.lead_id}">${avatar(c.lead_name||c.phone)}
     <span class="grow"><span class="wa-l1"><b class="wa-name">${esc(c.lead_name||c.phone)}</b><span class="wa-time">${esc(fmtWhen(c.last_at))}</span></span>
     <span class="wa-l2"><span class="wa-snip">${both?waChanTag(S.wa.accounts.find(a=>a.id===c.last_account)):''}${who?`<span class="wa-who">${esc(who)}:</span> `:''}${esc((c.last_body||'').replace(/\s+/g,' ').slice(0,90))}</span>${c.unread?`<span class="wa-unread">${c.unread}</span>`:''}</span>
-    ${isMgr()&&c.assigned_to?`<span class="wa-agent">${avatar(nameOf(c.assigned_to),'xs',c.assigned_to)}${esc(nameOf(c.assigned_to))}</span>`:''}</span></button>`}).join(''):`<p class="muted small" style="padding:12px">${f.unread||f.q?'No chats match.':'No chats yet.'}</p>`;
+    ${isMgr()&&c.assigned_to?`<span class="wa-agent">${avatar(nameOf(c.assigned_to),'xs',c.assigned_to)}${esc(nameOf(c.assigned_to))}</span>`:''}</span></button>`}).join(''):`<div class="wa-none"><p class="muted small">${f.q?`No ${f.unread?'unread ':''}chats match “${esc(f.q.trim())}”.`:f.unread?'No unread chats.':'No chats yet.'}</p>${f.unread?'<button class="btn sm" data-act="waShow" data-v="all">Show all chats</button>':''}</div>`;
   S.wa.convHTML=box.innerHTML;S.wa.convKey=waConvKey();
   if(th)await th;
 }};
 const waConvKey=()=>{const f=S.wa.f;return [S.me&&S.me.id,f.agent||'',f.acc||'',f.unread?1:0,(f.q||'').trim()].join('|')};
 
 async function waThread(rv,keepComposer){
-  const id=S.wa.lead;const [lr,mr,ar]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('wa_messages').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(300),
-    sb.from('activities').select('text,created_at').eq('lead_id',id).like('text','Came from an ad%').order('created_at',{ascending:false}).limit(1)]);
+  const id=S.wa.lead;const [lr,mr,ar,pr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('wa_messages').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(300),
+    sb.from('activities').select('text,created_at').eq('lead_id',id).like('text','Came from an ad%').order('created_at',{ascending:false}).limit(1),
+    sb.rpc('wa_lead_pause',{p_lead:id})]);   // until when WhatsApp marketing to them is paused (supabase/wa-marketing-pause.sql)
   if(rv!==S.rv||S.wa.lead!==id)return;const th=$('#waThread');if(!th)return;
   const l=lr.data;if(!l){th.innerHTML='<div class="empty" style="margin:16px">This lead is not available to you.</div>';return}
   const msgs=(mr.data||[]).reverse();const lastIn=[...msgs].reverse().find(m=>m.direction==='in')?.created_at;
@@ -2977,8 +2980,10 @@ async function waThread(rv,keepComposer){
   $('#waMsgs').innerHTML=adNote+bubbles;$('#waMsgs').scrollTop=$('#waMsgs').scrollHeight;
   $$('#waMsgs .bub-img').forEach(im=>im.addEventListener(im.tagName==='IMG'?'load':'loadedmetadata',()=>{const b=$('#waMsgs');if(b)b.scrollTop=b.scrollHeight},{once:true}));
   const win=$('#waWin');if(win){const left=lastIn?ts(lastIn)+DAY-now():0;win.innerHTML=!acc||acc.provider==='qr'?'':left>0?`<span class="wa-win ok" title="Free messages are allowed until ${esc(fmtDT(ts(lastIn)+DAY))}"><span class="wa-win-l">Reply window · </span>${left>36e5?Math.floor(left/36e5)+'h':Math.max(1,Math.round(left/6e4))+'m'} left</span>`:'<span class="wa-win tpl" title="The customer has not messaged in the last 24 hours">Template only</span>'}
+  const pz=S.wa.pause=pr&&!pr.error&&pr.data&&ts(pr.data)>now()?ts(pr.data):0,off=pz>now()+365*DAY;
   const comp=$('#waComp');const typed=$('#waText')?.value||'';
   comp.innerHTML=usable.length?`<div class="wa-tbar"><label class="wa-from ch-${waChan(acc)}">${ic(waChan(acc)==='own'?'mobile':'bldg')}<span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,a.provider==='qr'?waChanName(a):`Company number · ${a.name}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waSaved" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>${ic('msg')}Saved replies</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Opens WhatsApp on your own phone or computer. Messages sent there come from your own number and are not saved in Dialpro.">↗<span> Open in my WhatsApp app</span></a></div>
+    ${pz?`<p class="wa-note wa-paused">${ic('pause')}<span>${off?'This person turned off marketing messages from us on WhatsApp.':`WhatsApp is blocking marketing messages to this person, so they are paused until <b>${esc(fmtD(pz))}</b>.`} Payment templates still go. Please call.</span></p>`:''}
     ${needT?`<p class="wa-note">This customer has not messaged this number in the last 24 hours, so WhatsApp only allows an approved <b>template</b> right now.</p>`:''}
     <div class="wa-input"><textarea class="input" id="waText" rows="1" placeholder="${needT?'Pick a template to start the chat':'Type a message'}" ${needT?'disabled':''}>${esc(typed)}</textarea><button class="btn primary wa-send" data-act="waSend" ${needT?'disabled':''} aria-label="Send">${ic('send')}</button></div>`
     :`<p class="small muted" style="margin:0">No WhatsApp number is ready to send from. <button class="btn sm" data-act="nav" data-v="settings">Connect one</button> <a class="btn sm ghost" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener">Open in WhatsApp app</a></p>`;
@@ -3023,6 +3028,7 @@ function waTemplateModal(){
   modal(`<h2>Send a template</h2><label class="field" style="margin-top:12px"><span>Template</span><select class="input" id="tplSel">${list.map(t=>opt(t.id,`${t.name} (${t.language})${t.status&&t.status!=='APPROVED'?' · '+t.status:''}`)).join('')}</select></label><div id="tplBody" style="margin-top:12px"></div><div class="row" style="margin-top:12px"><button class="btn primary" data-act="waTplSend">Send template</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
   const draw=()=>{const t=list.find(x=>x.id===$('#tplSel').value);const n=t.params||0;const first=(l?.name||'').split(' ')[0];
     $('#tplBody').innerHTML=(t.header_type?`<label class="field"><span>${esc(t.header_type[0].toUpperCase()+t.header_type.slice(1))} link</span><input class="input mono" id="tplHUrl" value="${esc(t.header_url||'')}"></label>`:'')+(n?`<div class="grid2">${Array.from({length:n},(_,i)=>`<label class="field"><span>Value {{${i+1}}}</span><input class="input tplP" data-i="${i}" value="${esc(i===0?first:i===1?(S.cfg.company||''):'')}"></label>`).join('')}</div>`:'')+`<p class="small muted" style="margin-top:10px">Preview</p><div class="ai-out" id="tplPrev"></div>`;
+    if(S.wa.pause&&t.category==='MARKETING')$('#tplBody').insertAdjacentHTML('afterbegin',`<p class="wa-note wa-paused">${ic('pause')}<span>${S.wa.pause>now()+365*DAY?'This person turned off marketing messages, so WhatsApp will not deliver this one.':'WhatsApp blocked the last marketing message to this person, and more than half of the next ones are blocked too.'} Send a payment template, or call them.</span></p>`);
     const prev=()=>{const ps=$$('.tplP').map(x=>x.value);$('#tplPrev').textContent=String(t.body||t.name).replace(/\{\{(\d+)\}\}/g,(m,k)=>ps[k-1]||m)};
     $$('.tplP').forEach(x=>x.oninput=prev);prev()};
   $('#tplSel').onchange=draw;draw();
@@ -3136,7 +3142,7 @@ async function waReportModal(seqId){
 }
 /* Plain-words explanation for the common WhatsApp refusals */
 function failWhy(r){const s=String(r||'');
-  if(/healthy ecosystem/i.test(s))return 'Held back by WhatsApp: the person has had many marketing messages lately (from any business). Not charged. Try again in a few days, or send a utility template.';
+  if(/healthy ecosystem/i.test(s))return 'Held back by WhatsApp: the person has had many marketing messages lately (from any business). Not charged. Dialpro pauses marketing messages to them for a week; payment templates still go, and a call works best.';
   if(/wallet/i.test(s))return 'Interakt wallet was empty. Recharge it, then resend.';
   if(/experiment/i.test(s))return 'Held back by WhatsApp: the person is in a WhatsApp test group that gets no marketing messages.';
   if(/undeliverable/i.test(s))return 'Not delivered: the number is not on WhatsApp or could not receive it.';
@@ -3275,7 +3281,7 @@ async function nuSettings(){
   if(S.nu.missing){box.innerHTML=`<div class="card"><h2>Nurture sequences</h2><p class="muted">Not installed yet. Run <b>supabase/nurture.sql</b> in the Supabase SQL editor and redeploy the <b>whatsapp</b> function.</p></div>`;return}
   const counts={};await Promise.all(S.nu.seqs.map(async q=>{const [a,d]=await Promise.all([sb.from('nurture_enrollments').select('id',{count:'exact',head:true}).eq('sequence_id',q.id).eq('status','active'),sb.from('nurture_enrollments').select('id',{count:'exact',head:true}).eq('sequence_id',q.id).neq('status','active')]);counts[q.id]={active:a.count||0,ended:d.count||0}}));
   S.nu.counts=counts;const wait={};try{const {data}=await sb.rpc('contact_batch_waiting');for(const w of data||[])wait[w.sequence_id]=w}catch(e){}S.nu.wait=wait;if(!$('#nuSet'))return;const d=S.sd;
-  box.innerHTML=`<div class="card"><h2>Nurture sequences</h2><p class="small muted" style="margin-top:-6px">Automatic WhatsApp follow-ups: each step sends an approved template a set number of days after the lead joins. A lead's sequence stops when they reply, are converted or lost, or are marked do not call. Use ${esc(NU_VARS)} in template values.</p>
+  box.innerHTML=`<div class="card"><h2>Nurture sequences</h2><p class="small muted" style="margin-top:-6px">Automatic WhatsApp follow-ups: each step sends an approved template a set number of days after the lead joins. A lead's sequence stops when they reply, are converted or lost, or are marked do not call. When WhatsApp blocks someone's marketing message, their marketing steps are skipped for a week; payment messages still go. Use ${esc(NU_VARS)} in template values.</p>
     <div class="list">${S.nu.seqs.map(q=>{const c=counts[q.id]||{};const steps=(q.steps||[]);return `<div class="li" style="align-items:flex-start"><div class="grow"><b>${esc(q.name)}</b> ${q.active?'<span class="pill" style="color:var(--call)"><span class="dot"></span><span style="color:var(--fg)">On</span></span>':'<span class="pill" style="color:var(--muted)"><span class="dot"></span><span style="color:var(--fg)">Off</span></span>'}
       <div class="small muted">${esc(q.campaign_id?(camp(q.campaign_id)?.name||'Program'):'Any program')} · ${esc(q.language||'Any language')} · ${esc(q.cities||'Any city')} · ${q.auto_enroll?'new leads join automatically':'manual only'} · ${c.active||0} in progress, ${c.ended||0} finished or stopped</div>
       <div class="small" style="margin-top:4px">${steps.map((x,i)=>`Day ${esc(x.day)}: ${esc(nuTplName(x.template_id)||'— pick a template —')}`).join(' → ')||'<span class="muted">No steps</span>'}</div>
@@ -3388,7 +3394,7 @@ document.addEventListener('click',async e=>{
   try{switch(a){
     case'waOpen':S.wa.lead=id;$('#waWrap')?.classList.add('wa-open');$$('.wa-conv').forEach(x=>x.classList.toggle('on',x.dataset.id===id));$('#waThread').innerHTML=loadingHTML;await waThread(S.rv);break;
     case'waBack':S.wa.lead=null;$('#waWrap')?.classList.remove('wa-open');break;
-    case'waUnread':S.wa.f.unread=!S.wa.f.unread;t.setAttribute('aria-pressed',S.wa.f.unread);V.wa.load();break;
+    case'waShow':S.wa.f.unread=t.dataset.v==='unread';$$('.wa-seg [data-act=waShow]').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.v==='unread')===S.wa.f.unread));V.wa.load();break;
     case'waSend':await waSendText(t);break;
     case'waAttach':await waAttachModal();break;
     case'waReport':await waReportModal(id);break;
