@@ -1473,6 +1473,13 @@ html:root{--c-good:var(--c-green)}
 .dm-l{display:flex;flex-direction:column;gap:20px;min-width:0}
 .dm-r{display:flex;flex-direction:column;gap:16px;min-width:0}
 .dm-r #lrCard{margin:0}
+/* the right column never grows taller than the left one (no empty gap on the left): its height follows the left column, and long lists scroll inside their card */
+@media (min-width:1241px){
+  .dm-r{contain:size;align-self:stretch;min-height:700px}
+  .dm-r>#hNext{flex:0 1 auto;min-height:0;overflow:auto;scrollbar-width:thin}
+  .dm-r>#lrCard{flex:1 1 320px;min-height:320px;display:flex;flex-direction:column}
+  .dm-r>#lrCard .lr-list{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-width:thin;margin-right:-6px;padding-right:6px}
+}
 .ds-h{display:flex;align-items:center;gap:12px;margin:0 0 12px}
 .ds-h h2{margin:0;font-size:1.3rem;font-weight:500}
 .ds-c{font-size:12px;color:var(--l-muted);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--l-line-strong)}
@@ -1999,6 +2006,11 @@ html[data-look="ws"] #tintBtn{display:none}
 .tint-sw.t-lavender{background:radial-gradient(120px 80px at 0% 0%,#d9ccff,transparent 70%),radial-gradient(120px 90px at 100% 0%,#f3d3ff,transparent 70%),radial-gradient(140px 90px at 80% 120%,#d6defc,transparent 70%),#ece8f8}
 .tint-sw.t-teal{background:radial-gradient(120px 80px at 0% 0%,#bfeee6,transparent 70%),radial-gradient(120px 90px at 100% 0%,#cde8ff,transparent 70%),radial-gradient(140px 90px at 80% 120%,#fff0d2,transparent 70%),#e5f1ef}
 .tint-sw.t-rose{background:radial-gradient(120px 80px at 0% 0%,#ffd6e0,transparent 70%),radial-gradient(120px 90px at 100% 0%,#f6e0c8,transparent 70%),radial-gradient(140px 90px at 80% 120%,#ead8ff,transparent 70%),#f6ebec}
+
+/* table heading rows in grey (Leads, Follow-ups, Reports), both looks */
+html[data-look="ws"] .ltb thead th,html[data-look="ws"] .tbl-wrap thead th{background:#e2e2dd;color:#26282c;border-bottom:1px solid rgba(0,0,0,.09)}
+html[data-look="soft"] .ltb thead th,html[data-look="soft"] .tbl-wrap thead th{background:rgba(222,227,236,.97);color:#2c3344;border-bottom:1px solid rgba(40,60,110,.08)}
+@media (prefers-color-scheme: dark){html[data-look="ws"]:not([data-theme="light"]) .ltb thead th,html[data-look="ws"]:not([data-theme="light"]) .tbl-wrap thead th,html[data-look="soft"]:not([data-theme="light"]) .ltb thead th,html[data-look="soft"]:not([data-theme="light"]) .tbl-wrap thead th{background:#262a33;color:#c9ccd4;border-bottom-color:rgba(255,255,255,.07)}}
 </style>
 </head>
 <body>
