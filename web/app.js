@@ -417,7 +417,7 @@ V.home={mount(){
     <div class="dash-grid dm-charts"><div class="card dash-card ch-card">${cardH('chart',S.range==='0'?'Calls by hour':'Calls per day',`${per} · ${agent?esc(nameOf(agent)):'Whole team'}`)}
       <div class="ch-stats">${ss('Calls',t.n||0,`${t.auto||0} by phone app · ${t.ai||0} by AI`)}${ss('Connected',t.conn||0,`${pct(t.n?t.conn/t.n:0)} of calls`)}${ss('Talk time',null,`avg ${dur(t.conn?t.talk/t.conn:0)} a call`,dur(t.talk).replace(/ \d+s$/,''))}${ss('Interested',t.intr||0,`${t.conn?pct(t.intr/t.conn):'0%'} of connected`)}${ss('Converted',t.conv||0,`${t.conn?pct(t.conv/t.conn):'0%'} of connected`)}</div>${barChart(bk,cur)}</div>
       <div class="card dash-card">${cardH('phone','Call outcomes',per)}${hbars(drows)}</div></div>
-  </div><aside class="dm-r"><div id="hNext" class="np">${loadingHTML}</div><div class="card dash-card" id="lrCard">${loadingHTML}</div></aside></div>`;
+  </div><aside class="dm-r"><div id="hNext" class="np">${loadingHTML}</div></aside></div>`;
   html+=`<div class="card dash-card" style="margin-bottom:16px">${cardH('cols','Lead pipeline',`${(ls.total||0).toLocaleString('en-IN')} leads · ${inr(ls.stages?.won?.value)} won · ${(ls.fresh||0).toLocaleString('en-IN')} never called`,`<button class="btn sm" data-act="nav" data-v="pipeline">Open pipeline</button>`)}${pipeArrows(srows)}</div>
     <div class="card dash-card hbatch" id="hBatch" hidden></div>`;
   if(!agent)html+=targetsCard(tp,null);
@@ -427,6 +427,8 @@ V.home={mount(){
     html+=`<div class="card dash-card" style="margin-top:16px">${cardH('team','Team leaderboard','Ranked by calls in this period')}<div class="lb">${rows.map(({name,sub,s:x},i)=>`<div class="lb-row"><span class="lb-rank r${i+1}">${i+1}</span>${avatar(name)}<div class="grow" style="min-width:0"><div class="lb-name"><b>${esc(name)}</b> <span class="small muted">${esc(sub)}</span></div><div class="lb-bar"><span style="width:${(x.n||0)/top*100}%"></span></div></div>
       <div class="lb-stats"><span><b>${x.n||0}</b>calls</span><span><b>${pct(x.n?x.conn/x.n:0)}</b>connect</span><span class="hide-sm"><b>${dur(x.talk).replace(/ \d+s$/,'')}</b>talk</span><span class="hide-sm"><b>${x.intr||0}</b>interested</span><span><b style="color:var(--call)">${x.conv||0}</b>converted</span></div></div>`).join('')||'<p class="muted small">No calls yet.</p>'}</div></div>`;
   }
+  // leads received: full width at the bottom, so the whole list of sources or campaigns fits
+  html+=`<div class="card dash-card lr-wide" id="lrCard" style="margin-top:16px">${loadingHTML}</div>`;
   vb.innerHTML=html;countUp(vb);lrP.then(d=>{if(rv===S.rv)lrShow(d)}).catch(()=>{const c=$('#lrCard');if(c)c.innerHTML='<p class="muted small">Could not load the leads received.</p>'});
   npLoad(next,rv).catch(()=>{const b=$('#hNext');if(b)b.innerHTML='<p class="muted small">Could not load the next lead.</p>'});
   hBatches(rv,agent).catch(()=>{});
