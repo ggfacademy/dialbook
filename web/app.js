@@ -23,7 +23,8 @@ function lookCompany(){if(!S.cfg)return;const v=S.cfg&&LOOKS[S.cfg.look]?S.cfg.l
   const t=TINTS[S.cfg.tint]?S.cfg.tint:'blue';if(t!==tintGet())tintSave(t);if(document.documentElement.dataset.tint!==t)tintApply(t)}
 async function lookSync(){if(!S.me||!S.cfg)return;try{const {data}=await sb.from('settings').select('look:data->>look,tint:data->>tint').eq('id',1).maybeSingle();if(!data||!('look' in data))return;const v=data.look,t=data.tint;if((v||null)!==(S.cfg.look||null)||(t||null)!==(S.cfg.tint||null)){S.cfg.look=v||undefined;S.cfg.tint=t||undefined;lookCompany();renderNav()}}catch(e){}}
 /* Workspace menu: the less-used pages fan out in a half circle from the More button (pointing at it or clicking it) */
-const fanItems=()=>NAV.filter(n=>!DAILY.includes(n[0])&&(n[0]!=='designs'||isAdmin()));
+const navOk=k=>k==='designs'?isAdmin():k==='automations'?isMgr():true;
+const fanItems=()=>NAV.filter(n=>!DAILY.includes(n[0])&&navOk(n[0]));
 let fanT=0;
 function fanOpen(btn){if(document.getElementById('fan')||!btn)return;const items=fanItems(),n=items.length;if(!n)return;
   const r=(btn.querySelector('svg')||btn).getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,R=Math.max(170,n*24);
@@ -109,6 +110,17 @@ edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',
 play:'<path d="M7 4l13 8-13 8z"/>',
 bldg:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 21v-4h6v4M8.5 7h.01M12 7h.01M15.5 7h.01M8.5 11h.01M12 11h.01M15.5 11h.01"/>',
 pause:'<path d="M9 5v14M15 5v14"/>',
+flow:'<rect x="3" y="3.5" width="7.5" height="6.5" rx="1.8"/><rect x="13.5" y="14" width="7.5" height="6.5" rx="1.8"/><path d="M10.5 6.8H14a3.2 3.2 0 0 1 3.2 3.2v4M13.5 17.2H10a3.2 3.2 0 0 1-3.2-3.2v-1.2"/>',
+bolt:'<path d="M13 3L5 13.5h6L10 21l9-11.5h-6.2z"/>',
+moon:'<path d="M20 14.2A8.4 8.4 0 1 1 9.8 4a6.8 6.8 0 0 0 10.2 10.2z"/>',
+pin:'<path d="M12 21s7-6.1 7-11.4A7 7 0 0 0 5 9.6C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.6" r="2.5"/>',
+bell:'<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.6 2H4.4z"/><path d="M10 21.5h4"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3L7 7M17 17l1.7 1.7M5.3 18.7L7 17M17 7l1.7-1.7"/>',
+reply:'<path d="M9.5 6.5L4 12l5.5 5.5"/><path d="M4 12h10a6 6 0 0 1 6 6v1"/>',
+sync:'<path d="M20 11a8 8 0 0 0-14.2-4L4 9M4 4.5V9h4.5M4 13a8 8 0 0 0 14.2 4L20 15M20 19.5V15h-4.5"/>',
+stop:'<circle cx="12" cy="12" r="9"/><path d="M5.7 5.7l12.6 12.6"/>',
+check:'<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16 9.7"/>',
+fire:'<path d="M12 3c.6 3.6 5.5 5.6 5.5 10.6a5.5 5.5 0 0 1-11 0c0-2.2 1.1-3.7 2.3-4.8.2 1.5.9 2.5 1.8 2.9C10.2 8.6 10.6 5.6 12 3z"/>',
 mobile:'<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/>'
 };
 const ic=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
@@ -1894,10 +1906,10 @@ function shareCard(){const {web,apk}=appLinks(),msg=appShareMsg();
   <div class="row" style="margin-top:12px"><a class="btn primary" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">${ic('msg')}Share on WhatsApp</a><button class="btn" data-act="copy" data-v="${esc(msg)}">${ic('copy')}Copy welcome message</button>${navigator.share?'<button class="btn" data-act="shareApp">Share…</button>':''}</div></div>`}
 V.settings={live:false,mount(){
   const phone=`<div class="card"><h2>Phone app</h2><p class="small muted" style="margin-top:-6px">The Android app logs every call to and from your leads with its real duration, uploads the phone's call recording, and asks the caller for the outcome.</p>
-    <div class="row" style="margin-bottom:10px"><a class="btn primary" href="download/dialbook.apk">${ic('down')}Download Android app</a><a class="btn" href="training/" target="_blank" rel="noopener">Telecaller training (video)</a><button class="btn" data-act="copy" data-v="${esc(connCode())}">${ic('copy')}Copy connection code</button></div>
+    <div class="row" style="margin-bottom:10px"><a class="btn primary" href="download/dialbook.apk">${ic('down')}Download Android app</a><a class="btn" href="training/#telecaller" target="_blank" rel="noopener">${ic('video')}Telecaller training (video)</a>${isMgr()?`<a class="btn" href="training/#admin" target="_blank" rel="noopener">${ic('video')}Admin training (video)</a>`:''}<button class="btn" data-act="copy" data-v="${esc(connCode())}">${ic('copy')}Copy connection code</button></div>
     <p class="small">Connection code (paste it into the app the first time it opens):</p><div class="code-box">${esc(connCode())}</div></div>`;
   if(!isAdmin())return head('Settings','')+`<div style="display:flex;flex-direction:column;gap:16px">${isMgr()?shareCard():''}<div id="waSet">${loadingHTML}</div>${phone}<div class="empty"><h3>Only admins can change settings</h3></div></div>`;
-  if(!S.sd)S.sd=clone(S.cfg);const d=S.sd;d.autoMsg=d.autoMsg||{missed:'',stages:{}};d.autoMsg.stages=d.autoMsg.stages||{};d.ai=d.ai||clone(DEF.ai);d.ai.agents=d.ai.agents||{};d.ai.backup={enabled:false,minutes:30,dailyCap:30,...(d.ai.backup||{})};d.languages=d.languages||clone(DEF.languages);d.assignment=d.assignment||clone(DEF.assignment);d.assignment.rules=d.assignment.rules||[];d.nurture=d.nurture||{startHour:9,endHour:20};d.scripts=d.scripts||[];d.lostReasons=d.lostReasons||clone(DEF.lostReasons);d.targets=d.targets||{calls:0,connected:0,converted:0};d.targets.agents=d.targets.agents||{};agents().forEach(m=>{d.targets.agents[m.id]=d.targets.agents[m.id]||{}});
+  if(!S.sd)S.sd=clone(S.cfg);const d=S.sd;d.ai=d.ai||clone(DEF.ai);d.ai.agents=d.ai.agents||{};d.languages=d.languages||clone(DEF.languages);d.assignment=d.assignment||clone(DEF.assignment);d.assignment.rules=d.assignment.rules||[];d.scripts=d.scripts||[];d.lostReasons=d.lostReasons||clone(DEF.lostReasons);d.targets=d.targets||{calls:0,connected:0,converted:0};d.targets.agents=d.targets.agents||{};agents().forEach(m=>{d.targets.agents[m.id]=d.targets.agents[m.id]||{}});
   const stOpts=sel=>opt('','No stage change',sel)+d.stages.map(s=>opt(s.id,'→ '+s.name,sel)).join('');
   const cur=S.setTab||'biz';const tabs=[['biz','Business','home'],['msg','WhatsApp & messages','msg'],['src','Lead sources','leads'],['calls','Calls & stages','phone'],['team','Targets & scripts','chart'],['ai','AI calling','spark']];
   return head('Settings','Shape the CRM around how your team sells.',`<button class="btn primary" data-act="saveSet" ${S.sdirty?'':'disabled'}>Save changes</button>`)+`<div class="set-tabs" role="tablist">${tabs.map(([k,l,i])=>`<button role="tab" data-act="setTab" data-v="${k}" aria-selected="${cur===k}">${ic(i)}${l}</button>`).join('')}</div><div class="set-body" data-cur="${cur}" style="display:flex;flex-direction:column;gap:16px">
@@ -1906,15 +1918,13 @@ V.settings={live:false,mount(){
   <label class="row" style="margin-top:12px"><input type="checkbox" data-sp="autoCreateIncoming" ${d.autoCreateIncoming?'checked':''}> When an unknown number messages the company WhatsApp, add it as a new lead</label>
   <p class="small muted" style="margin:6px 0 0 26px">Phone calls: only calls with leads are saved and recorded. After a call with a number that is not in the CRM, the phone app asks the telecaller “Add as lead” or “Personal call”. Personal calls are never saved.</p></div>
   <div id="waSet" data-tab="msg">${loadingHTML}</div>
-  <div id="nuSet" data-tab="msg">${loadingHTML}</div>
+  ${autoCard('msg','Automatic messages','Welcome messages, missed-call and payment messages, the away message and the questions Dialpro asks are all on one page now, each with its own switch.')}
   <div data-tab="biz">${phone}</div>
   <div class="card" data-tab="ai"><h2>AI calling</h2><label class="row" style="margin:-4px 0 10px"><input type="checkbox" data-sp="ai.enabled" ${d.ai.enabled!==false?'checked':''}> <b>AI calling is on</b> <span class="small muted">(untick to stop anyone starting AI calls)</span></label><p class="small muted" style="margin-top:-6px">Uses Bolna voice agents. Create the agent at bolna.ai, then paste its ID here. The API key goes into Supabase secrets, never here.</p>
   <div class="grid2"><label class="field"><span>Default Bolna agent ID</span><input class="input mono" data-sp="ai.agentId" value="${esc(d.ai.agentId)}"></label><label class="field"><span>Caller ID number (optional)</span><input class="input mono" data-sp="ai.fromNumber" value="${esc(d.ai.fromNumber)}" placeholder="+91…"></label>
   <label class="field"><span>Start calling at (hour, IST)</span><input class="input" type="number" min="0" max="23" data-sp="ai.startHour" value="${esc(d.ai.startHour)}"></label><label class="field"><span>Stop calling at (hour, IST)</span><input class="input" type="number" min="1" max="24" data-sp="ai.endHour" value="${esc(d.ai.endHour)}"></label>
   <label class="field"><span>Most calls per list</span><input class="input" type="number" min="1" max="200" data-sp="ai.maxBatch" value="${esc(d.ai.maxBatch)}"></label></div>
-  <h3 style="margin-top:16px">Backup calls for hot leads</h3><label class="row"><input type="checkbox" data-sp="ai.backup.enabled" ${d.ai.backup.enabled?'checked':''}> <b>The AI calls hot leads nobody has called</b></label>
-  <p class="small muted" style="margin:4px 0 8px 26px">A customer who taps Interested or Reserve my seat on WhatsApp becomes Hot and their telecaller is told at once. If nobody calls them within the time below, counting working hours only (between the start and stop hours above), the AI agent calls them once. 300 minutes = 5 hours. It never calls in the first half hour of the day, so the team gets the morning start.</p>
-  <div class="grid2"><label class="field"><span>Minutes to wait for a telecaller (working time)</span><input class="input" type="number" min="5" max="600" data-sp="ai.backup.minutes" value="${esc(d.ai.backup.minutes)}"></label><label class="field"><span>Most backup calls a day</span><input class="input" type="number" min="1" max="200" data-sp="ai.backup.dailyCap" value="${esc(d.ai.backup.dailyCap)}"></label></div>
+  <p class="small muted" style="margin-top:14px">Backup calls for hot leads nobody has called are on the <button class="au-link" data-act="nav" data-v="automations">Automations</button> page.</p>
   <h3 style="margin-top:16px">Agent for each language</h3><p class="small muted">Leads are called by their campaign's own agent when it has one (Campaigns → Edit, e.g. a separate agent for a new course), otherwise by the agent for their language (for example a Tamil-speaking agent for Tamil leads), otherwise by the default agent. Ready-made Tamil, Telugu and Kannada prompts are in the ai-agents folder of the package.</p>
   <div class="grid3">${d.languages.map(x=>`<label class="field"><span>${esc(x)}</span><input class="input mono" data-sp="ai.agents.${esc(x)}" value="${esc(d.ai.agents[x]||'')}" placeholder="Bolna agent ID"></label>`).join('')}</div></div>
   <div data-tab="src" class="ls-jump-host">${lsJump()}</div>
@@ -1935,68 +1945,20 @@ V.settings={live:false,mount(){
   <button class="btn sm" data-act="setAdd" data-v="scripts">${ic('plus')}Add script</button></div>
   <div class="card" data-tab="biz"><h2>Languages</h2><label class="field" style="max-width:420px"><span>Languages your team works in, one per line</span><textarea class="input" rows="6" data-sp="languagesText">${esc(d.languages.join('\n'))}</textarea></label><p class="small muted">Save to update the language lists everywhere.</p></div>
   <div class="card" data-tab="src"><h2>Source names</h2><label class="field" style="max-width:420px"><span>One per line (used in lists and filters)</span><textarea class="input" rows="6" data-sp="sourcesText">${esc(d.sources.join('\n'))}</textarea></label></div>
-  ${awayCard(d)}
-  ${askProgCard(d)}
   <div class="card" data-tab="msg"><h2>Saved replies and quick messages</h2><p class="small muted" style="margin-top:-6px">Ready-made texts. WhatsApp ones are the <b>Saved replies</b> in the WhatsApp inbox (sent from the company number), and on a lead they open in the phone's WhatsApp or SMS app. Use ${TPLHELP} and {phone}; course details come from the lead's campaign (Campaigns → Edit). Approved WhatsApp API templates are managed under WhatsApp above.</p>
   ${d.templates.map((x,i)=>`<div class="set-item"><div class="row"><input class="input" style="max-width:260px" data-sp="templates.${i}.name" value="${esc(x.name)}" aria-label="Template name"><select class="input" style="width:auto" data-sp="templates.${i}.channel" aria-label="Channel">${opt('whatsapp','WhatsApp',x.channel)}${opt('sms','SMS',x.channel)}</select><button class="btn sm ghost" data-act="setDel" data-v="templates.${i}" aria-label="Remove">${ic('x')}</button></div><textarea class="input" rows="3" data-sp="templates.${i}.body" aria-label="Message">${esc(x.body)}</textarea></div>`).join('')}
   <button class="btn sm" data-act="setAdd" data-v="templates">${ic('plus')}Add saved reply</button></div></div>`;
 }};
 
-/* Away message (Settings → Messaging): automatic WhatsApp reply outside office hours and on holidays, sent by the
-   whatsapp-webhook / whatsapp functions. Stored in settings.away; days 0 = Sunday … 6 = Saturday. */
+/* The automatic messages have their own page (Automations): Settings only points there */
+const autoCard=(tab,t,x)=>`<div class="card" data-tab="${tab}"><h2>${t}</h2><p class="small muted" style="margin-top:-6px">${x}</p><div class="row"><button class="btn" data-act="nav" data-v="automations">${ic('flow')}Open Automations</button></div></div>`;
+// Outside office hours and on holidays whatsapp-webhook answers with this (settings.away; days 0 = Sunday … 6 = Saturday)
 const AWAY_TEXT='Hi {first_name}, thank you for your message. Our office is closed right now. We are open Monday to Saturday, 9:30 am to 7 pm, and will reply as soon as we are back.';
-function awayCard(d){
-  const w=d.away=d.away||{on:false,text:AWAY_TEXT,start:'09:30',end:'19:00',days:[1,2,3,4,5,6],holidays:''};
-  [0,1,2,3,4,5,6].forEach(i=>{if(w['day'+i]===undefined)w['day'+i]=(w.days||[]).includes(i)});
-  const D=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  return `<div class="card" data-tab="msg"><h2>Away message</h2><p class="small muted" style="margin-top:-6px">An automatic WhatsApp reply when someone writes to a company number outside office hours or on a holiday. Sent at most once in 12 hours to the same person, and not while someone on the team is replying in that chat. Personal (QR) numbers never send it.</p>
-    <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" data-sp="away.on" ${w.on?'checked':''}> <b>Send the away message</b></label>
-    <label class="field"><span>Message</span><textarea class="input" rows="3" data-sp="away.text">${esc(w.text||'')}</textarea></label>
-    <p class="small muted">You can use {first_name}, {program} and {company}.</p>
-    <div class="grid2" style="max-width:520px;margin-top:8px"><label class="field"><span>Office opens (IST)</span><input class="input" type="time" data-sp="away.start" value="${esc(w.start||'09:30')}"></label><label class="field"><span>Office closes (IST)</span><input class="input" type="time" data-sp="away.end" value="${esc(w.end||'19:00')}"></label></div>
-    <div class="field" style="margin-top:8px"><span>Working days</span><div class="row" style="gap:12px;flex-wrap:wrap">${D.map((n,i)=>`<label class="row" style="gap:4px"><input type="checkbox" data-sp="away.day${i}" ${w['day'+i]?'checked':''}> ${n}</label>`).join('')}</div></div>
-    <label class="field" style="margin-top:8px;max-width:520px"><span>Holidays (one date per line, e.g. 25-12-2026; the office counts as closed all day)</span><textarea class="input mono" rows="3" data-sp="away.holidays" placeholder="25-12-2026&#10;01-01-2027">${esc(w.holidays||'')}</textarea></label>
-    <p class="small muted">If Interakt also has a working-hours reply switched on, turn one of them off so people don't get two. Press <b>Save changes</b> at the top.</p></div>`;
-}
-/* "Which city's training?" (Settings → Messaging): a WhatsApp chat that arrives with no program is asked once, with a
-   numbered list of the active programs; the reply sets the program (whatsapp / whatsapp-webhook functions). On unless switched off. */
-function askProgCard(d){
-  const a=d.askProgram=d.askProgram||{on:true};
-  d.askPlace=d.askPlace||{on:true};
-  const ps=progList().filter(c=>!isOthersCamp(c)).slice().sort((x,y)=>x.name.localeCompare(y.name)).map((c,i)=>{const city=(c.name.split(/\s[-–]\s/).pop()||c.name).trim();
-    return `${i+1}. ${city} – ${/audit/i.test(c.name)?'Gold Audit & Appraisal':'Gold Appraisal'}${(c.language||(/mumbai/i.test(city)?'Hindi':''))?` (${c.language||'Hindi'})`:''}`});
-  return `<div class="card" data-tab="msg"><h2>Ask new chats which city</h2><p class="small muted" style="margin-top:-6px">When someone writes on WhatsApp and Dialpro can't tell which program they want (no ad, no city), it asks them once. Their reply (“2”, or the city's name) sets the program, and that program's welcome messages follow. Not sent while someone on the team is replying in that chat.</p>
-    <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" data-sp="askProgram.on" ${a.on!==false?'checked':''}> <b>Ask which city's training they want</b></label>
-    <div class="code-box small" style="white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;max-width:520px">Hi {first_name}, thank you for your interest in our training 🙏
-Which city's training would you like to join? Please reply with the number:
-
-${esc(ps.join('\n'))}</div>
-    <label class="row" style="gap:8px;margin:12px 0 6px"><input type="checkbox" data-sp="askProgram.screening" ${a.screening!==false?'checked':''}> <b>Then ask if they can attend the next batch and whether the fee is OK</b></label>
-    <p class="small muted" style="margin:-2px 0 6px">One question at a time, after they pick the city. The next batch comes from the Training calendar and the fee from the program (Campaigns). Their answers set the lead's priority for calling: Yes and Yes → Hot, any No → Cold, otherwise Warm.</p>
-    <div class="code-box small" style="white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;max-width:520px">Thank you {first_name} 🙏
-The next {city} batch is on {dates}.
-Can you attend these dates? Please reply with the number:
-
-1. Yes
-2. I'll join the next batch
-3. No</div>
-    <div class="code-box small" style="white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;max-width:520px;margin-top:6px">The course fee is {fee}.
-Is the fee OK for you? Please reply with the number:
-
-1. Yes
-2. I'd like to discuss it
-3. No</div>
-    <label class="row" style="gap:8px;margin:14px 0 6px"><input type="checkbox" data-sp="askPlace.on" ${d.askPlace?.on!==false?'checked':''}> <b>Ask where they live (town or city, and state)</b></label>
-    <p class="small muted" style="margin:-2px 0 6px">Asked once in every WhatsApp chat whose lead has no State, about 40 seconds after their message, so it comes after the AI assistant's answer. In the chats above it is the last question. Their reply fills the lead's City and State; a reply that isn't a place is left for the team.</p>
-    <div class="code-box small" style="white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;max-width:520px">Hi {first_name}, may we know where you live? 🙏
-Please reply with your town or city and state, for example: *Madurai, Tamil Nadu*</div>
-    <p class="small muted" style="margin-top:6px">The list is your active programs (Campaigns), except "Others". Press <b>Save changes</b> at the top.</p></div>`;
-}
-V.settings.load=async()=>{setDecor();Promise.allSettled([waSettings(),isAdmin()&&lsSettings(),isAdmin()&&nuSettings()]).then(setDecor)};
+V.settings.load=async()=>{setDecor();Promise.allSettled([waSettings(),isAdmin()&&lsSettings()]).then(setDecor)};
 /* Settings: every card becomes a colour-coded section with an icon, and each tab gets a jump bar to its sections
-   (Lead sources builds its own). Runs again after the parts that load later (WhatsApp, Nurture, Lead sources). */
+   (Lead sources builds its own). Runs again after the parts that load later (WhatsApp, Lead sources). */
 const SET_SEC={'My WhatsApp':['phone','#1fa855'],'Company WhatsApp numbers':['msg','#1fa855'],'Business':['home','var(--accent)'],'Languages':['globe','var(--s6)'],'Phone app':['phone','var(--s2)'],'WhatsApp':['msg','#1fa855'],
-  'Nurture sequences':['send','var(--s5)'],'Saved replies and quick messages':['copy','var(--s2)'],'Away message':['clock','var(--s4)'],'AI calling':['spark','var(--s5)'],
+  'Automatic messages':['flow','var(--s5)'],'Saved replies and quick messages':['copy','var(--s2)'],'AI calling':['spark','var(--s5)'],
   'Call outcomes':['phone','var(--s2)'],'Lead stages':['cols','var(--s3)'],'Lost reasons':['x','var(--s7)'],'Daily targets':['target','var(--s4)'],
   'Call scripts':['edit','var(--s6)'],'Source names':['leads','var(--s8)'],'Training calendar link':['cal','var(--s6)'],"Team members' linked WhatsApp":['team','#1fa855'],'WhatsApp gateway (for QR linking)':['msg','var(--s8)'],'Kumud Gemstones WhatsApp templates':['spark','var(--s7)']};
 const SET_SHORT={'Saved replies and quick messages':'Saved replies','Kumud Gemstones WhatsApp templates':'Kumud templates','WhatsApp gateway (for QR linking)':'WhatsApp gateway',"Team members' linked WhatsApp":'Linked WhatsApp'};
@@ -2525,7 +2487,7 @@ async function exportCalls(){toast('Preparing export…');try{
 function exportAgents(){const st=S.repStats;if(!st)return;saveCSV(`caller-summary-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.csv`,[['Caller','Calls','Connected','Connect %','Talk time (min)','Avg call (sec)','Interested','Converted','Follow-ups set'],...[...S.team.map(m=>[m.name,st.by_agent?.[m.id]]),['AI agent',st.by_agent?.ai]].filter(x=>x[1]).map(([n,s])=>[n,s.n,s.conn,Math.round(s.n?s.conn/s.n*100:0),Math.round(s.talk/60),Math.round(s.conn?s.talk/s.conn:0),s.intr,s.conv,s.fus])])}
 
 /* ---------- navigation & render ---------- */
-const NAV=[['home','Dashboard','home'],['leads','Leads','leads'],['dialer','Calling mode','phone'],['followups','Follow-ups','clock'],['wa','WhatsApp','msg'],['chat','Team chat','team'],['pipeline','Pipeline','cols'],['campaigns','Campaigns','flag'],['training','Training calendar','cal'],['designs','Batch designs','image'],['ai','AI calling','spark'],['team','Team','team'],['reports','Reports','chart'],['settings','Settings','gear']];
+const NAV=[['home','Dashboard','home'],['leads','Leads','leads'],['dialer','Calling mode','phone'],['followups','Follow-ups','clock'],['wa','WhatsApp','msg'],['chat','Team chat','team'],['pipeline','Pipeline','cols'],['campaigns','Campaigns','flag'],['training','Training calendar','cal'],['designs','Batch designs','image'],['automations','Automations','flow'],['ai','AI calling','spark'],['team','Team','team'],['reports','Reports','chart'],['settings','Settings','gear']];
 const TABS=['home','leads','dialer','followups','wa'];
 const DAILY=[...TABS,'chat'];
 function renderNav(){
@@ -2667,7 +2629,7 @@ document.addEventListener('click',async e=>{
     case'tcUnfile':{if(S.tc.file?.prev)URL.revokeObjectURL(S.tc.file.prev);S.tc.file=null;tcShareBar();break}
     case'fltTog':{S.fltOpen=!S.fltOpen;const tb=t.closest('.toolbar');tb.classList.toggle('open',S.fltOpen);t.setAttribute('aria-expanded',String(S.fltOpen));break}
     case'setTab':{S.setTab=v;const b=$('.set-body');if(b)b.dataset.cur=v;$$('.set-tabs button').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));window.scrollTo(0,0);break}
-    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&(k!=='designs'||isAdmin())).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}${isAdmin()&&lookGet()==='soft'?`<button class="li btn" style="justify-content:flex-start" data-act="tintPick"><i class="tint-dot" style="background:${TINT_SW[tintGet()]}"></i>Colour: ${TINTS[tintGet()]}</button>`:''}${isAdmin()?`<button class="li btn" style="justify-content:flex-start" data-act="lookTog">${ic('image')}Look: ${LOOKS[lookGet()]} (tap to switch everyone to ${LOOKS[lookGet()==='ws'?'soft':'ws']})</button>`:''}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
+    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&navOk(k)).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}${isAdmin()&&lookGet()==='soft'?`<button class="li btn" style="justify-content:flex-start" data-act="tintPick"><i class="tint-dot" style="background:${TINT_SW[tintGet()]}"></i>Colour: ${TINTS[tintGet()]}</button>`:''}${isAdmin()?`<button class="li btn" style="justify-content:flex-start" data-act="lookTog">${ic('image')}Look: ${LOOKS[lookGet()]} (tap to switch everyone to ${LOOKS[lookGet()==='ws'?'soft':'ws']})</button>`:''}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
     case'authMode':S.authMode=v;showAuth();break;
     case'authForgot':{const email=($('#aEmail')?.value||'').trim(),m=$('#aMsg');if(!email){m.className='small prio-hot';m.textContent='Type your email above, then press Forgot password.';break}
       m.className='small muted';m.textContent='Please wait…';const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
@@ -2818,15 +2780,13 @@ case'campQr':qrModal(id);break;case'qrUse':qrUse(id,t);break;case'qrDl':qrDl(v);
     case'dSkip':tStop('dc');S.dialer.skipped++;S.dialer.i++;S.pick.dc=null;render();break;
     case'dEnd':tStop('dc');S.dialer=null;render();break;
     case'saveSet':{const d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
-      if(d.askProgram){d.askProgram.on=!!d.askProgram.on;d.askProgram.screening=d.askProgram.screening!==false}
-      if(d.askPlace)d.askPlace.on=d.askPlace.on!==false;
-      if(S.cfg.look)d.look=S.cfg.look;else delete d.look;
-      if(S.cfg.tint)d.tint=S.cfg.tint;else delete d.tint;
 
-      if(d.away){const w=d.away;w.days=[0,1,2,3,4,5,6].filter(i=>w['day'+i]);[0,1,2,3,4,5,6].forEach(i=>delete w['day'+i]);w.on=!!w.on;
-        if(w.on&&!String(w.text||'').trim())return toast('Write the away message, or turn it off.');if(w.on&&!w.days.length)return toast('Tick at least one working day for the away message.');if(w.on&&String(w.end||'19:00')<=String(w.start||'09:30'))return toast('Office closes must be later than office opens. For 6 pm pick 06:00 PM (18:00).')}
       if(d.targets){const num=x=>{const n=Math.round(+x);return n>0?n:''};const T=d.targets;['calls','connected','converted'].forEach(k=>T[k]=num(T[k]));for(const [uid,o] of Object.entries(T.agents||{})){['calls','connected','converted'].forEach(k=>{o[k]=num(o[k]);if(o[k]==='')delete o[k]});if(!Object.keys(o).length)delete T.agents[uid]}}
-      d.scripts=(d.scripts||[]).filter(x=>(x.body||'').trim());d.sources=d.sources.filter(Boolean);d.languages=(d.languages||[]).filter(Boolean);(d.assignment?.rules||[]).forEach(r=>{if(r.mode!=='people')r.agents=[]});['startHour','endHour','maxBatch'].forEach(k=>d.ai[k]=+d.ai[k]||DEF.ai[k]);if(d.ai.backup)d.ai.backup={enabled:!!d.ai.backup.enabled,minutes:Math.min(600,Math.max(5,+d.ai.backup.minutes||30)),dailyCap:Math.max(1,+d.ai.backup.dailyCap||30)};await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.sdirty=false;S.sd=null;await loadBase();toast('Settings saved');render();break}
+      d.scripts=(d.scripts||[]).filter(x=>(x.body||'').trim());d.sources=d.sources.filter(Boolean);d.languages=(d.languages||[]).filter(Boolean);(d.assignment?.rules||[]).forEach(r=>{if(r.mode!=='people')r.agents=[]});['startHour','endHour','maxBatch'].forEach(k=>d.ai[k]=+d.ai[k]||DEF.ai[k]);
+      // Write only what was changed on this page. Everything else keeps its newest value: other admins, the Automations page and the look are saved at once
+      const cur=(await R(sb.from('settings').select('data').eq('id',1).maybeSingle())).data?.data||{},own=['look','tint','autoMsg','away','askProgram','askPlace','nurture','speedToLead','notNow','dailySummary'];
+      new Set([...Object.keys(d),...own]).forEach(k=>{if(!own.includes(k)&&JSON.stringify(d[k])!==JSON.stringify(S.cfg[k]))return;if(k in cur)d[k]=cur[k];else if(own.includes(k))delete d[k]});if(cur.ai?.backup)d.ai.backup=cur.ai.backup;
+      await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.sdirty=false;S.sd=null;await loadBase();toast('Settings saved');render();break}
     case'setAdd':{const d=S.sd;if(v==='dispositions')d.dispositions.push({id:gid('d'),name:'New outcome',connected:true,stage:'',fu:false});if(v==='stages')d.stages.splice(d.stages.length-2,0,{id:gid('s'),name:'New stage'});if(v==='templates')d.templates.push({id:gid('t'),name:'New template',channel:'whatsapp',body:'Hi {name}, '});if(v==='scripts')d.scripts.push({id:gid('sc'),name:'',campaign_id:'',language:'',body:''});S.sdirty=true;render();break}
     case'setDel':{const[k,i]=v.split('.');if(k==='stages'){const sid=S.sd.stages[+i].id;const {count}=await R(sb.from('leads').select('id',{count:'exact',head:true}).eq('stage',sid));if(count)return toast(`${count} leads are in this stage. Move them first.`)}S.sd[k].splice(+i,1);S.sdirty=true;render();break}
     case'setUp':{const i=+v;const s=S.sd.stages;if(i>1&&!['won','lost'].includes(s[i-1].id)){[s[i-1],s[i]]=[s[i],s[i-1]];S.sdirty=true;render()}break}
@@ -3133,16 +3093,16 @@ function waTemplatesModal(id){
 /* Report for a sequence or announcement: per step, sent / delivered / read / replied / failed (supabase/wa-report.sql) */
 async function waReportModal(seqId){
   const q=(S.nu?.seqs||[]).find(x=>x.id===seqId);
-  modal(`<h2>Report · ${esc(q?.name||'Sequence')}</h2><div id="rpBox">${loadingHTML}</div>`);
+  modal(`<h2>Report · ${esc(nuLabel(q)||'Messages')}</h2><div id="rpBox">${loadingHTML}</div>`);
   let rows;try{const {data,error}=await sb.rpc('wa_sequence_report',{p_seq:seqId});if(error)throw error;rows=data||[]}
   catch(e){const b=$('#rpBox');if(b)b.innerHTML=`<p class="prio-hot small">${/wa_sequence_report/.test(e.message||'')?'Run <b>supabase/wa-report.sql</b> in the Supabase SQL editor first.':esc(e.message)}</p>`;return}
   const b=$('#rpBox');if(!b)return;
   const pc=(n,of)=>of?`<span class="muted small"> ${Math.round(n*100/of)}%</span>`:'';const L=x=>(+x||0).toLocaleString('en-IN');
   b.innerHTML=rows.length?`<p class="small muted">${L(rows[0].enrolled)} people joined. Delivered, read, replied and failed are out of the messages sent. Replied means they wrote back within 3 days.</p>
-    <div class="tbl-wrap" style="margin-top:8px"><table><thead><tr><th>Step</th><th>Template</th><th class="r">Sent</th><th class="r">Delivered</th><th class="r">Read</th><th class="r">Replied</th><th class="r">Failed</th></tr></thead>
-    <tbody>${rows.map(r=>`<tr><td>${r.step}</td><td class="mono small">${esc(r.template)}</td><td class="r">${L(r.sent)}</td><td class="r">${L(r.delivered)}${pc(r.delivered,r.sent)}</td><td class="r">${L(r.read)}${pc(r.read,r.sent)}</td><td class="r">${L(r.replied)}${pc(r.replied,r.sent)}</td><td class="r">${L(r.failed)}${pc(r.failed,r.sent)}</td></tr>`).join('')}</tbody></table></div>
-    ${rows.some(r=>(r.fail_reasons||[]).length)?`<h3 style="margin-top:14px">Why messages failed</h3>${rows.filter(r=>(r.fail_reasons||[]).length).map(r=>`<div class="small" style="margin-top:6px">${rows.length>1?`<b>Step ${r.step}</b><br>`:''}${r.fail_reasons.slice(0,5).map(f=>`${L(f.n)} × ${esc(failWhy(f.reason))}`).join('<br>')}</div>`).join('')}`:''}`
-    :'<p class="muted small">No steps yet.</p>';
+    <div class="tbl-wrap" style="margin-top:8px"><table><thead><tr><th>No.</th><th>Message</th><th class="r">Sent</th><th class="r">Delivered</th><th class="r">Read</th><th class="r">Replied</th><th class="r">Failed</th></tr></thead>
+    <tbody>${rows.map(r=>`<tr><td>${r.step}</td><td>${esc(tplNice(nuTpl((q?.steps||[])[r.step-1])||{name:r.template},(q?.steps||[])[r.step-1]))}</td><td class="r">${L(r.sent)}</td><td class="r">${L(r.delivered)}${pc(r.delivered,r.sent)}</td><td class="r">${L(r.read)}${pc(r.read,r.sent)}</td><td class="r">${L(r.replied)}${pc(r.replied,r.sent)}</td><td class="r">${L(r.failed)}${pc(r.failed,r.sent)}</td></tr>`).join('')}</tbody></table></div>
+    ${rows.some(r=>(r.fail_reasons||[]).length)?`<h3 style="margin-top:14px">Why messages failed</h3>${rows.filter(r=>(r.fail_reasons||[]).length).map(r=>`<div class="small" style="margin-top:6px">${rows.length>1?`<b>Message ${r.step}</b><br>`:''}${r.fail_reasons.slice(0,5).map(f=>`${L(f.n)} × ${esc(failWhy(f.reason))}`).join('<br>')}</div>`).join('')}`:''}`
+    :'<p class="muted small">No messages yet.</p>';
 }
 /* Plain-words explanation for the common WhatsApp refusals */
 function failWhy(r){const s=String(r||'');
@@ -3271,73 +3231,504 @@ async function waQrModal(){
 function waQrStop(){if(S.wa.qrPoll){clearInterval(S.wa.qrPoll);S.wa.qrPoll=null}}
 async function waQrDone(){waQrStop();const b=$('#qrBox');if(b)b.innerHTML=`<div style="text-align:center;color:var(--call)"><div style="font-size:3rem">✓</div><b>WhatsApp linked</b></div>`;$('#qrMsg').textContent='Chats with your leads will now appear in WhatsApp.';await loadWa();waSettings();setTimeout(closeModal,1800)}
 
-/* ---------------- Nurture sequences ---------------- */
-S.nu={seqs:[],counts:{},missing:false};
+/* =================================================================== */
+/* AUTOMATIONS: everything Dialpro does by itself, on one page           */
+/* =================================================================== */
+/* Tab "All automations" is one list in plain words: when it happens, what Dialpro does, who gets it, the last 7 days, on or off.
+   Tab "Lead nurture" draws each program's welcome messages as connected boxes (further down). The numbers and last runs come from
+   automation_overview (supabase/automations.sql); the switches change the same settings and flows that the senders read. */
+S.au={tab:'all',g:'',ov:null};
+S.nu={seqs:[],missing:false,wait:{},rep:{},repAt:{},sel:''};
 const NU_VARS='{first_name}, {name}, {city}, {program}, {address}, {video}, {company}, {agent}';
 async function nuLoad(){
   try{const {data}=await R(sb.from('nurture_sequences').select('*').order('created_at'));S.nu.seqs=data;S.nu.missing=false}catch(e){S.nu.seqs=[];S.nu.missing=true}
 }
+async function auLoad(){
+  await Promise.all([nuLoad(),S.wa.loaded?0:loadWa(),
+    (async()=>{try{const {data,error}=await sb.rpc('automation_overview');S.au.ov=error?S.au.ov||{}:data||{}}catch(e){S.au.ov=S.au.ov||{}}})(),
+    (async()=>{const w={};try{const {data}=await sb.rpc('contact_batch_waiting');for(const x of data||[])w[x.sequence_id]=x}catch(e){}S.nu.wait=w})()]);
+}
+// Change settings from this page: read the newest row, change only what this window is about, save
+async function cfgPatch(fn){
+  const {data}=await R(sb.from('settings').select('data').eq('id',1).maybeSingle()),d=clone(data?.data||{});fn(d);
+  await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.cfg={...clone(DEF),...d};S.cfg.ai={...DEF.ai,...(S.cfg.ai||{})};
+}
+const cfgGet=(p,def)=>{const v=p.split('.').reduce((o,k)=>o==null?undefined:o[k],S.cfg);return v===undefined||v===null||v===''?def:v};
+const cfgPut=(d,p,v)=>{const k=p.split('.');let o=d;k.slice(0,-1).forEach(x=>{o=o[x]=o[x]&&typeof o[x]==='object'?o[x]:{}});o[k[k.length-1]]=v};
+
+/* ---------- names, samples and previews of messages ---------- */
+const nuSeq=id=>S.nu.seqs.find(q=>q.id===id);
+const nuTpl=st=>S.wa.templates.find(t=>t.id===st?.template_id);
 const nuAccounts=()=>S.wa.accounts.filter(a=>a.provider!=='qr');
-const nuTplName=id=>{const t=S.wa.templates.find(x=>x.id===id);return t?`${t.name} (${t.language})`:''};
-async function nuSettings(){
-  const box=$('#nuSet');if(!box)return;
-  await nuLoad();if(!S.wa.loaded)await loadWa();if(!$('#nuSet'))return;
-  if(S.nu.missing){box.innerHTML=`<div class="card"><h2>Nurture sequences</h2><p class="muted">Not installed yet. Run <b>supabase/nurture.sql</b> in the Supabase SQL editor and redeploy the <b>whatsapp</b> function.</p></div>`;return}
-  const counts={};await Promise.all(S.nu.seqs.map(async q=>{const [a,d]=await Promise.all([sb.from('nurture_enrollments').select('id',{count:'exact',head:true}).eq('sequence_id',q.id).eq('status','active'),sb.from('nurture_enrollments').select('id',{count:'exact',head:true}).eq('sequence_id',q.id).neq('status','active')]);counts[q.id]={active:a.count||0,ended:d.count||0}}));
-  S.nu.counts=counts;const wait={};try{const {data}=await sb.rpc('contact_batch_waiting');for(const w of data||[])wait[w.sequence_id]=w}catch(e){}S.nu.wait=wait;if(!$('#nuSet'))return;const d=S.sd;
-  box.innerHTML=`<div class="card"><h2>Nurture sequences</h2><p class="small muted" style="margin-top:-6px">Automatic WhatsApp follow-ups: each step sends an approved template a set number of days after the lead joins. A lead's sequence stops when they reply, are converted or lost, or are marked do not call. When WhatsApp blocks someone's marketing message, their marketing steps are skipped for a week; payment messages still go. Use ${esc(NU_VARS)} in template values.</p>
-    <div class="list">${S.nu.seqs.map(q=>{const c=counts[q.id]||{};const steps=(q.steps||[]);return `<div class="li" style="align-items:flex-start"><div class="grow"><b>${esc(q.name)}</b> ${q.active?'<span class="pill" style="color:var(--call)"><span class="dot"></span><span style="color:var(--fg)">On</span></span>':'<span class="pill" style="color:var(--muted)"><span class="dot"></span><span style="color:var(--fg)">Off</span></span>'}
-      <div class="small muted">${esc(q.campaign_id?(camp(q.campaign_id)?.name||'Program'):'Any program')} · ${esc(q.language||'Any language')} · ${esc(q.cities||'Any city')} · ${q.auto_enroll?'new leads join automatically':'manual only'} · ${c.active||0} in progress, ${c.ended||0} finished or stopped</div>
-      <div class="small" style="margin-top:4px">${steps.map((x,i)=>`Day ${esc(x.day)}: ${esc(nuTplName(x.template_id)||'— pick a template —')}`).join(' → ')||'<span class="muted">No steps</span>'}</div>
-      ${wait[q.id]?`<div class="small" style="margin-top:4px;color:var(--accent)">Contact list: ${wait[q.id].waiting} numbers waiting, next batch ${esc(fmtDT(wait[q.id].next_at))} <button class="btn sm ghost" data-act="nuCBCancel" data-id="${q.id}">Cancel waiting</button></div>`:''}</div>
-      <div class="row" style="gap:6px;justify-content:flex-end"><button class="btn sm" data-act="waReport" data-id="${q.id}">${ic('chart')}Report</button><button class="btn sm" data-act="nuEdit" data-id="${q.id}">${ic('edit')}Edit</button><button class="btn sm" data-act="nuExisting" data-id="${q.id}">Add existing leads</button>${S.hasContacts?`<button class="btn sm" data-act="nuContacts" data-id="${q.id}">Send to contact list</button>`:''}</div></div>`}).join('')||'<p class="muted small">No sequences yet.</p>'}</div>
-    <div class="row" style="margin-top:12px"><button class="btn sm" data-act="nuEdit">${ic('plus')}New sequence</button><button class="btn sm" data-act="nuRun">Send due messages now</button><span id="nuMsg" class="small muted"></span></div>
-    <div class="grid2" style="margin-top:12px;max-width:520px"><label class="field"><span>Send between (hour, IST)</span><input class="input" type="number" min="0" max="23" data-sp="nurture.startHour" value="${esc(d?.nurture?.startHour??9)}"></label><label class="field"><span>and (hour, IST)</span><input class="input" type="number" min="1" max="24" data-sp="nurture.endHour" value="${esc(d?.nurture?.endHour??20)}"></label></div>
-    <p class="small muted">Messages due outside these hours wait for the next window. Save changes at the top after editing the hours.</p>
-    <h3 style="margin-top:18px">Automatic messages</h3>
-    <p class="small muted">Send a sequence's WhatsApp when something happens. Make these sequences with “New leads join automatically” off, so only these events use them. A lead gets the same message at most once in 2 days. Needs <b>supabase/auto-messages.sql</b>.</p>
-    ${(()=>{const am=(d&&d.autoMsg)||{missed:'',stages:{}};const so=sel=>opt('','— no message —',sel||'')+S.nu.seqs.map(q=>opt(q.id,q.name+(q.active?'':' (off)'),sel||'')).join('');
-      return `<div class="grid2" style="max-width:760px"><label class="field"><span>After a call that did not connect (did not pick, busy, switched off…)</span><select class="input" data-sp="autoMsg.missed">${so(am.missed)}</select></label>
-      ${(d?.stages||S.cfg.stages).filter(x=>!['new','won','lost'].includes(x.id)).map(x=>`<label class="field"><span>When a lead moves to “${esc(x.name)}”${/pay/i.test(x.name)?' (send payment details)':''}</span><select class="input" data-sp="autoMsg.stages.${esc(x.id)}">${so(am.stages?.[x.id])}</select></label>`).join('')}</div>
-      ${(()=>{const sts=(d?.stages||S.cfg.stages).filter(x=>!['new','won','lost'].includes(x.id)&&(/pay|negotiat/i.test(x.name)||am.stages?.[x.id]));const cs=S.campaigns.filter(c=>c.active!==false);
-        if(!sts.length||!cs.length||!d)return '';d.autoMsg.campStages=d.autoMsg.campStages||{};cs.forEach(c=>{d.autoMsg.campStages[c.id]=d.autoMsg.campStages[c.id]||{}});
-        return `<h3 style="margin-top:14px">Per program</h3><p class="small muted">A program's own message is used instead of the one above, e.g. a different payment QR for each city. Leave “— same as above —” to use the general one.</p>
-        <div class="list" style="max-width:760px">${cs.map(c=>`<div class="li" style="flex-direction:column;align-items:stretch"><b>${esc(c.name)}</b><div class="grid2" style="margin-top:6px">${sts.map(x=>`<label class="field"><span>“${esc(x.name)}”</span><select class="input" data-sp="autoMsg.campStages.${c.id}.${esc(x.id)}">${opt('','— same as above —',d.autoMsg.campStages[c.id][x.id]||'')}${S.nu.seqs.map(q=>opt(q.id,q.name+(q.active?'':' (off)'),d.autoMsg.campStages[c.id][x.id]||'')).join('')}</select></label>`).join('')}</div></div>`).join('')}</div>`})()}
-      <p class="small muted">Moving a lead to a stage with a message also puts a call in the owner's follow-ups for tomorrow 11 am. Press <b>Save changes</b> at the top after choosing.</p>`})()}</div>`;
+const vidOf=c=>/^https:\/\/\S+$/i.test(String(cDet(c).video||'').trim())?String(cDet(c).video).trim():'';
+const LANGN={en:'English',ta:'Tamil',te:'Telugu',hi:'Hindi',kn:'Kannada',ml:'Malayalam',mr:'Marathi'};
+const TPL_NICE=[[/^ga[ac]_batch_announce/,'Batch details and poster'],[/^ga[ac]_new_batch/,'New batch dates'],[/^payment/,'Payment QR code'],
+  [/^gac_promo_tamil|^gactamil/,'Why join (Tamil)'],[/^gac_promo_telugu/,'Why join (Telugu)'],[/^gac_(eng_)?promo|^gac_eng/,'Why join'],
+  [/^gac_details$/,'Venue, fee and timing'],[/_enquiry_details$|^ga[ac]_welcome/,'Training details'],[/^gac_career$/,'Career video'],
+  [/^ga[ac]_seats?$/,'Few seats left'],[/^gac_last_call$|^gaa_reminder$/,'Last reminder'],[/^gaa_who$/,'Who the training is for'],
+  [/^new_enq_msg$/,'Asks for their city and state'],[/^missed_call/,'We tried calling you'],[/^batch_reminder$/,'Training starts tomorrow'],[/^reminder_upcoming/,'Training and fee reminder']];
+// A message's name in plain words: the name given in its box, a known template, else the template's own name (or its first words, for names like “spijul26”)
+function tplNice(t,st){
+  if(st&&st.label)return st.label;const n=String(t?.name||'');if(!n)return 'Choose a message';
+  const m=TPL_NICE.find(([re])=>re.test(n)),open=n.includes('_')?'':String(t.body||'').replace(/\{\{\d+\}\}/g,'').replace(/^\s*(hi|hello|dear|namaste)?[^\p{L}]*/iu,'').split(/\s+/).slice(0,5).join(' ');
+  const s=m?m[1]:(open||n.replace(/_+/g,' ').trim()).replace(/^./,x=>x.toUpperCase());
+  return s+(t.language&&t.language!=='en'&&!/\((Tamil|Telugu|Hindi|Kannada)\)/.test(s)?` (${LANGN[t.language]||t.language})`:'');
 }
-function nuStepRow(st,i,accId){const tpls=S.wa.templates.filter(t=>t.account_id===accId&&!tplOff(t)&&(!t.unsupported||t.id===st.template_id));const t=tpls.find(x=>x.id===st.template_id);
-  return `<div class="nu-step" data-i="${i}" style="border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:end">
-    <label class="field"><span>Day</span><input class="input nuDay" type="number" min="0" max="365" value="${esc(st.day??0)}"></label>
-    <label class="field"><span>Template</span><select class="input nuTpl">${opt('','— pick —',st.template_id||'')}${tpls.map(x=>opt(x.id,`${x.name} (${x.language})`,st.template_id||'')).join('')}</select></label>
-    <label class="field" style="grid-column:1/-1"><span>Values for {{1}}, {{2}}… separated by | ${t?`<span class="muted">(this template has ${t.params||0})</span>`:''}</span><input class="input nuPar" value="${esc(st.params??'{first_name}')}" placeholder="{first_name}|{program}"></label>
-    ${t?.header_type?`<label class="field" style="grid-column:1/-1"><span>${esc(t.header_type)} link (empty = the template's default)</span><input class="input mono nuHdr" value="${esc(st.header_url||'')}" placeholder="${esc(t.header_url||'https://…')}"></label>`:''}
-    <div style="grid-column:1/-1"><button class="btn sm ghost" data-act="nuStepDel" data-v="${i}">Remove step</button></div></div>`}
-function nuReadForm(){const q=S.nu.edit;q.name=$('#nuName').value.trim();q.account_id=$('#nuAcc').value||null;q.campaign_id=$('#nuCamp').value||null;q.language=$('#nuLang').value||'';q.cities=$('#nuCities').value.trim();q.address=$('#nuAddr').value.trim();q.active=$('#nuActive').checked;q.auto_enroll=$('#nuAuto').checked;q.stop_on_reply=$('#nuStop').checked;q.end_followup=$('#nuEnd').checked;
-  q.steps=$$('.nu-step').map(r=>({day:Math.max(0,+r.querySelector('.nuDay').value||0),template_id:r.querySelector('.nuTpl').value||null,params:r.querySelector('.nuPar').value,...(r.querySelector('.nuHdr')?.value.trim()?{header_url:r.querySelector('.nuHdr').value.trim()}:{})}));return q}
-function nuModal(){const q=S.nu.edit;const accs=nuAccounts();if(!q.account_id&&accs.length)q.account_id=accs[0].id;
-  modal(`<h2>${q.id?'Edit':'New'} nurture sequence</h2><div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
-    <div class="grid2"><label class="field"><span>Name</span><input class="input" id="nuName" value="${esc(q.name||'')}" placeholder="e.g. Gold Appraisal – Chennai follow-up"></label>
-    <label class="field"><span>Send from</span><select class="input" id="nuAcc">${accs.map(a=>opt(a.id,a.name,q.account_id||'')).join('')||opt('','No company WhatsApp number yet','')}</select></label>
-    <label class="field"><span>Program</span><select class="input" id="nuCamp">${campOpts(q.campaign_id||'','Any program')}</select></label>
-    <label class="field"><span>Lead language</span><select class="input" id="nuLang">${langOpts(q.language||'','Any language')}</select></label>
-    <label class="field"><span>Lead city (empty = any)</span><input class="input" id="nuCities" value="${esc(q.cities||'')}" placeholder="e.g. Chennai, Chengalpattu"></label>
-    <label class="field" style="grid-column:1/-1"><span>Venue address (use {address} in template values)</span><textarea class="input" id="nuAddr" rows="2" placeholder="e.g. Global Gold Foundation Pvt Ltd, Anna Nagar, Chennai">${esc(q.address||'')}</textarea></label></div>
-    <p class="small muted" style="margin:-4px 0 0">Each lead gets the most specific matching sequence: program first, then language, then city (from the lead's City field; “Chennai” also matches “Chennai, Tamil Nadu”). A sequence with nothing set is the fallback for everyone else.</p>
-    <label class="row"><input type="checkbox" id="nuActive" ${q.active?'checked':''}> Sequence is on</label>
-    <label class="row"><input type="checkbox" id="nuAuto" ${q.auto_enroll!==false?'checked':''}> New leads in this program join automatically</label>
-    <label class="row"><input type="checkbox" id="nuStop" ${q.stop_on_reply!==false?'checked':''}> Stop when the lead replies on WhatsApp</label>
-    <label class="row"><input type="checkbox" id="nuEnd" ${q.end_followup!==false?'checked':''}> After the last step, put the lead in today's follow-ups for a call</label>
-    <div><h3 style="margin:6px 0 0">Steps</h3><p class="small muted">Day 0 = within 15 minutes of joining. Days count from when the lead joined. Values can use ${esc(NU_VARS)}.</p><div id="nuSteps">${(q.steps||[]).map((st,i)=>nuStepRow(st,i,q.account_id)).join('')}</div>
-    <button class="btn sm" data-act="nuStepAdd">${ic('plus')}Add step</button></div>
-    <p id="nuErr" class="small prio-hot"></p>
-    <div class="row"><button class="btn primary" data-act="nuSave">Save</button><button class="btn" data-act="closeMd">Cancel</button>${q.id?`<span class="spacer"></span><button class="btn danger" data-act="nuDel" data-id="${q.id}">Delete</button>`:''}</div></div>`);
-  $('#nuAcc')?.addEventListener('change',()=>{nuReadForm();nuModal()});
-  $$('.nuTpl').forEach(x=>x.addEventListener('change',()=>{nuReadForm();nuModal()}));
+// A flow's name: its program ("GAC Chennai"), "Everyone else" for the general one, or its own name for single messages
+function nuLabel(q){
+  if(!q)return '';const c=camp(q.campaign_id);if(!q.auto_enroll||(q.campaign_id&&!c))return q.name;const x=[q.language,q.cities].filter(Boolean).join(', '),s=(c?shortProg(c.name):x?'Any program':'Everyone else')+(x?` · ${x}`:'');
+  return S.nu.seqs.some(o=>o.id!==q.id&&o.auto_enroll&&o.campaign_id===q.campaign_id&&(o.language||'')===(q.language||'')&&(o.cities||'')===(q.cities||''))?`${s} (${q.name})`:s;
 }
+// The message as a customer sees it, with a sample person and the program's own details
+function nuSample(q,st,t,cid){
+  const c=camp(cid||q?.campaign_id),d=cDet(c),line=x=>String(x||'').replace(/\s*\n\s*/g,', '),city=c?String(c.name).split(/\s[-–]\s/).pop().trim():'Chennai';
+  const v={first_name:'Priya',name:'Priya Kumar',city,program:c?.name||'Gold Appraisal Training - Chennai',course:d.course||c?.name||'Gold Appraisal',fee:line(d.fee),duration:line(d.duration),timing:line(d.timing),dates:line(d.dates),
+    venue:line(d.venue),certificate:line(d.cert),payment:line(d.payment),video:vidOf(c),video_note:'',address:line(q?.address||d.venue),company:S.cfg.company,agent:S.me.name,phone:'98765 43210'};
+  const ps=String(st?.params??'').split('|').map(x=>x.trim().replace(/\{(\w+)\}/g,(m,k)=>k in v?v[k]:m));
+  return String(t?.body||'').replace(/\{\{(\d+)\}\}/g,(m,k)=>ps[k-1]||'…');
+}
+const waHtml=s=>esc(String(s||'').replace(/\n[ \t]*\n[\s]*/g,'\n\n').trim()).replace(/\*([^*\n]+)\*/g,'<b>$1</b>').replace(/(https:\/\/[^\s<]+)/g,'<u>$1</u>');
+function auBub(text,o={}){
+  const h=o.type,u=o.url;return `<div class="au-chat"><div class="au-bub">${h==='image'?(u?`<img src="${esc(u)}" alt="Picture sent with the message" loading="lazy">`:`<span class="au-pic">${ic('image')}Picture</span>`):h==='video'?`<span class="au-pic v">${ic('play')}Video</span>`:h?`<span class="au-pic">${ic('file')}${esc(h[0].toUpperCase()+h.slice(1))}</span>`:''}<span class="t">${waHtml(text)}</span></div></div>`;
+}
+// The program a single message belongs to, for its preview: the one that uses it
+const nuCid=q=>q.campaign_id||(S.au.ov?.countdown||[]).find(x=>x.seq===q.id||x.paid_seq===q.id)?.campaign_id||Object.entries(S.cfg.autoMsg?.campStages||{}).find(([c,x])=>camp(c)&&Object.values(x||{}).includes(q.id))?.[0];
+const nuBub=(q,st,cid)=>{const t=nuTpl(st);return t?auBub(nuSample(q,st,t,cid||nuCid(q)),{type:t.header_type,url:st.header_url||t.header_url}):'<p class="small muted">This message has no template yet.</p>'};
+// A picture that can't be loaded shows a quiet box instead of a broken image
+document.addEventListener('error',e=>{const i=e.target;if(i&&i.tagName==='IMG'&&i.closest('.au-bub,.fl-th')){const s=document.createElement('span');s.className='au-pic';s.innerHTML=ic('image')+(i.closest('.fl-th')?'':'Picture');i.replaceWith(s)}},true);
+
+/* ---------- the list ---------- */
+const AU_G=[['enq','When someone enquires','From the first message until a caller takes over'],['call','Around calls','Before, after and instead of a call'],['batch','Before a batch','Timed from the Training calendar'],
+  ['team','For your team','Messages in Team chat, so that nobody is missed'],['back','Behind the scenes','Quiet jobs that keep leads, dates and ads up to date']];
+// Scheduled jobs and the longest normal gap between two runs, in minutes
+const AU_JOB={'dialbook-nurture':10,'dialbook-fb-fetch':45,'training-cal-fetch':75,'program-sync':135,'campaign-autolink':75,'meta-capi':20,'openai-capi':15,'speed-to-lead':20,'batch-countdown':1500,'notnow-reopen':1500,'daily-summary':1500};
+function auLate(j){const o=S.au.ov,x=o?.jobs?.[j];return !!x&&(!x.ok||(AU_JOB[j]&&(new Date(o.at)-new Date(x.at))/6e4>AU_JOB[j]))}
+const auRan=j=>{const x=S.au.ov?.jobs?.[j];return x?fmtTm(x.at):''};
+const hr12=h=>{h=+h||0;return `${h%12||12} ${h<12||h===24?'am':'pm'}`};
+const auHours=()=>`${hr12(cfgGet('nurture.startHour',9))} to ${hr12(cfgGet('nurture.endHour',20))}`;
+const nuFlows=()=>{const rank=q=>(q.active?0:20)+(q.campaign_id?progRank(camp(q.campaign_id)?.name):8);return S.nu.seqs.filter(q=>q.auto_enroll).sort((a,b)=>rank(a)-rank(b)||String(a.created_at).localeCompare(String(b.created_at)))};
+const stName=id=>S.cfg.stages.find(s=>s.id===id)?.name||id;
+// Every message used when a lead moves to this stage: the general one and each program's own
+const stSeqs=sid=>{const am=S.cfg.autoMsg||{};return [...new Set([am.stages?.[sid],...Object.values(am.campStages||{}).map(x=>x?.[sid])].filter(Boolean))].map(nuSeq).filter(Boolean)};
+const listAnd=a=>a.length<2?a.join(''):`${a.slice(0,-1).join(', ')} and ${a[a.length-1]}`;
+const minTxt=m=>{m=+m||0;return m>=60&&m%60===0?`${m/60} hour${m===60?'':'s'}`:m>90?`${Math.floor(m/60)} h ${m%60} min`:`${m} minutes`};
+
+function auRows(){
+  const c=S.cfg,am=c.autoMsg||{},off=am.off||{},ov=S.au.ov||{},n=ov.n||{},seq=ov.seq||{},cd=ov.countdown||[];
+  const N=(k,one,many)=>n[k]===undefined?null:{v:+n[k],u:+n[k]===1?one:many};
+  const sent=qs=>ov.seq?{v:qs.reduce((a,q)=>a+(+seq[q?.name]||0),0),u:'sent'}:null;
+  const flows=nuFlows(),on=flows.filter(q=>q.active&&(q.steps||[]).length),far=Math.max(0,...on.flatMap(q=>q.steps.map(s=>+s.day||0)));
+  const vids=progSort(progList().filter(vidOf).map(p=>p.name)).map(shortProg),aw=c.away||{},sp=c.speedToLead||{},nn=c.notNow||{},bk=c.ai?.backup||{};
+  const missed=nuSeq(am.missed),D=['Sundays','Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays'];
+  const closed=[0,1,2,3,4,5,6].filter(i=>!(aw.days||[1,2,3,4,5,6]).includes(i)).map(i=>D[i]),t12=t=>{const[h,m]=String(t).split(':');return `${+h%12||12}${+m?':'+m:''} ${+h<12?'am':'pm'}`};
+  const closedTxt=`before ${t12(aw.start||'09:30')}, after ${t12(aw.end||'19:00')}${closed.length?`, ${listAnd(closed)}`:''} and holidays`;
+  const cdQ=cd.map(x=>nuSeq(x.seq)).filter(Boolean),pdQ=cd.map(x=>nuSeq(x.paid_seq)).filter(Boolean),cdOn=cdQ.filter(q=>q.active).length,pdOn=pdQ.filter(q=>q.active).length;
+  const next=cd.filter(x=>x.next&&x.active)[0],bt=x=>x?new Date(x+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}):'';
+  const st=(sid,o)=>{const qs=stSeqs(sid);return {id:'stage:'+sid,g:'call',when:`A lead becomes ${stName(sid)}, by a caller or by the customer's own reply`,who:'That lead, at most once a day',n:sent(qs),on:qs.length>0&&off[sid]!==true,sw:1,job:'dialbook-nurture',msg:1,...o}};
+  const extra=c.stages.filter(s=>!['new','won','lost','interested','negotiation'].includes(s.id)),used=extra.filter(s=>stSeqs(s.id).length);
+  const rows=[
+    {id:'chats',g:'enq',ic:'msg',t:'New WhatsApp chats',when:'An unknown number writes to the company WhatsApp',does:'Adds it as a new lead',who:'Every new number',n:N('newchat','lead','leads'),on:c.autoCreateIncoming!==false,sw:1},
+    {id:'assign',g:'enq',ic:'route',t:'Give the lead to a caller',when:'A new lead arrives',does:'Picks a caller by language and your rules, and puts the lead in their list',who:'Every new lead',n:N('new_leads','lead','leads'),on:c.assignment?.enabled!==false},
+    {id:'welcome',g:'enq',ic:'flow',t:'Welcome messages',when:`Right away, then for ${far||7} days`,does:'Sends the batch poster, the payment QR code and reminders, one by one',who:'New leads of each program, until they reply',n:sent(flows),on:on.length>0,state:`${on.length} of ${flows.length} on`,job:'dialbook-nurture',open:'See the boxes'},
+    {id:'video',g:'enq',ic:'video',t:'Training video',when:'About 2 minutes after the first welcome message',does:'Sends the YouTube video about the training, the certificate and the fees',who:vids.length?`New enquiries for ${listAnd(vids)}`:'No program has a video link yet',n:N('video','sent','sent'),on:vids.length>0,job:'dialbook-nurture',msg:1},
+    {id:'city',g:'enq',ic:'flag',t:'Which city?',when:'A WhatsApp chat starts and the program is not clear',does:"Asks which city's training they want. The answer sets the program and starts its welcome messages",who:'New WhatsApp chats, once each',n:N('ask_city','person asked','people asked'),on:c.askProgram?.on!==false,sw:1,msg:1},
+    {id:'screen',g:'enq',ic:'cal',t:'Dates and fee',when:'They have told us their city',does:'Asks if they can attend the next batch and if the fee is OK. Yes to both makes the lead Hot',who:'The same chats, one question at a time',n:N('ask_screen','person asked','people asked'),on:c.askProgram?.on!==false&&c.askProgram?.screening!==false,sw:1,msg:1},
+    {id:'place',g:'enq',ic:'pin',t:'Where do they live?',when:'Someone writes on WhatsApp and their State is empty',does:'Asks for their town and state, and saves the answer on the lead',who:'WhatsApp chats, once each',n:N('ask_place','person asked','people asked'),on:c.askPlace?.on!==false,sw:1,msg:1},
+    {id:'agent',g:'enq',ic:'moon',t:'Assistant after office hours',when:`Someone writes while the office is closed: ${closedTxt}`,does:'Answers from your course details, and leaves a note for the team',who:'Anyone who writes to the company number',n:N('agent','reply','replies'),on:ov.agent?ov.agent.whatsapp_mode==='on'&&ov.agent.enabled!=='false':null,sw:ov.agent&&ov.agent.whatsapp_mode?1:0,hide:!!(S.au.ov&&!ov.agent?.whatsapp_mode)},
+    {id:'away',g:'enq',ic:'clock',t:'Away message',when:'The office is closed and the assistant does not answer',does:'Tells them when you will be back',who:'Anyone who writes, once in 12 hours',n:N('away','sent','sent'),on:!!aw.on,sw:1,msg:1},
+    {id:'again',g:'enq',ic:'leads',t:'Someone enquires again',when:'A number that is already a lead enquires once more',does:'Keeps one lead with its full history, and puts it in Follow-ups to call now. A Lost lead becomes New',who:'The same caller as before',n:N('again','lead','leads'),on:null},
+    {id:'oldc',g:'enq',ic:'reply',t:'Old contacts come back',when:'Someone from the old contact list writes or enquires',does:'Moves them to your leads and gives them to a caller',who:'Old numbers kept only for messages',n:N('oldc','lead','leads'),on:null},
+    {id:'replies',g:'enq',ic:'check',t:'Understands short replies',when:'A customer writes YES, PAY, CALL, LATER or STOP',does:'Moves the lead and tells the caller. After STOP nobody contacts them again',who:'Every WhatsApp reply',n:N('replies','reply','replies'),on:null},
+
+    {id:'missed',g:'call',ic:'phone',t:'Missed-call message',when:'A call to a lead does not connect',does:'Sends “We tried calling you, when is a good time?” on WhatsApp',who:'The person called, once in 2 days',n:sent([missed]),on:!!missed&&off.missed!==true,sw:1,job:'dialbook-nurture',msg:1},
+    {id:'noans',g:'call',ic:'clock',t:'Unanswered calls',when:'A call from the phone app rings out',does:'Saves “No answer” and plans the next call 3 hours later',who:'The caller gets it in Follow-ups',n:N('noanswer','call','calls'),on:null},
+    {id:'back',g:'call',ic:'bell',t:'A lead called and nobody answered',when:'A call from a lead is missed or cut',does:'Puts the lead at the top of Follow-ups: call back now',who:"The lead's caller",n:N('callback','call','calls'),on:null},
+    {id:'unreach',g:'call',ic:'mobile',t:'Not reachable is not Lost',when:'A caller marks a lead Lost because nobody answers',does:'Keeps it in Follow-up, to call again after 7 days',who:'Leads nobody could reach',n:null,on:null},
+    st('interested',{ic:'file',t:'Training details',does:'Sends the venue, fee and timing, and plans a call for tomorrow 11 am'}),
+    st('negotiation',{ic:'qr',t:'Payment details',does:"Sends that city's payment QR code, and plans a call for tomorrow 11 am"}),
+    ...(extra.length?[{id:'stages',g:'call',ic:'cols',t:'Messages for other stages',when:used.length?`A lead moves to ${listAnd(used.map(s=>s.name))}`:'A lead moves to '+listAnd(extra.map(s=>s.name)).replace(/ and /,' or '),does:used.length?'Sends the message you chose for that stage':'Nothing yet. You can choose a message for these stages',who:'That lead, at most once a day',n:used.length?sent(used.flatMap(s=>stSeqs(s.id))):null,on:used.some(s=>off[s.id]!==true),state:used.length?'':'Not used'}]:[]),
+    {id:'speed',g:'call',ic:'bolt',t:'First-call reminder',when:`A new lead is not called within ${minTxt(sp.minutes||30)}`,does:`Reminds the caller in Team chat, and tells the managers ${minTxt(sp.escalateMinutes||90)} later`,who:`Callers, then admins and managers, ${hr12(sp.startHour||9)} to ${hr12(sp.endHour||20)}`,n:n.speed===undefined?null:{v:+n.speed,u:'reminders'},on:sp.enabled!==false,sw:1,job:'speed-to-lead'},
+    {id:'backup',g:'call',ic:'spark',t:'AI backup call',when:`A hot lead is not called within ${minTxt(bk.minutes||30)} of working time`,does:'The AI agent calls them once',who:`Hot leads from WhatsApp, up to ${bk.dailyCap||30} a day`,n:N('backup','call','calls'),on:!!bk.enabled&&c.ai?.enabled!==false,sw:1},
+
+    {id:'countdown',g:'batch',ic:'cal',t:'Batch reminders',when:'7 days, 3 days and 1 day before a batch, at 10:07 am',does:'Reminds them to book their seat before the batch starts',who:'Leads of that city who have not paid',n:sent(cdQ),sub:next?`Next: ${bt(next.next)}, ${next.city}`:'',on:cdOn>0,sw:1,state:cdOn&&cdOn<cdQ.length?`${cdOn} of ${cdQ.length} cities`:'',job:'batch-countdown',msg:1},
+    {id:'paid',g:'batch',ic:'bldg',t:'Reminder for paid students',when:'The day before the batch, at 10:07 am',does:'Sends the venue, the time and what to bring',who:`Converted students${pdQ.length?` in ${listAnd(cd.filter(x=>nuSeq(x.paid_seq)).map(x=>x.city).sort())}`:''}`,n:sent(pdQ),on:pdOn>0,sw:1,state:pdOn&&pdOn<pdQ.length?`${pdOn} of ${pdQ.length} cities`:'',job:'batch-countdown',msg:1},
+    {id:'newbatch',g:'batch',ic:'plus',t:'New batch, waiting leads',when:'You add a batch to the Training calendar',does:'Puts leads who wanted a later batch back in Follow-ups and tells their caller',who:'Leads marked for a later batch',n:N('newbatch','lead','leads'),on:null,job:'training-cal-fetch'},
+    {id:'notnow',g:'batch',ic:'sync',t:'“Not now” leads come back',when:`${nn.days||14} days before their city's next batch, at 9:37 am`,does:'Puts them back in Follow-ups for one more call',who:`Leads lost as “Not interested now”, up to ${nn.cap||15} a day for each caller`,n:N('notnow','lead','leads'),sub:+n.notnow===0?'Next check 9:37 am':'',on:nn.on!==false,sw:1,job:'notnow-reopen'},
+
+    {id:'hot',g:'team',ic:'fire',t:'Hot lead alert',when:'A customer writes YES, PAY or CALL',does:'Sends “🔥 call now” in Team chat',who:"The lead's caller",n:N('hot','alert','alerts'),on:null},
+    {id:'summary',g:'team',ic:'sun',t:'Morning summary',when:'Every day at 9:20 am',does:'Sends each caller their list for the day, and the managers the team numbers',who:'Callers, admins and managers',n:N('summary','message','messages'),sub:+n.summary===0?'Next: 9:20 am':'',on:c.dailySummary?.enabled!==false,sw:1,job:'daily-summary'},
+
+    {id:'fb',g:'back',ic:'fb',t:'Facebook and Instagram leads',when:'Every 15 minutes',does:'Brings in new leads from your lead forms',who:'New form leads',n:N('facebook','lead','leads'),ran:'dialbook-fb-fetch',on:null,job:'dialbook-fb-fetch'},
+    {id:'cal',g:'back',ic:'cal',t:'Training calendar',when:'Every 30 minutes',does:'Copies your batches from Google Calendar',who:'All batches',ran:'training-cal-fetch',on:null,job:'training-cal-fetch'},
+    {id:'sync',g:'back',ic:'sync',t:'Dates in your messages',when:'Every hour',does:"Puts the next batch's dates, venue and poster in the program and its first welcome message",who:'Every program with a batch in the calendar',ran:'program-sync',on:null,job:'program-sync'},
+    {id:'link',g:'back',ic:'target',t:'Find the program',when:'Every 30 minutes, and with every new chat',does:'Works out the program from the ad, the form or what they wrote',who:'Leads without a program',n:N('autolink','lead','leads'),on:null,job:'campaign-autolink'},
+    {id:'pause',g:'back',ic:'pause',t:'Marketing pause',when:'WhatsApp blocks a marketing message',does:'Stops marketing messages to that person for a week. Payment messages still go',who:'Only the people WhatsApp blocks',n:n.paused_now===undefined?null:{v:+n.paused_now,u:'paused now'},on:null},
+    {id:'meta',g:'back',ic:'chart',t:'Results for Meta ads',when:'Every 5 minutes',does:'Tells Meta which leads were reached, qualified or lost, so the ads find better leads',who:'Leads from Facebook, Instagram and WhatsApp ads',ran:'meta-capi',on:null,job:'meta-capi'},
+    {id:'gpt',g:'back',ic:'globe',t:'Results for ChatGPT ads',when:'Every 2 minutes',does:'Tells ChatGPT ads when their page brings an enquiry',who:'Leads from the ChatGPT ads page',ran:'openai-capi',on:null,job:'openai-capi'},
+    {id:'aires',g:'back',ic:'spark',t:'AI call results',when:'Every 10 minutes, 9:30 am to 8 pm',does:"Saves each AI call's recording, summary and outcome on the lead",who:'Leads the AI called',ran:'ai-sync',on:null,job:'ai-sync'}];
+  return rows.filter(r=>!r.hide);
+}
+const auSwitch=(id,on,l)=>`<label class="au-sw" data-act="auNop"><input type="checkbox" role="switch" data-act="auSw" data-id="${esc(id)}" ${on?'checked':''} aria-label="${esc(l)}"><i></i></label>`;
+const auState=r=>r.on===null?'<span class="au-st">Always on</span>':r.sw&&isAdmin()?auSwitch(r.id,r.on,r.t)+(r.state?`<span class="au-s2">${esc(r.state)}</span>`:''):`<span class="au-st ${r.on?'on':'off'}">${esc(r.state||(r.on?'On':'Off'))}</span>`;
+function auNum(r){
+  if(auLate(r.job))return `<span class="au-late">Did not run on time</span>`;
+  const run=r.ran&&auRan(r.ran)?`<small>last run ${auRan(r.ran)}</small>`:'',x=r.n;
+  return x?`<b>${x.v.toLocaleString('en-IN')}</b> <span>${esc(x.u)}</span>${r.sub?`<small>${esc(r.sub)}</small>`:run}`:run?run.replace('<small>last run ','<span>Last run ').replace('</small>','</span>'):'<span>–</span>';
+}
+function auListHTML(){
+  const rows=auRows(),ov=S.au.ov||{},n=ov.n||{},late=rows.filter(r=>r.job&&r.on!==false&&auLate(r.job)),g=S.au.g;
+  const total=Object.values(ov.seq||{}).reduce((a,b)=>a+(+b||0),0)+['ask_city','ask_screen','ask_place','agent','away','video'].reduce((a,k)=>a+(+n[k]||0),0);
+  const onN=rows.filter(r=>r.on!==false).length;
+  const cell=(l,v,x='')=>`<div><span>${l}</span><b>${v}${x}</b></div>`;
+  return `<div class="card au-top">${cell('Right now',late.length?`<i class="au-dot bad"></i>${late.length===1?`“${esc(late[0].t)}” did not run on time`:`${late.length} did not run on time`}`:`<i class="au-dot"></i>Everything is running`)}
+    ${cell('Switched on',`${onN} of ${rows.length}`)}${cell('Messages in the last 7 days',ov.seq?total.toLocaleString('en-IN'):'–')}${cell('Messages go out',auHours(),isAdmin()?'<button class="au-link" data-act="nuHours">Change</button>':'')}</div>
+  <div class="au-gs" role="group" aria-label="Show">${[['','All'],...AU_G.map(x=>[x[0],x[1]])].map(([k,l])=>`<button class="chip-toggle" data-act="auG" data-v="${k}" aria-pressed="${g===k}">${l}</button>`).join('')}</div>
+  <div class="tbl-wrap au-w"><table class="au-t"><thead><tr><th>Automation</th><th>When it happens</th><th>What Dialpro does</th><th>Who gets it</th><th>Last 7 days</th><th>On or off</th></tr></thead>
+  ${AU_G.filter(x=>!g||x[0]===g).map(([k,l,s])=>`<tbody><tr class="au-g"><td colspan="6"><b>${l}</b><span>${s}</span></td></tr>${rows.filter(r=>r.g===k).map(r=>`<tr class="au-r${r.on===false?' is-off':''}" data-act="auOpen" data-id="${esc(r.id)}"><td><div class="au-n"><span class="au-ic">${ic(r.ic)}</span><button type="button" data-act="auOpen" data-id="${esc(r.id)}"><b>${esc(r.t)}</b><small>${r.open||(r.msg?'See the message':'Details')}</small></button></div></td><td data-l="When">${esc(r.when)}</td><td data-l="What">${esc(r.does)}</td><td data-l="Who">${esc(r.who)}</td><td data-l="Last 7 days" class="au-c">${auNum(r)}</td><td class="au-o">${auState(r)}</td></tr>`).join('')}</tbody>`).join('')}</table></div>`;
+}
+V.automations={live:false,mount(){
+  if(!isMgr())return head('Automations','')+'<div class="empty"><h3>Only admins and managers can see this page</h3></div>';
+  return head('Automations','Everything Dialpro does by itself: when it happens, who gets it and what they get.')+`<div class="au-tabs" role="group" aria-label="Automations">${[['all','All automations','cols'],['flow','Lead nurture','flow']].map(([k,l,i])=>`<button class="chip-toggle" data-act="auTab" data-v="${k}" aria-pressed="${S.au.tab===k}">${ic(i)}${l}</button>`).join('')}</div><div id="auBody">${S.au.ov?auBody():loadingHTML}</div>`},
+  async load(){if(!isMgr())return;if(S.au.ov)flAfter();await auLoad();auRender()}};
+const auBody=()=>S.nu.missing?'<div class="empty"><h3>Not installed yet</h3><p>Run supabase/nurture.sql in the Supabase SQL editor and redeploy the whatsapp function.</p></div>':S.au.tab==='flow'?nuTabHTML():auListHTML();
+function auRender(){const b=$('#auBody');if(!b)return;b.innerHTML=auBody();$$('.au-tabs .chip-toggle').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===S.au.tab));flAfter()}
+function auTab(t){S.au.tab=t;if(S.view!=='automations')return go('automations');auRender();window.scrollTo(0,0)}
+
+/* ---------- one automation: how it works, the message itself and its settings ---------- */
+const auField=(k,l,def,o={})=>`<label class="field"><span>${l}</span><input class="input" type="${o.type||'text'}" data-k="${k}" value="${esc(cfgGet(k,def))}" ${o.attr||''}></label>`;
+// A setting written as a sentence: "Remind the caller after [30] minutes"
+const auNumF=(k,before,def,after,min,max)=>`<label class="au-num"><span>${before}</span><input class="input" type="number" data-k="${k}" data-min="${min}" data-max="${max}" min="${min}" max="${max}" value="${esc(cfgGet(k,def))}"><span>${after}</span></label>`;
+const auHrF=(k,before,def,from,to)=>`<label class="au-num"><span>${before}</span><select class="input" data-k="${k}" data-num>${Array.from({length:to-from+1},(_,i)=>i+from).map(h=>opt(h,h===24?'midnight':hr12(h),+cfgGet(k,def))).join('')}</select></label>`;
+const auNote=t=>`<p class="au-how">${t}</p>`;
+const auProgs=()=>progSort(progList().filter(c=>!isOthersCamp(c)).map(c=>c.name)).map(n=>S.campaigns.find(c=>c.name===n));
+// Messages that can be picked for a call or a stage: single messages first, the old batch announcements last
+const nuPick=(sel,blank)=>{const L=S.nu.seqs.filter(q=>!q.auto_enroll),ann=q=>/^(Announcement|Batch countdown|Paid students)/.test(q.name),o=q=>opt(q.id,`${q.name}${q.active?'':' (off)'}`,sel||'');
+  const a=L.filter(q=>!ann(q)),b=L.filter(ann),f=nuFlows();return opt('',blank,sel||'')+a.map(o).join('')+(b.length?`<optgroup label="Batch messages">${b.map(o).join('')}</optgroup>`:'')+(f.length?`<optgroup label="Lead nurture flows">${f.map(q=>opt(q.id,nuLabel(q)+(q.active?'':' (off)'),sel||'')).join('')}</optgroup>`:'')};
+const nuFirst=(q,cid)=>q?nuBub(q,(q.steps||[])[0]||{},cid):'';
+// The message picked in a list, shown under it (folded in the lists with one message for each program)
+const auPv=(q,cid,fold)=>!q?'':fold?`<details class="au-pv"><summary>See the message</summary>${nuFirst(q,cid)}${nuEditBtn(q)}</details>`:`<div class="au-pv">${nuFirst(q,cid)}${nuEditBtn(q)}</div>`;
+const nuEditBtn=q=>q&&isAdmin()?`<button type="button" class="btn sm" data-act="nuMsg" data-id="${q.id}" data-v="0">${ic('edit')}Edit this message</button>`:'';
+
+/* The messages batch_countdown_run sends 7, 3 and 1 days before (supabase/conversion-boost.sql) */
+const AU_CD={gac:[[7,'451c07a4-2ced-41ee-8b9f-0beb64784b37','{first_name}|the Gold Appraisal training in {city} starting {start}'],[3,'1cf2fcbf-69c6-47d7-b1d9-2af50b32905a','{first_name}|{start}|{city}'],[1,'fa3b5e44-4dad-4ece-bc99-1a4251a1e1fa','{first_name}|the {city} batch starting {start}']],
+  gaa:[[7,'cd662146-7322-4924-bc09-dba6061eb614','{first_name}'],[3,'b7249bbf-4d53-4d93-ac76-dd40cf2cfa5a','{first_name}']]};
+const AU_WHO={gac:{7:'Contacted, Follow-up, Interested and Payment pending',3:'Interested and Payment pending',1:'Follow-up, Interested and Payment pending'},gaa:{7:'Contacted, Follow-up, Interested and Payment pending',3:'Follow-up, Interested and Payment pending'}};
+
+function auMore(id){
+  const c=S.cfg,adm=isAdmin(),ov=S.au.ov||{},am=c.autoMsg||{};
+  if(id.startsWith('stage:')||id==='stages'){
+    const sids=id==='stages'?c.stages.filter(s=>!['new','won','lost','interested','negotiation'].includes(s.id)).map(s=>s.id):[id.slice(6)];
+    const row=(sid,cid,name,sel,blank)=>{const q=nuSeq(sel);return `<div class="au-p"><div class="au-p1"><b>${esc(name)}</b>${adm?`<select class="input" data-k="${cid?`autoMsg.campStages.${cid}.${sid}`:`autoMsg.stages.${sid}`}">${nuPick(sel,blank)}</select>`:`<span>${esc(q?q.name:blank)}</span>`}</div>${auPv(q,cid,true)}</div>`};
+    return {how:'Each program can have its own message, for example its own payment QR code. The lead also goes into Follow-ups for tomorrow 11 am, if nothing earlier is planned.',form:adm,
+      html:sids.map(sid=>{const gen=am.stages?.[sid]||'';return `<h3>${sids.length>1?`When a lead moves to “${esc(stName(sid))}”`:'Message for each program'}</h3><div class="au-ps">${auProgs().map(p=>row(sid,p.id,shortProg(p.name),am.campStages?.[p.id]?.[sid],gen?'Same as “Any other program”':'No message')).join('')}${row(sid,'','Any other program',gen,'No message')}</div>`}).join('')};
+  }
+  switch(id){
+    case'chats':return {how:'The lead gets the number, the WhatsApp name and the whole chat. If this is off, such chats are not saved.'};
+    case'again':return {how:'It does not matter whether they use a form, the website or an ad: the same number never becomes two leads. The new enquiry is added to the lead’s history.'};
+    case'oldc':return {how:'Old numbers are kept out of the calling lists until the person shows interest again. Anyone who asked not to be contacted stays blocked.'};
+    case'unreach':return {how:'The lead gets the tag “Unreachable”. The tag goes away as soon as a call connects.'};
+    case'assign':return {how:'Dialpro follows your rules (language first, then program), leaves out callers who are paused, and puts the lead in the caller’s list, due for a call now. If the program becomes clear only later, the lead moves to a caller who speaks that language.',go:['src','Open the rules in Settings']};
+    case'video':{const ps=auProgs(),p=ps.find(vidOf),course=p?cDet(p).course||'Gold Appraisal':'Gold Appraisal';
+      return {how:'If the person wrote on WhatsApp in the last day, the video comes as its own message. Otherwise its link is added to the first welcome message. Each person gets it once.',form:adm,save:'video',
+        html:`<h3>Video link for each program</h3>${adm?'<p class="small muted">Paste a YouTube link to start sending it for a program. Empty the box to stop.</p>':''}<div class="au-ps">${ps.map(x=>`<label class="au-p1"><b>${esc(shortProg(x.name))}</b>${adm?`<input class="input" data-vid="${x.id}" value="${esc(cDet(x).video||'')}" placeholder="https://youtu.be/…">`:`<span>${esc(cDet(x).video||'No video')}</span>`}</label>`).join('')}</div>
+          ${p?`<h3>The message</h3>${auBub(`🎥 *${course} training – full details*\n\nThis video explains the complete training, the certificate and the fees:\n${vidOf(p)}${p.language==='Tamil'?'\n\nபயிற்சி, சான்றிதழ், கட்டணம் பற்றிய முழு விவரங்கள் இந்த வீடியோவில் உள்ளன.':''}\n\nAny questions? Just reply here.`)}`:''}`}}
+    case'city':{const ps=progList().filter(x=>!isOthersCamp(x)).slice().sort((x,y)=>x.name.localeCompare(y.name)).map((x,i)=>{const ct=(x.name.split(/\s[-–]\s/).pop()||x.name).trim();
+        return `${i+1}. ${ct} – ${/audit/i.test(x.name)?'Gold Audit & Appraisal':'Gold Appraisal'}${(x.language||(/mumbai/i.test(ct)?'Hindi':''))?` (${x.language||'Hindi'})`:''}`});
+      return {how:'Asked once, and not while someone on the team is replying in that chat. The list is your active programs in Campaigns.',html:`<h3>The message</h3>${auBub(`Hi Priya, thank you for your interest in our training 🙏\nWhich city's training would you like to join? Please reply with the number:\n\n${ps.join('\n')}`)}`}}
+    case'screen':{const p=auProgs().find(x=>cDet(x).dates)||auProgs()[0],d=cDet(p),ct=p?String(p.name).split(/\s[-–]\s/).pop():'Chennai';
+      return {how:'Asked only in chats that were asked “Which city?”, one question at a time. Yes to both makes the lead Hot, any No makes it Cold, anything else Warm. The dates come from the Training calendar and the fee from Campaigns.',
+        html:`<h3>The two questions</h3>${auBub(`Thank you Priya 🙏\nThe next ${ct} batch is on ${d.dates||'6–9 Jan 2027'}.\nCan you attend these dates? Please reply with the number:\n\n1. Yes\n2. I'll join the next batch\n3. No`)}${auBub(`The course fee is ${String(d.fee||'Rs. 15,000').replace(/\s*\n\s*/g,', ')}.\nIs the fee OK for you? Please reply with the number:\n\n1. Yes\n2. I'd like to discuss it\n3. No`)}`}}
+    case'place':return {how:'Asked once, about 40 seconds after their message, so it comes after the assistant’s answer. The reply fills City and State. A reply that is not a place is left for the team.',html:`<h3>The message</h3>${auBub('Hi Priya, may we know where you live? 🙏\nPlease reply with your town or city and state, for example: *Madurai, Tamil Nadu*')}`};
+    case'agent':return {how:'It answers from the course details in Campaigns and your saved answers, up to 15 times to one person in 12 hours. It stays quiet while someone on the team is replying. The office hours are the ones in “Away message”. If it is off or cannot answer, the away message goes instead.'};
+    case'away':{const w=c.away||{},on=new Set(w.days||[1,2,3,4,5,6]);
+      return {how:'Sent once in 12 hours to the same person, and not while someone on the team is replying. These office hours also decide when the assistant answers.',form:adm,save:'away',
+        html:`<h3>The message</h3>${adm?`<textarea class="input" rows="4" data-k="away.text" aria-label="Away message">${esc(w.text||AWAY_TEXT)}</textarea><p class="small muted">You can use {first_name}, {program} and {company}.</p>`:auBub(w.text||AWAY_TEXT)}
+          <h3>Office hours</h3>${adm?`<div class="grid2">${auField('away.start','Opens','09:30',{type:'time'})}${auField('away.end','Closes','19:00',{type:'time'})}</div><div class="au-days" role="group" aria-label="Working days">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((n,i)=>`<label><input type="checkbox" data-day="${i}" ${on.has(i)?'checked':''}><span>${n}</span></label>`).join('')}</div>
+          <label class="field" style="margin-top:12px"><span>Holidays, one date on each line</span><textarea class="input mono" rows="3" data-k="away.holidays" placeholder="01-01-2027">${esc(w.holidays||'')}</textarea></label>`:`<p>${esc(w.start||'09:30')} to ${esc(w.end||'19:00')}</p>`}`}}
+    case'replies':return {how:'Read the moment they arrive, day and night. Longer messages are left for the team and the assistant.',html:`<div class="tbl-wrap"><table class="au-w2"><thead><tr><th>They write</th><th>Dialpro does</th></tr></thead><tbody>${[['YES, Interested, Reserve my seat','Moves the lead to Interested, marks it Hot, tells the caller to call now'],['PAY, QR code, Payment details','Moves the lead to Payment pending and sends the payment details'],['CALL, Fees, Details','Marks the lead Hot and tells the caller to call now'],['LATER, Next batch, Not now','Tags the lead “Next batch”. It comes back when a new batch is added'],['Not interested, Not needed','Moves the lead to Lost: “Not interested now”'],['STOP, Unsubscribe','Do not contact: no more messages and no more calls']].map(([a,b])=>`<tr><td><b>${a}</b></td><td>${b}</td></tr>`).join('')}</tbody></table></div>`};
+    case'missed':{const q=nuSeq(am.missed);return {how:'Goes out when the caller saves “did not pick up”, “busy” or “switched off”, or when a call from the phone app rings out. Not for a wrong number or “do not call”.',form:adm,
+      html:`<h3>The message</h3>${adm?`<select class="input" data-k="autoMsg.missed" aria-label="Message">${nuPick(am.missed,'No message')}</select>`:''}${auPv(q)}`}}
+    case'noans':return {how:'Between 7 pm and 9 am the next call is planned for 10:30 am. If a later call is already planned, that one stays.'};
+    case'back':return {how:'The lead goes to the top of the caller’s Follow-ups, with the note “Lead called and the call was missed – call back now”.'};
+    case'speed':return {how:'Between these hours only. Leads that came in the evening are counted from the next morning.',form:adm,html:adm?`<h3>Times</h3><div class="au-nums">${auNumF('speedToLead.minutes','Remind the caller after',30,'minutes',5,600)}${auNumF('speedToLead.yesMinutes','Only',15,'minutes if they said yes to the dates and the fee',5,600)}${auNumF('speedToLead.escalateMinutes','Tell the managers after',90,'more minutes',5,600)}${auHrF('speedToLead.startHour','Start at',9,5,23)}${auHrF('speedToLead.endHour','Stop at',20,6,24)}</div>`:''};
+    case'backup':return {how:`For people who wrote YES, PAY or CALL on WhatsApp. Only working time counts, ${hr12(c.ai?.startHour??10)} to ${hr12(c.ai?.endHour??19)}, and it never calls in the first half hour. 300 minutes = 5 hours.`,form:adm,html:adm?`<h3>Limits</h3><div class="au-nums">${auNumF('ai.backup.minutes','Wait',30,'minutes for a caller',5,600)}${auNumF('ai.backup.dailyCap','At most',30,'AI backup calls a day',1,200)}</div>`:'',go:['ai','AI calling settings']};
+    case'countdown':{const cd=ov.countdown||[],dt=x=>x?new Date(x+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}):'',tab=k=>{const x=cd.find(y=>y.kind===k&&y.batch)||cd.find(y=>y.kind===k);if(!x)return '';const s=x.batch?dt(x.batch)+' '+String(x.batch).slice(0,4):'6 Jan 2027';
+        return `<h3>${k==='gac'?'Gold Appraisal':'Gold Audit and Appraisal'}: the messages</h3>${AU_CD[k].map(([d,t,p])=>{const tp=S.wa.templates.find(y=>y.id===t);return tp?`<div class="au-cd"><b>${d===1?'1 day before':`${d} days before`}</b><span class="small muted">To ${AU_WHO[k][d]}</span>${auBub(nuSample(null,{params:p.replace(/\{city\}/g,x.city).replace(/\{start\}/g,s)},tp),{type:tp.header_type,url:tp.header_url})}</div>`:''}).join('')}`};
+      return {how:'Leads who enquired in the last 90 days. Anyone who got another WhatsApp from you in the last 20 hours is left out.',html:`<h3>Cities</h3><div class="au-ps">${cd.map(x=>{const q=nuSeq(x.seq);return q?`<div class="au-p1"><b>${esc((x.kind==='gaa'?'GAA ':'GAC ')+x.city)}</b><span class="grow small muted">${x.batch?`Batch on ${dt(x.batch)}${x.next?`, next reminder ${dt(x.next)}`:', all reminders sent'}`:'No batch in the calendar'}</span>${adm?auSwitch('seq:'+q.id,q.active,'Batch reminders for '+x.city):`<span class="au-st ${q.active?'on':'off'}">${q.active?'On':'Off'}</span>`}</div>`:''}).join('')}</div>${tab('gac')}${tab('gaa')}`}}
+    case'paid':{const cd=(ov.countdown||[]).filter(x=>nuSeq(x.paid_seq)),x=cd[0],q=x&&nuSeq(x.paid_seq);return {how:'For students marked Converted since the last batch in that city.',html:`<h3>Cities</h3><div class="au-ps">${cd.map(y=>{const s=nuSeq(y.paid_seq);return `<div class="au-p1"><b>GAC ${esc(y.city)}</b><span class="grow"></span>${adm?auSwitch('seq:'+s.id,s.active,'Reminder for paid students in '+y.city):`<span class="au-st ${s.active?'on':'off'}">${s.active?'On':'Off'}</span>`}</div>`}).join('')}</div>${q?`<h3>The message</h3>${nuFirst(q,x.campaign_id)}${nuEditBtn(q)}`:''}`}}
+    case'newbatch':return {how:'It looks for leads tagged “Next batch”, and leads lost because the dates did not suit them in the last 180 days. They go back to Follow-ups and their caller is told in Team chat.'};
+    case'notnow':return {how:'Each lead comes back with a note that names the batch. If their caller has left, the lead goes to someone else.',form:adm,html:adm?`<h3>Limits</h3><div class="au-nums">${auNumF('notNow.days','Bring them back',14,'days before the next batch',4,60)}${auNumF('notNow.cap','At most',15,'leads a day for each caller',1,200)}${auNumF('notNow.gap','The same person again only after',60,'days',7,365)}${auNumF('notNow.age','Only people lost in the last',180,'days',14,730)}</div>`:''};
+    case'hot':return {how:`Sent at once, at most once in 2 hours for the same lead.${c.ai?.backup?.enabled?' If nobody calls in time, the AI backup call takes over.':''}`};
+    case'summary':return {how:'Each caller sees payment pending, interested, due and overdue leads, and whom to call first. Admins and managers get one line for each caller.'};
+    case'fb':return {how:'Leads come in with their answers, the ad and the form name. You choose the pages and forms in Settings.',go:['src','Lead sources in Settings']};
+    case'cal':return {how:'A new batch in the calendar shows here within half an hour, and starts the reminders for it.',nav:['training','Open the Training calendar']};
+    case'sync':return {how:'When a batch starts, the messages move on to the next batch by themselves. The poster is the one you add to the batch in the Training calendar.',nav:['training','Open the Training calendar']};
+    case'link':return {how:'It never changes a program that someone on the team has set.'};
+    case'pause':return {how:`WhatsApp limits how many marketing messages a person gets from all businesses together. Sending again right away is blocked most of the time, so Dialpro waits a week, or until the person writes to you.`};
+    case'meta':return {how:'Reached, qualified (can attend the dates and the fee is OK), converted and lost. Only the result is sent, never your notes.'};
+    case'gpt':return {how:'It counts enquiries, so you can see in ChatGPT ads which ad worked.'};
+    case'aires':return {how:'The result moves the lead just like a caller’s outcome does.',nav:['ai','Open AI calling']};
+  }
+  return {how:''};
+}
+// Window style, with the focus on the window itself and not on its first box
+function auWin(...c){const w=$('#md .modal');w.classList.add('au-m',...c);w.tabIndex=-1;w.scrollTop=0;setTimeout(()=>{if($('#md .modal')===w)w.focus({preventScroll:true})},45)}
+function auOpen(id){
+  if(id==='welcome')return auTab('flow');
+  const r=auRows().find(x=>x.id===id);if(!r)return;S.au.open=id;const m=auMore(id),g=AU_G.find(x=>x[0]===r.g)[1];
+  modal(`<div class="au-dh"><span class="au-ic">${ic(r.ic)}</span><div class="grow"><h2>${esc(r.t)}</h2><p>${g}</p></div><div class="au-o">${auState(r)}</div></div>
+    <dl class="au-f"><div><dt>When</dt><dd>${esc(r.when)}</dd></div><div><dt>Who gets it</dt><dd>${esc(r.who)}</dd></div><div><dt>Last 7 days</dt><dd class="au-c">${auNum(r)}</dd></div></dl>
+    <p class="au-do">${esc(r.does)}.</p>${m.how?auNote(m.how):''}
+    ${m.form?`<form id="auForm" data-id="${esc(id)}" data-save="${m.save||''}">${m.html||''}<div class="row au-end"><button class="btn primary">Save</button><button type="button" class="btn" data-act="closeMd">Cancel</button></div></form>`:(m.html||'')+`<div class="row au-end">${m.go?`<button class="btn" data-act="auGo" data-v="${m.go[0]}">${m.go[1]}</button>`:''}${m.nav?`<button class="btn" data-act="nav" data-v="${m.nav[0]}">${m.nav[1]}</button>`:''}<button class="btn" data-act="closeMd">Close</button></div>`}
+    ${m.form&&m.go?`<button class="au-link" data-act="auGo" data-v="${m.go[0]}">${m.go[1]}</button>`:''}`);
+  auWin();
+}
+// The switch of one automation. Messages that were chosen stay chosen while it is off.
+async function auSet(id,on){
+  const r=auRows().find(x=>x.id===id),am=S.cfg.autoMsg||{},say=t=>toast(`${t} ${on?'is on':'is off'}`);
+  if(id.startsWith('flow:'))return nuFlowSet(id.slice(5),on);
+  if(id.startsWith('seq:')){const q=nuSeq(id.slice(4)),cd=(S.au.ov?.countdown||[]).find(x=>x.seq===q.id);if(!cd)return nuFlowSet(q.id,on);await nuActive([q.id],on);return toast(`Batch reminders for ${cd.city} ${on?'are on':'are off'}`)}
+  if(id==='missed'||id.startsWith('stage:')){const k=id==='missed'?'missed':id.slice(6),has=k==='missed'?!!nuSeq(am.missed):stSeqs(k).length;
+    if(on&&!has){auRender();auOpen(id);return toast('Choose a message first, then switch it on.')}
+    await cfgPatch(d=>{const a=d.autoMsg=d.autoMsg||{missed:'',stages:{}};a.off={...(a.off||{})};if(on)delete a.off[k];else a.off[k]=true});return say(r.t)}
+  if(id==='countdown'||id==='paid'){const key=id==='paid'?'paid_seq':'seq',ids=(S.au.ov?.countdown||[]).map(x=>x[key]).filter(nuSeq);await nuActive(ids,on);return say(r.t)}
+  if(id==='agent'){const {data}=await R(sb.from('support_agent_config').update({value:on?'on':'off'}).eq('key','whatsapp_mode').select('key'));if(!data?.length)throw new Error('Could not change the assistant.');S.au.ov.agent.whatsapp_mode=on?'on':'off';return say(r.t)}
+  const P={chats:'autoCreateIncoming',city:'askProgram.on',screen:'askProgram.screening',place:'askPlace.on',away:'away.on',speed:'speedToLead.enabled',backup:'ai.backup.enabled',notnow:'notNow.on',summary:'dailySummary.enabled'}[id];if(!P)return;
+  if(id==='screen'&&on&&S.cfg.askProgram?.on===false){auRender();return toast('Switch on “Which city?” first: these questions follow its answer.')}
+  if(id==='backup'&&on&&S.cfg.ai?.enabled===false){auRender();return toast('AI calling is switched off in Settings → AI calling. Switch it on there first.')}
+  if(id==='away'&&on&&!String(S.cfg.away?.text||'').trim())return cfgPatch(d=>{d.away={text:AWAY_TEXT,start:'09:30',end:'19:00',days:[1,2,3,4,5,6],holidays:'',...(d.away||{}),on:true};if(!String(d.away.text||'').trim())d.away.text=AWAY_TEXT}).then(()=>say(r.t));
+  await cfgPatch(d=>cfgPut(d,P,on));say(r.t);
+}
+async function nuActive(ids,on){if(!ids.length)return;await R(sb.from('nurture_sequences').update({active:on}).in('id',ids));S.nu.seqs.forEach(q=>{if(ids.includes(q.id))q.active=on})}
+async function auSave(f){
+  const btn=f.querySelector('.btn.primary');btn.disabled=true;
+  try{
+    if(f.dataset.save==='video'){
+      const ch=[...f.querySelectorAll('[data-vid]')].map(i=>({c:camp(i.dataset.vid),v:i.value.trim()})).filter(x=>x.c&&x.v!==String(cDet(x.c).video||'').trim());
+      if(ch.some(x=>x.v&&!/^https:\/\/\S+$/i.test(x.v)))return toast('The link must start with https://, for example https://youtu.be/…');
+      for(const x of ch){const {data}=await R(sb.from('campaigns').select('details').eq('id',x.c.id).maybeSingle()),d={...(data?.details||{})};if(x.v)d.video=x.v;else delete d.video;await R(sb.from('campaigns').update({details:d}).eq('id',x.c.id));x.c.details=d}
+    }else{
+      const vals=[...f.querySelectorAll('[data-k]')].map(i=>[i.dataset.k,i.type==='number'?Math.min(+i.dataset.max,Math.max(+i.dataset.min,Math.round(+i.value)||+i.dataset.min)):i.type==='checkbox'?i.checked:'num' in i.dataset?+i.value:i.value]),get=k=>vals.find(x=>x[0]===k)?.[1];
+      if(f.dataset.save==='away'){const days=[...f.querySelectorAll('[data-day]')].filter(x=>x.checked).map(x=>+x.dataset.day);
+        if(!String(get('away.text')).trim())return toast('Write the away message first.');if(!days.length)return toast('Tick at least one working day.');if(String(get('away.end'))<=String(get('away.start')))return toast('“Closes” must be later than “Opens”. For 6 pm pick 06:00 PM.');
+        vals.push(['away.days',days])}
+      for(const [x,y] of [['speedToLead.startHour','speedToLead.endHour'],['nurture.startHour','nurture.endHour']])if(get(y)!==undefined&&get(y)<=get(x))return toast('The end must be later than the start.');
+      await cfgPatch(d=>vals.forEach(([k,v])=>cfgPut(d,k,v)));
+    }
+    closeModal();toast('Saved');auRender();
+  }finally{btn.disabled=false}
+}
+document.addEventListener('submit',e=>{if(e.target.id==='auForm'){e.preventDefault();auSave(e.target).catch(fail)}});
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,id=t.dataset.id,v=t.dataset.v;
+  if(!a.startsWith('au'))return;
+  try{switch(a){
+    case'auTab':auTab(v);break;
+    case'auG':S.au.g=v;auRender();break;
+    case'auOpen':auOpen(id);break;
+    case'auGo':closeModal();S.setTab=v;go('settings');break;
+    case'auSw':{const on=t.checked;t.disabled=true;try{await auSet(id,on);const keep=$('#md .au-m');auRender();if(keep){const x=keep.querySelector('.au-dh .au-o'),r=auRows().find(y=>y.id===S.au.open);if(x&&r)x.innerHTML=auState(r)}}catch(err){t.checked=!on;fail(err)}finally{t.disabled=false}break}
+  }}catch(err){fail(err)}
+});
+
+/* ---------- LEAD NURTURE: each program's welcome messages as connected boxes ---------- */
+const flWhen=(st,i,steps)=>{const d=+st.day||0;return i>0&&d===(+steps[i-1].day||0)?'1 hour later':d===0?'Right away':d===1?'Next day':`After ${d} days`};
+// The first message of a program's flow: city, dates, venue and poster are filled in from the Training calendar every hour (program_sync)
+const nuSynced=(q,i)=>{if(i!==0||!q?.auto_enroll||!q.campaign_id)return false;const st=(q.steps||[])[0],d=cDet(camp(q.campaign_id)).dates;return !!d&&/_batch_announce$/.test(nuTpl(st)?.name||'')&&String(st.params||'').split('|')[2]===d};
+const nuSelQ=()=>{const f=nuFlows();return f.find(q=>q.id===S.nu.sel)||f[0]};
+function flThumb(st,t){
+  if(!t?.header_type)return '';if(t.header_type!=='image')return `<span class="fl-th v">${ic(t.header_type==='video'?'play':'file')}</span>`;
+  const u=st.header_url||t.header_url||'';return `<span class="fl-th${/^payment|_qr/i.test(t.name)?' qr':''}">${u?`<img src="${esc(u)}" alt="" loading="lazy">`:ic('image')}</span>`;
+}
+function flStat(q,i){
+  const r=S.nu.rep[q.id];if(!r)return '<span class="muted">…</span>';const x=r.find(y=>y.step===i+1);if(!x||!+x.sent)return '<span>Not sent yet</span>';
+  return `<span><b>${(+x.sent).toLocaleString('en-IN')}</b> sent</span><span><b>${Math.round(100*x.read/x.sent)}%</b> read</span>${+x.failed?`<span class="bad"><b>${(+x.failed).toLocaleString('en-IN')}</b> not delivered</span>`:''}`;
+}
+function nuCanvas(q){
+  const steps=q.steps||[],c=camp(q.campaign_id),w=S.au.ov?.flows?.[q.id]?.wait||{},vid=c?vidOf(c):'',adm=isAdmin(),only=[q.language&&`${q.language} leads`,q.cities&&`from ${q.cities}`].filter(Boolean).join(' ');
+  const add=i=>adm&&!(i===0&&nuSynced(q,0))?` data-add="${i}"`:'';
+  const N=[`<div class="fl-n start"><span class="fl-top"><span class="fl-w">Start</span></span><span class="fl-big">${ic('leads')}</span><b>New enquiry</b><span class="fl-x">${c?`Someone asks about ${esc(c.name)}, on WhatsApp, a form, an ad or a call`:'Someone asks, and the program is not known yet or has no messages of its own'}${only?`. Only ${esc(only)}`:''}</span></div>`];
+  steps.forEach((st,i)=>{
+    const t=nuTpl(st),n=+w[i]||0,txt=t?nuSample(q,st,t,nuCid(q)).replace(/\*/g,'').replace(/\s+/g,' ').trim():'Pick the message to send here';
+    N.push(`<button type="button" class="fl-n${t?'':' todo'}${t?.header_type?' pic':''}" data-act="nuMsg" data-id="${q.id}" data-v="${i}"${add(i)}><span class="fl-top"><span class="fl-w">${flWhen(st,i,steps)}</span>${n?`<span class="fl-q" title="People who get this message next">${n} waiting</span>`:''}</span>${flThumb(st,t)}<b>${esc(tplNice(t,st))}</b><span class="fl-x">${esc(txt)}</span><span class="fl-st" data-i="${i}">${flStat(q,i)}</span></button>`);
+    if(i===0&&vid&&q.auto_enroll)N.push(`<button type="button" class="fl-n vid pic" data-act="auOpen" data-id="video"><span class="fl-top"><span class="fl-w">2 minutes later</span></span><span class="fl-th v">${ic('play')}</span><b>Training video</b><span class="fl-x">The YouTube video, if they wrote on WhatsApp in the last day. If not, its link is in the first message</span></button>`);
+  });
+  if(!steps.length&&adm)N.push(`<button type="button" class="fl-n todo" data-act="nuAdd" data-id="${q.id}" data-v="0"><span class="fl-big">${ic('plus')}</span><b>Add the first message</b><span class="fl-x">Pick an approved WhatsApp message and the day it goes out</span></button>`);
+  if(steps.length)N.push(`<div class="fl-n end"${add(steps.length)}><span class="fl-top"><span class="fl-w">After the last message</span></span><span class="fl-big">${ic('phone')}</span><b>${q.end_followup!==false?'The caller follows up':'The flow ends'}</b><span class="fl-x">${q.end_followup!==false?"Still no reply? The lead goes into their caller's Follow-ups for a call the same day":'Nothing more is sent'}</span></div>`);
+  return `<div class="fl-cv${adm?' can':''}"><svg class="fl-svg" aria-hidden="true"></svg><div class="fl-g">${N.join('')}</div></div>`;
+}
+function nuTabHTML(){
+  const flows=nuFlows(),q=nuSelQ(),adm=isAdmin(),ov=S.au.ov||{},fl=q&&ov.flows?.[q.id]||{},w=q&&S.nu.wait[q.id],c=q&&camp(q.campaign_id);if(q)S.nu.sel=q.id;
+  const others=S.nu.seqs.filter(x=>!x.auto_enroll),cds=new Set((ov.countdown||[]).map(x=>x.seq)),ann=others.filter(x=>cds.has(x.id)||/^(Announcement|Batch countdown)/.test(x.name)),ord=x=>{const u=nuUses(x.id)[0];return u?u.o*100+(u.p??50):9e3},sing=others.filter(x=>!ann.includes(x)).sort((a,b)=>ord(a)-ord(b)||a.name.localeCompare(b.name));
+  const act=x=>`<div class="row" style="gap:6px;flex-wrap:nowrap">${adm&&!ann.includes(x)?`<button class="btn sm" data-act="nuMsg" data-id="${x.id}" data-v="0">${ic('edit')}Edit</button>`:''}<button class="btn sm" data-act="nuMore" data-id="${x.id}" aria-label="More for ${esc(x.name)}">${ic('more')}</button></div>`;
+  const uses=x=>{const g={};nuUses(x.id).forEach(u=>(g[u.w]=g[u.w]||[]).push(u.t));return Object.entries(g).map(([w,l])=>l[0]?`${w}: ${listAnd(l)}`:w).join('. ')||(/^Announcement/.test(x.name)?'Sent by hand from the Training calendar':'By hand, from a lead')};
+  const row=x=>{const st=(x.steps||[])[0],t=nuTpl(st);return `<tr${x.active?'':' class="is-off"'}><td><b>${esc(x.name)}</b></td><td data-l="Message">${esc(cds.has(x.id)?'Changes by itself before each batch':st?tplNice(t,st):'No message yet')}${(x.steps||[]).length>1?` <span class="muted">and ${x.steps.length-1} more</span>`:''}</td><td data-l="Sent when">${esc(uses(x))}</td><td data-l="Last 7 days" class="au-c">${ov.seq?`<b>${(+ov.seq[x.name]||0).toLocaleString('en-IN')}</b> <span>sent</span>`:'–'}</td><td class="au-o">${adm?auSwitch('seq:'+x.id,x.active,x.name):`<span class="au-st ${x.active?'on':'off'}">${x.active?'On':'Off'}</span>`}</td><td>${act(x)}</td></tr>`};
+  const table=list=>`<div class="tbl-wrap au-w"><table class="au-t au-t2"><thead><tr><th>Name</th><th>Message</th><th>Sent when</th><th>Last 7 days</th><th>On or off</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`;
+  return `<div class="fl-chips" role="group" aria-label="Flow">${flows.map(x=>`<button class="chip-toggle" data-act="nuSel" data-id="${x.id}" aria-pressed="${q&&x.id===q.id}"><i class="${x.active?'':'off'}"></i>${esc(nuLabel(x))}${x.active?'':' (off)'}</button>`).join('')}${adm?`<button class="chip-toggle add" data-act="nuFlow">${ic('plus')}New flow</button>`:''}</div>
+  ${q?`<div class="card fl-card"><div class="fl-h"><div class="grow"><h2>${esc(c?c.name:nuLabel(q))}</h2><p class="muted">${(q.steps||[]).length===1?'1 message.':`${(q.steps||[]).length||'No'} messages${(q.steps||[]).length?`, one by one${q.stop_on_reply!==false?', until they reply':''}`:' yet'}.`} <b>${(+fl.active||0).toLocaleString('en-IN')}</b> people in it now, ${(+fl.ended||0).toLocaleString('en-IN')} finished or stopped.</p></div>
+      <div class="row fl-act">${adm?`<span class="fl-on">${q.active?'On':'Off'}${auSwitch('flow:'+q.id,q.active,'Flow for '+nuLabel(q))}</span>`:`<span class="au-st ${q.active?'on':'off'}">${q.active?'On':'Off'}</span>`}<button class="btn sm" data-act="waReport" data-id="${q.id}">${ic('chart')}Report</button>${adm?`<button class="btn sm" data-act="nuFlow" data-id="${q.id}">${ic('gear')}Flow settings</button><button class="btn sm" data-act="nuMore" data-id="${q.id}">${ic('more')}More</button>`:''}</div></div>
+    ${w?`<p class="fl-wait">${ic('clock')}<span>Contact list: <b>${(+w.waiting).toLocaleString('en-IN')}</b> numbers are waiting, the next batch goes ${esc(fmtDT(w.next_at))}.</span>${adm?`<button class="btn sm" data-act="nuCBCancel" data-id="${q.id}">Cancel waiting</button>`:''}</p>`:''}
+    ${nuCanvas(q)}
+    <div class="fl-notes"><div>${ic('stop')}<p><b>What stops it</b>${q.stop_on_reply!==false?'They reply on WhatsApp, or the':'The'} lead becomes Converted or Lost, or asks not to be contacted. ${q.stop_on_reply!==false?'Then their caller takes over.':''}</p></div>
+      <div>${ic('pause')}<p><b>If WhatsApp blocks a message</b>Marketing messages to that person wait for a week. Payment messages still go.</p></div>
+      <div>${ic('clock')}<p><b>Sent from ${auHours()}</b>Anything due later goes out the next morning.${adm?`<span class="row" style="gap:12px;margin-top:4px"><button class="au-link" data-act="nuHours">Change hours</button><button class="au-link" data-act="nuRun">Send due messages now</button></span><span id="nuMsg" class="small muted"></span>`:''}</p></div></div></div>`:'<div class="empty"><h3>No flows yet</h3><p>Make one for a program, and every new lead of that program gets its messages.</p></div>'}
+  <div class="au-sec"><div class="grow"><h2>Single messages</h2><p class="muted">One message each, sent by the automations in the list, or by hand.</p></div>${adm?`<button class="btn sm" data-act="nuFlow" data-v="single">${ic('plus')}New message</button>`:''}</div>
+  ${sing.length?table(sing):'<div class="empty"><p>No single messages yet.</p></div>'}
+  ${ann.length?`<details class="au-old"><summary>Batch reminders and announcements (${ann.length})</summary>${table(ann)}</details>`:''}`;
+}
+// Where a flow or single message is used, so it is not removed while something needs it
+function nuUses(id){
+  // w = when it is sent, t = for which program or city, o and p = its place in the table
+  const am=S.cfg.autoMsg||{},u=[],P=auProgs();if(am.missed===id)u.push({w:'A call does not connect',t:'',o:0});
+  S.cfg.stages.forEach((s,i)=>{const w=`Lead becomes ${s.name}`;P.forEach((c,p)=>{if(am.campStages?.[c.id]?.[s.id]===id)u.push({w,t:shortProg(c.name),o:1+i,p})});if(am.stages?.[s.id]===id)u.push({w,t:'any program',o:1+i})});
+  (S.au.ov?.countdown||[]).forEach((x,p)=>{if(x.seq===id)u.push({w:'7, 3 and 1 days before a batch',t:x.city,sys:1,o:40,p});if(x.paid_seq===id)u.push({w:'The day before the batch',t:x.city,sys:1,o:30,p})});return u;
+}
+
+/* ---------- the lines between the boxes ---------- */
+function flDraw(){
+  const cv=$('.fl-cv'),svg=cv&&cv.querySelector('.fl-svg');if(!svg)return;const o=cv.getBoundingClientRect(),ns=[...cv.querySelectorAll('.fl-n')];if(!o.width)return;
+  const P=ns.map(n=>{const r=n.getBoundingClientRect();return{x:r.left-o.left,y:r.top-o.top,w:r.width,h:r.height}}),one=P.length>1&&P.every(p=>Math.abs(p.x-P[0].x)<3),PY=26,G=21,r=11;
+  let d='',adds='';
+  for(let i=1;i<ns.length;i++){
+    const a=P[i-1],b=P[i];let mx,my,p;
+    if(one){mx=a.x+a.w/2;const y1=a.y+a.h+5,y2=b.y-8;p=`M${mx} ${y1}V${y2}`;my=(y1+y2)/2-1}
+    else if(Math.abs(a.y-b.y)<6){const x1=a.x+a.w+5,x2=b.x-8;my=a.y+PY;p=`M${x1} ${my}H${x2}`;mx=(x1+x2)/2-1}
+    else{const y1=a.y+PY,y2=b.y+PY,xr=a.x+a.w+G,xl=b.x-G;my=(a.y+a.h+b.y)/2;mx=(xr+xl)/2;
+      p=`M${a.x+a.w+5} ${y1}H${xr-r}Q${xr} ${y1} ${xr} ${y1+r}V${my-r}Q${xr} ${my} ${xr-r} ${my}H${xl+r}Q${xl} ${my} ${xl} ${my+r}V${y2-r}Q${xl} ${y2} ${xl+r} ${y2}H${b.x-8}`}
+    d+=`<path d="${p}" marker-end="url(#flA)"/>`;
+    if(ns[i].dataset.add!==undefined)adds+=`<button type="button" class="fl-add" data-act="nuAdd" data-id="${S.nu.sel}" data-v="${ns[i].dataset.add}" style="left:${mx}px;top:${my}px" aria-label="Add a message here" title="Add a message here">${ic('plus')}</button>`;
+  }
+  svg.setAttribute('viewBox',`0 0 ${o.width} ${o.height}`);svg.innerHTML=`<defs><marker id="flA" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M1 1l5.5 3L1 7z"/></marker></defs>${d}`;
+  cv.classList.toggle('one',one);cv.querySelectorAll('.fl-add').forEach(x=>x.remove());cv.insertAdjacentHTML('beforeend',adds);
+}
+let flRO,flRaf;const flSoon=()=>{cancelAnimationFrame(flRaf);flRaf=requestAnimationFrame(flDraw)};
+addEventListener('resize',flSoon);
+// After the tab is drawn: lines, then the numbers of each message (they take a second)
+function flAfter(){
+  const g=$('.fl-g');if(!g)return;flDraw();if(flRO)flRO.disconnect();if(window.ResizeObserver){flRO=new ResizeObserver(flSoon);flRO.observe(g)}
+  const q=nuSelQ();if(!q||now()-(S.nu.repAt[q.id]||0)<12e4)return;S.nu.repAt[q.id]=now();
+  sb.rpc('wa_sequence_report',{p_seq:q.id}).then(({data,error})=>{S.nu.rep[q.id]=error?[]:data||[];if(S.nu.sel===q.id)$$('.fl-st').forEach(x=>{x.innerHTML=flStat(q,+x.dataset.i)})}).catch(()=>{});
+}
+
+/* ---------- one message: when, which, its values and its picture, with a live preview ---------- */
+const NU_CHIP=[['first_name','First name'],['city','City'],['program','Program'],['address','Venue'],['dates','Batch dates'],['fee','Fee'],['video','Video link'],['agent','Caller']];
+// "Venue: {{2}}" → "Venue"; "Hi {{1}}" → "Name"
+function slotName(body,n){
+  const b=String(body||''),i=b.indexOf(`{{${n}}}`),pre=i<0?'':b.slice(0,i).split('\n').pop().replace(/[*_]/g,'');
+  if(/(^|\s)(hi|hello|dear|namaste|வணக்கம்|నమస్తే|नमस्ते)[\s,]*$/i.test(pre))return 'Name';const m=pre.match(/([A-Za-z][A-Za-z ]{1,22}?)\s*[:–-]\s*$/);if(m)return m[1].trim();
+  const w=pre.replace(/[^\p{L}\p{M} ]/gu,' ').trim().split(/\s+/).slice(-3).join(' ');return w?`After “${w}”`:`Value ${n}`;
+}
+function nuMsgOpen(id,i,at){
+  const q=nuSeq(id);if(!q)return;const steps=q.steps||[],prev=steps[at-1],next=steps[at];
+  const st=i>=0?clone(steps[i]||{day:0,params:'{first_name}'}):{day:at<1?0:next?Math.floor(((+prev.day||0)+(+next.day||0))/2):(+prev.day||0)+2,params:'{first_name}',template_id:''};
+  S.nu.ed={id,i:i>=0&&steps[i]?i:-1,at:at||0,st,base:JSON.stringify(steps.map(s=>[+s.day||0,s.template_id||'']))};nuMsgDraw();
+}
+function nuMsgDraw(){
+  const E=S.nu.ed,q=nuSeq(E.id),st=E.st,t=nuTpl(st),adm=isAdmin(),steps=q.steps||[],syn=E.i===0&&nuSynced(q,0)&&st.template_id===steps[0].template_id,flow=q.auto_enroll||steps.length>1;
+  const used=new Set(S.nu.seqs.flatMap(x=>(x.steps||[]).map(s=>s.template_id))),ok=S.wa.templates.filter(x=>x.account_id===(q.account_id||x.account_id)&&!tplOff(x)&&(!x.unsupported||x.id===st.template_id));
+  const o=x=>opt(x.id,`${tplNice(x)}  ·  ${x.name}`,st.template_id||''),by=(a,b)=>tplNice(a).localeCompare(tplNice(b)),n=+t?.params||0,ps=String(st.params??'').split('|').map(x=>x.trim());
+  const rep=E.i>=0&&(S.nu.rep[q.id]||[]).find(x=>x.step===E.i+1),pay=t&&t.category!=='MARKETING';
+  const facts=syn?String(steps[0].params||'').replace('{video_note}','').split('|').slice(1).map((v,k)=>`<div><dt>${['City','Dates','Venue'][k]||'Value'}</dt><dd>${esc(v)}</dd></div>`).join(''):'';
+  modal(`<div class="au-dh"><span class="au-ic">${ic('msg')}</span><div class="grow"><h2>${E.i<0?'New message':esc(tplNice(t,st))}</h2><p>${esc(nuLabel(q))}${flow&&E.i>=0?` · message ${E.i+1} of ${steps.length}`:''}</p></div></div>
+  <div class="mu"><form id="muForm" class="mu-f">
+    ${!adm?`<p class="au-how">Only admins can change messages.</p>`:`
+    ${syn?`<div class="au-auto">${ic('cal')}<p><b>Filled in automatically</b>City, dates, venue and poster come from the Training calendar and are checked every hour. This message always goes first, right away.</p></div><dl class="au-f one">${facts}</dl>`
+      :flow?`<label class="field"><span>Send it</span><span class="mu-day"><input class="input" type="number" id="muDay" min="0" max="365" value="${esc(st.day??0)}"><span id="muDayT"></span></span></label>`:''}
+    <label class="field"><span>Message</span><select class="input" id="muTpl">${opt('','Choose a message',st.template_id||'')}<optgroup label="Already in your flows">${ok.filter(x=>used.has(x.id)).sort(by).map(o).join('')}</optgroup><optgroup label="All other approved messages">${ok.filter(x=>!used.has(x.id)).sort(by).map(o).join('')}</optgroup></select></label>
+    ${n&&!syn?`<div class="mu-v"><span class="mu-l">What goes in the message</span>${Array.from({length:n},(_,k)=>`<label><span>${esc(slotName(t.body,k+1))}</span><input class="input muP" value="${esc(ps[k]??'')}"></label>`).join('')}<div class="mu-c">${NU_CHIP.map(([k,l])=>`<button type="button" class="chip-toggle" data-act="nuVar" data-v="${k}">${l}</button>`).join('')}</div><p class="small muted">Click a box, then a button to put in the lead's own details. You can also type normal text.</p></div>`:''}
+    ${t?.header_type&&!syn?`<label class="field"><span>${t.header_type==='image'?'Picture':t.header_type==='video'?'Video':'File'} (link)</span><input class="input" id="muHdr" value="${esc(st.header_url||'')}" placeholder="Empty = the message's own ${t.header_type==='image'?'picture':t.header_type}"></label><div class="row" style="gap:8px;margin-top:-6px"><label class="btn sm">${ic('up')}Upload from this computer<input type="file" id="muUp" accept="${t.header_type==='image'?'image/jpeg,image/png':t.header_type==='video'?'video/mp4':'application/pdf'}" hidden></label><span class="small muted" id="muUpM">${t.header_type==='image'?'JPG or PNG, up to 5 MB':t.header_type==='video'?'MP4, up to 16 MB':'PDF, up to 16 MB'}</span></div>`:''}
+    <label class="field"><span>Your name for it (only the team sees this)</span><input class="input" id="muName" maxlength="40" value="${esc(st.label||'')}" placeholder="${esc(t?tplNice(t):'')}"></label>`}
+  </form><div class="mu-p"><span class="mu-l">What the customer sees</span><div id="muPrev"></div>${t?`<p class="small muted">${pay?'A service message: WhatsApp does not limit these.':'A marketing message: WhatsApp may block it when the person already gets many.'}</p>`:''}
+    ${rep&&+rep.sent?`<div class="mu-n"><div><b>${(+rep.sent).toLocaleString('en-IN')}</b>sent</div><div><b>${Math.round(100*rep.read/rep.sent)}%</b>read</div><div><b>${(+rep.replied).toLocaleString('en-IN')}</b>replied</div><div><b>${(+rep.failed).toLocaleString('en-IN')}</b>not delivered</div></div>${(rep.fail_reasons||[])[0]?`<p class="small muted">${esc(failWhy(rep.fail_reasons[0].reason))}</p>`:''}`:''}</div></div>
+  <div class="row au-end">${adm?`<button class="btn primary" data-act="nuMsgSave">Save</button>`:''}<button class="btn" data-act="closeMd">${adm?'Cancel':'Close'}</button><span class="spacer"></span>${adm&&E.i>=0&&flow&&!syn?`<button class="btn danger" data-act="nuMsgDel">Remove this message</button>`:''}${!flow?`<button class="btn" data-act="nuMore" data-id="${q.id}">More options</button>`:''}</div>`);
+  auWin('wide');nuMsgPrev();
+  const up=$('#muUp');if(up)up.onchange=async e=>{const f=e.target.files[0],m=$('#muUpM'),max=t.header_type==='image'?5:16;if(!f)return;if(f.size>max*1024*1024){e.target.value='';return toast(`That file is bigger than ${max} MB. WhatsApp allows up to ${max} MB.`)}
+    m.textContent='Uploading…';try{const path=`${Date.now()}-flow-${f.name.replace(/[^\w.\-]+/g,'_').slice(-60)}`,{error}=await sb.storage.from('wa-media').upload(path,f,{contentType:f.type,upsert:false});if(error)throw error;$('#muHdr').value=sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl;m.textContent='Uploaded';nuMsgPrev()}catch(err){m.textContent='';fail(err)}};
+}
+function nuMsgRead(){
+  const E=S.nu.ed,st=E.st;if(!$('#muForm'))return;const day=$('#muDay');if(day)st.day=Math.min(365,Math.max(0,Math.round(+day.value||0)));if($('#muTpl'))st.template_id=$('#muTpl').value||null;
+  const ps=$$('.muP');if(ps.length)st.params=ps.map(x=>x.value.trim().replace(/\|/g,'/')).join('|');const h=$('#muHdr');if(h){if(h.value.trim())st.header_url=h.value.trim();else delete st.header_url}
+  const nm=$('#muName');if(nm){if(nm.value.trim())st.label=nm.value.trim();else delete st.label}
+}
+function nuMsgPrev(){
+  nuMsgRead();const E=S.nu.ed,q=nuSeq(E.id),b=$('#muPrev'),t=nuTpl(E.st);if(b)b.innerHTML=t?nuBub(q,E.st):'<div class="au-chat"><p class="small muted">Choose a message to see it here.</p></div>';
+  const T=$('#muDayT');if(T){const d=+E.st.day||0,others=(q.steps||[]).filter((_,k)=>k!==E.i),same=others.some((s,k)=>(+s.day||0)===d&&(E.i<0?k<E.at:k<E.i));T.textContent=d===0?(same?'days after the enquiry: the same day, 1 hour after the message before it':'days after the enquiry: right away'):`day${d===1?'':'s'} after the enquiry${same?', 1 hour after the message before it':''}`}
+}
+// Save one message. The flow's newest messages are read first, so a change made meanwhile by someone else is never lost;
+// nurture_steps_save keeps everyone's place in the flow.
+async function nuMsgSave(del){
+  nuMsgRead();const E=S.nu.ed,st=E.st,q=nuSeq(E.id);
+  if(!del){const t=nuTpl(st);if(!t)return toast('Choose a message first.');const n=+t.params||0,ps=String(st.params??'').split('|');const k=Array.from({length:n},(_,i)=>i).find(i=>!String(ps[i]??'').trim());if(k!==undefined)return toast(`Fill in “${slotName(t.body,k+1)}”. WhatsApp refuses a message with an empty part.`);
+    if(st.header_url&&!/^https:\/\//i.test(st.header_url))return toast('The picture or video link must start with https://');st.params=ps.slice(0,n).join('|')}
+  const {data}=await R(sb.from('nurture_sequences').select('steps').eq('id',E.id).maybeSingle()),cur=data?.steps||[];
+  if(JSON.stringify(cur.map(s=>[+s.day||0,s.template_id||'']))!==E.base){closeModal();await auLoad();auRender();return toast('Someone changed this flow a moment ago. This is the newest version: please make your change again.')}
+  const syn=E.i===0&&nuSynced(q,0)&&cur[0]?.template_id===st.template_id;let L=cur.map((s,k)=>({s,o:k}));
+  if(del)L.splice(E.i,1);else if(E.i>=0){const s=syn?{...cur[0]}:{...cur[E.i],...st};['header_url','label'].forEach(k=>{if(!(syn&&k==='header_url')&&!st[k])delete s[k]});if(syn&&st.label)s.label=st.label;L[E.i]={s,o:E.i}}else L.splice(E.at,0,{s:st,o:-1});
+  if(!L.length&&q.active&&q.auto_enroll)return toast('A flow that is on needs a message. Switch the flow off first.');
+  L=L.map((x,k)=>({...x,k})).sort((a,b)=>(+a.s.day||0)-(+b.s.day||0)||a.k-b.k);
+  const moved=await rpc('nurture_steps_save',{p_seq:E.id,p_steps:L.map(x=>x.s),p_from:L.map(x=>x.o)});
+  closeModal();delete S.nu.rep[E.id];delete S.nu.repAt[E.id];toast(`${del?'Message removed':'Saved'}${+moved?`. ${moved} people in this flow keep their place`:''}`);await auLoad();auRender();
+}
+
+/* ---------- flow settings, more actions, sending hours ---------- */
+function nuFlowModal(q,single){
+  const isNew=!q,accs=nuAccounts();q=q||{name:'',language:'',cities:'',address:'',active:false,auto_enroll:!single,stop_on_reply:!single,end_followup:!single,campaign_id:null,account_id:accs[0]?.id||null,steps:[]};S.nu.fe={id:q.id,single:!!single,auto:q.auto_enroll};
+  const ck=(id,on,t,s)=>`<label class="au-ck"><input type="checkbox" id="${id}" ${on?'checked':''}><span><b>${t}</b>${s}</span></label>`,flow=q.auto_enroll;
+  const more=`<h3>Which leads</h3><div class="grid2"><label class="field"><span>Program</span><select class="input" id="nuCamp">${campOpts(q.campaign_id||'','Any program')}</select></label><label class="field"><span>Language</span><select class="input" id="nuLang">${langOpts(q.language||'','Any language')}</select></label></div>
+      <label class="field"><span>Cities the leads live in (empty = any)</span><input class="input" id="nuCities" value="${esc(q.cities||'')}" placeholder="e.g. Chennai, Chengalpattu"></label><p class="small muted">${flow?'A lead gets one flow: the one that fits best. Program counts most, then language, then city.':'Only used when you add leads you already have, or send it to the contact list.'}</p>
+      <h3>How it runs</h3>${ck('nuAuto',q.auto_enroll,'New leads start it by themselves',flow?'Switch off to start it by hand from a lead.':'Leave this off for messages that the other automations send.')}${ck('nuStop',q.stop_on_reply!==false,'Stop when they reply on WhatsApp','Their caller takes over.')}${ck('nuEnd',q.end_followup!==false,'Call them after the last message',"The lead goes into the caller's Follow-ups.")}`;
+  modal(`<div class="au-dh"><span class="au-ic">${ic(flow?'flow':'msg')}</span><div class="grow"><h2>${isNew?(flow?'New flow':'New message'):(flow?'Flow settings':'Message settings')}</h2><p>${isNew?(flow?'First say who it is for. Then add the messages.':'Give it a name. Then choose the message.'):esc(nuLabel(q))}</p></div></div>
+  <div class="au-form">
+    <label class="field"><span>Name (only the team sees this)</span><input class="input" id="nuName" value="${esc(q.name||'')}" placeholder="${flow?'e.g. Gold Appraisal, Chennai':'e.g. Payment - Chennai'}"></label>
+    ${flow?more:''}
+    <label class="field"><span>Venue address, for messages that show the venue</span><textarea class="input" id="nuAddr" rows="2">${esc(q.address||'')}</textarea></label>
+    ${accs.length>1?`<label class="field"><span>Send from</span><select class="input" id="nuAcc">${accs.map(a=>opt(a.id,a.name,q.account_id||'')).join('')}</select></label>`:''}
+    ${flow?'':`<details class="au-adv"><summary>More settings</summary><div>${more}</div></details>`}
+  </div><p id="nuErr" class="small prio-hot"></p>
+  <div class="row au-end"><button class="btn primary" data-act="nuFlowSave">${isNew?'Next: add a message':'Save'}</button><button class="btn" data-act="closeMd">Cancel</button>${isNew?'':`<span class="spacer"></span><button class="btn danger" data-act="nuDel" data-id="${q.id}">Delete</button>`}</div>`);
+  auWin();if(isNew)setTimeout(()=>$('#nuName')?.focus(),60);
+}
+// Two switched-on flows for the same leads: only the older one would ever run
+const nuTwin=q=>S.nu.seqs.find(o=>o.id!==q.id&&o.active&&o.auto_enroll&&q.auto_enroll&&(o.campaign_id||null)===(q.campaign_id||null)&&(o.language||'')===(q.language||'')&&(o.cities||'').trim()===(q.cities||'').trim()&&(o.steps||[]).length);
+async function nuFlowSave(){
+  const F=S.nu.fe,q=F.id?nuSeq(F.id):null,err=m=>{$('#nuErr').textContent=m},val=(id,d)=>{const e=$('#'+id);return e?(e.type==='checkbox'?e.checked:e.value.trim()):d};
+  const row={name:val('nuName',''),campaign_id:val('nuCamp',q?.campaign_id||'')||null,language:val('nuLang',q?.language||'')||'',cities:val('nuCities',q?.cities||''),address:val('nuAddr',''),account_id:val('nuAcc',q?.account_id||nuAccounts()[0]?.id||'')||null,
+    auto_enroll:val('nuAuto',q?!!q.auto_enroll:F.auto),stop_on_reply:val('nuStop',q?q.stop_on_reply!==false:!F.single),end_followup:val('nuEnd',q?q.end_followup!==false:!F.single)};
+  if(!row.name)return err('Give it a name.');if(!row.account_id)return err('Connect a company WhatsApp number first (Settings → WhatsApp & messages).');
+  if(q){const tw=q.active&&nuTwin({...q,...row});if(tw)return err(`“${nuLabel(tw)}” already sends messages to these leads. Switch one of the two off first.`);
+    await R(sb.from('nurture_sequences').update(row).eq('id',q.id));closeModal();toast('Saved');await nuLoad();return auRender()}
+  const {data}=await R(sb.from('nurture_sequences').insert({...row,active:false,steps:[]}).select().maybeSingle());await nuLoad();if(row.auto_enroll&&data)S.nu.sel=data.id;S.au.tab='flow';auRender();
+  if(data)nuMsgOpen(data.id,-1,0);else closeModal();toast(row.auto_enroll?'Flow made. Add its messages, then switch it on.':'Saved. Now choose the message, then switch it on.');
+}
+async function nuFlowSet(id,on){
+  const q=nuSeq(id);if(!q)return;
+  if(on){if(!(q.steps||[]).length){toast('Add a message first.');return false}if(q.steps.some(s=>!nuTpl(s))){toast('One of the boxes has no message yet. Click it and choose one.');return false}
+    const tw=nuTwin(q);if(tw){toast(`“${nuLabel(tw)}” already sends messages to these leads. Switch that one off first.`);return false}}
+  await nuActive([id],on);
+  if(q.auto_enroll){const gen=nuFlows().find(x=>x.active&&!x.campaign_id&&!x.language&&!x.cities&&x.id!==id),n=+S.au.ov?.flows?.[id]?.active||0;
+    toast(on?`${nuLabel(q)} is on. New leads get these messages.`:`${nuLabel(q)} is off.${gen?` New leads get “${nuLabel(gen)}” instead.`:' New leads get no messages.'}${n?` The ${n} people in it wait until it is on again.`:''}`)}
+  else toast(`${q.name}: ${on?'on':'off'}`);return true;
+}
+function nuMoreModal(id){
+  const q=nuSeq(id);if(!q)return;const adm=isAdmin(),b=(a,i,t,s)=>`<button class="au-mi" data-act="${a}" data-id="${id}">${ic(i)}<span><b>${t}</b>${s}</span></button>`;
+  modal(`<h2>${esc(nuLabel(q))}</h2><div class="au-menu">${b('waReport','chart','Report','Sent, delivered, read and replied for each message, and why some failed')}${adm?`${b('nuExisting','leads','Add leads you already have','Start it for open leads that came in lately')}${S.hasContacts?b('nuContacts','up','Send to the contact list','Old numbers kept for messages, a few hundred a day'):''}${b('nuFlow','gear','Settings',q.auto_enroll?'Name, which leads, when it stops':'Name and venue address')}${b('nuAdd','plus',q.auto_enroll?'Add a message at the end':'Add another message after this one','It goes out some days later')}`:''}</div>`);
+  const x=$('[data-act="nuAdd"]',$('#md'));if(x)x.dataset.v=(q.steps||[]).length;
+}
+function nuExModal(id){
+  const q=nuSeq(id);if(!q)return;if(!q.active)return toast('Switch it on first.');
+  const who=`${q.language?q.language+' ':''}leads${q.campaign_id?` of ${shortProg(camp(q.campaign_id)?.name)}`:''}`;
+  modal(`<h2>Add leads you already have</h2><p class="au-how">Starts “${esc(nuLabel(q))}” for open ${esc(who)} who are not in it yet. They begin with the first message. Every delivered WhatsApp message costs money, so start with a few days.</p>
+    <div class="au-nums"><label class="au-num"><span>Leads that came in during the last</span><input class="input" type="number" id="nuDays" min="1" max="365" value="30"><span>days</span></label></div>
+    <div class="row au-end"><button class="btn primary" data-act="nuExGo" data-id="${id}">Add these leads</button><button class="btn" data-act="closeMd">Cancel</button></div>`);auWin();
+}
+function nuHoursModal(){
+  modal(`<h2>When messages go out</h2><p class="au-how">All automatic WhatsApp messages wait for these hours. Replies to a customer’s question, and the away message, go at any time.</p><form id="auForm" data-id="hours"><div class="au-nums">${auHrF('nurture.startHour','From',9,0,23)}${auHrF('nurture.endHour','To',20,1,24)}</div><div class="row au-end"><button class="btn primary">Save</button><button type="button" class="btn" data-act="closeMd">Cancel</button></div></form>`);auWin();
+}
+
 /* Send a sequence to the contact list (old data), a batch a day */
-function nuContactsModal(id){const q=S.nu.seqs.find(x=>x.id===id);if(!q)return;if(!q.active)return toast('Switch the sequence on first (Edit → Sequence is on).');
+function nuContactsModal(id){const q=S.nu.seqs.find(x=>x.id===id);if(!q)return;if(!q.active)return toast('Switch it on first.');
   S.nu.cb=id;
-  modal(`<h2>Send “${esc(q.name)}” to the contact list</h2><p class="small muted" style="margin-top:-6px">For the old data kept for messages. The numbers are sent in daily batches from the sequence's WhatsApp number, between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Anyone who replies comes into the Pipeline with their history, for a call.</p>
+  modal(`<h2>Send “${esc(nuLabel(q))}” to the contact list</h2><p class="small muted" style="margin-top:-6px">For the old data kept for messages. The numbers are sent in daily batches from the company WhatsApp number, between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Anyone who replies comes into the Pipeline with their history, for a call.</p>
   <div class="grid2"><label class="field"><span>Program of the contacts</span><select class="input" id="cbCamp">${campOpts(q.campaign_id||'','Any program')}</select></label>
   <label class="field"><span>Language</span><select class="input" id="cbLang">${langOpts(q.language||'','Any language')}</select></label>
   <label class="field"><span>City contains</span><input class="input" id="cbCity" placeholder="e.g. Hyderabad (blank = any)"></label>
@@ -3360,31 +3751,44 @@ async function nuLeadBox(l){
   box.innerHTML=`<div class="card" style="margin-top:14px"><h2>Nurture</h2>${(data||[]).map(e=>{const n=(e.seq?.steps||[]).length;return `<div class="row small" style="margin-top:6px"><div class="grow"><b>${esc(e.seq?.name||'Sequence')}</b> · ${e.status==='active'?`step ${e.step+1} of ${n}, next ${esc(fmtDT(e.next_at))}${e.last_error?` <span class="prio-hot">(retrying: ${esc(e.last_error.slice(0,80))})</span>`:''}`:e.status==='done'?'finished':`stopped${e.stop_reason?': '+esc(e.stop_reason):''}`}</div>${e.status==='active'&&can?`<button class="btn sm" data-act="nuStopLead" data-id="${e.id}">Stop</button>`:''}</div>`}).join('')}
     ${can&&!act&&startable.length?`<div class="row" style="margin-top:10px"><select class="input" id="nuPick" style="width:auto">${startable.map(q=>opt(q.id,q.name)).join('')}</select><button class="btn sm" data-act="nuStartLead">Start sequence</button></div>`:''}</div>`;
 }
+/* what each button does */
+const nuBack=async()=>{if(S.view==='automations'){await auLoad();auRender()}};
+document.addEventListener('focusin',e=>{if(e.target.classList?.contains('muP'))S.nu.fld=e.target});
+document.addEventListener('submit',e=>{if(e.target.id==='muForm'){e.preventDefault();nuMsgSave().catch(fail)}});
+document.addEventListener('input',e=>{if(e.target.closest?.('#muForm')&&e.target.id!=='muTpl')nuMsgPrev()});
+document.addEventListener('change',e=>{
+  if(e.target.id==='muTpl'){nuMsgRead();const st=S.nu.ed.st,t=nuTpl(st),ps=String(st.params||'').split('|').map(x=>x.trim()),D={Name:'{first_name}',Venue:'{address}',Dates:'{dates}',City:'{city}',Fee:'{fee}'};
+    if(t)st.params=Array.from({length:+t.params||0},(_,k)=>ps[k]||D[slotName(t.body,k+1)]||'').join('|');delete st.header_url;nuMsgDraw();return}
+  // another message picked for a call or a stage: show that one
+  const s=e.target.closest?.('#auForm select[data-k^="autoMsg."]');if(!s)return;const cid=(s.dataset.k.match(/^autoMsg\.campStages\.([^.]+)\./)||[])[1],p=s.closest('.au-p1'),h=auPv(nuSeq(s.value),cid,!!p),d=(s.closest('.au-p')||s.closest('form')).querySelector('.au-pv');
+  if(!d){if(h)(p||s).insertAdjacentHTML('afterend',h)}else if(!h)d.remove();else d.outerHTML=d.open?h.replace('<details','<details open'):h;
+});
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,id=t.dataset.id,v=t.dataset.v;
   if(!a.startsWith('nu'))return;
   try{switch(a){
-    case'nuEdit':{if(!S.wa.loaded)await loadWa();const q=id?clone(S.nu.seqs.find(x=>x.id===id)):{name:'',language:'',cities:'',address:'',active:false,auto_enroll:true,stop_on_reply:true,end_followup:true,campaign_id:null,account_id:null,steps:[{day:0,params:'{first_name}'},{day:2,params:'{first_name}'},{day:5,params:'{first_name}'},{day:10,params:'{first_name}'}]};S.nu.edit=q;nuModal();break}
-    case'nuStepAdd':{const q=nuReadForm();const last=(q.steps||[]).slice(-1)[0];q.steps.push({day:last?(+last.day||0)+3:0,params:'{first_name}'});nuModal();break}
-    case'nuStepDel':{const q=nuReadForm();q.steps.splice(+v,1);nuModal();break}
-    case'nuSave':{const q=nuReadForm();const err=m=>{$('#nuErr').textContent=m};
-      if(!q.name)return err('Give the sequence a name.');if(!q.account_id)return err('Connect a company WhatsApp number first (Settings → WhatsApp).');if(!q.steps.length)return err('Add at least one step.');
-      if(q.active&&q.steps.some(x=>!x.template_id))return err('Pick a template for every step before switching the sequence on.');
-      q.steps.sort((x,y)=>x.day-y.day);const row={name:q.name,account_id:q.account_id,campaign_id:q.campaign_id,language:q.language||'',cities:q.cities||'',address:q.address||'',active:q.active,auto_enroll:q.auto_enroll,stop_on_reply:q.stop_on_reply,end_followup:q.end_followup,steps:q.steps};
-      if(q.id)await R(sb.from('nurture_sequences').update(row).eq('id',q.id));else await R(sb.from('nurture_sequences').insert(row));
-      closeModal();toast('Saved');nuSettings();break}
-    case'nuDel':arm(t,async()=>{await R(sb.from('nurture_sequences').delete().eq('id',id));closeModal();toast('Deleted');nuSettings()},'Delete sequence?');break;
-    case'nuExisting':{const q=S.nu.seqs.find(x=>x.id===id);if(!q?.active)return toast('Switch the sequence on first (Edit → Sequence is on).');
-      const days=prompt(`Add open ${q.language?q.language+' ':''}leads${q.campaign_id?' of '+(camp(q.campaign_id)?.name||'this program'):''} that joined in the last how many days?`,'30');if(days===null)break;
-      const n=await rpc('nurture_enroll_existing',{p_seq:id,p_days:Math.max(1,+days||30)});toast(`${n||0} leads added to “${q.name}”`);nuSettings();break}
+    case'nuSel':S.nu.sel=id;auRender();break;
+    case'nuMsg':nuMsgOpen(id,+v||0);break;
+    case'nuAdd':nuMsgOpen(id,-1,+v||0);break;
+    case'nuVar':{const x=S.nu.fld&&document.contains(S.nu.fld)?S.nu.fld:$('.muP');if(!x)break;const p=x.selectionStart??x.value.length,z=x.selectionEnd??p,w=`{${v}}`;x.value=x.value.slice(0,p)+w+x.value.slice(z);x.focus();x.selectionStart=x.selectionEnd=p+w.length;nuMsgPrev();break}
+    case'nuMsgSave':t.disabled=true;try{await nuMsgSave()}finally{t.disabled=false}break;
+    case'nuMsgDel':arm(t,()=>nuMsgSave(true),'Click again to remove');break;
+    case'nuFlow':nuFlowModal(id?nuSeq(id):null,v==='single');break;
+    case'nuFlowSave':t.disabled=true;try{await nuFlowSave()}finally{t.disabled=false}break;
+    case'nuMore':nuMoreModal(id);break;
+    case'nuHours':nuHoursModal();break;
+    case'nuDel':{const u=nuUses(id);if(u.length)return toast(`Still in use: ${u.map(x=>x.w+(x.t?` (${x.t})`:'')).join(', ')}. ${u.some(x=>x.sys)?'Switch it off instead.':'Choose another message there first.'}`);
+      const n=+S.au.ov?.flows?.[id]?.active||0;arm(t,async()=>{await R(sb.from('nurture_sequences').delete().eq('id',id));closeModal();toast('Deleted');if(S.nu.sel===id)S.nu.sel='';await nuBack()},n?`${n} people are in it. Delete?`:'Click again to delete');break}
+    case'nuExisting':nuExModal(id);break;
+    case'nuExGo':{const d=Math.max(1,Math.round(+$('#nuDays').value||30));t.disabled=true;try{const n=await rpc('nurture_enroll_existing',{p_seq:id,p_days:d});closeModal();toast(n?`${n} leads added to “${nuLabel(nuSeq(id))}”`:'No new leads to add: they are all in it already, or none match.');await nuBack()}finally{t.disabled=false}break}
     case'nuContacts':nuContactsModal(id);break;
     case'nuCBPrev':case'nuCBGo':{const f=nuCBRead();if(!f)break;t.disabled=true;try{
       if(a==='nuCBPrev'){const n=await rpc('contact_batch_preview',{p_seq:f.seq,p_campaign:f.camp,p_language:f.lang,p_city:f.city,p_tag:f.tag});const tot=f.limit?Math.min(n,f.limit):n;
-        $('#cbMsg').innerHTML=n?`<b>${n}</b> contact-list numbers match.${f.limit&&n>f.limit?` The first ${f.limit} will be sent.`:''} At ${f.per} a day this takes <b>${Math.ceil(tot/f.per)} day${Math.ceil(tot/f.per)>1?'s':''}</b>.`:'No contact-list numbers match (numbers already in a running sequence, or that already got this one, are left out).';$('#cbGo').disabled=!n}
-      else{const r=await rpc('contact_batch_send',{p_seq:f.seq,p_campaign:f.camp,p_language:f.lang,p_city:f.city,p_tag:f.tag,p_per_day:f.per,p_limit:f.limit});closeModal();toast(`${r.added} numbers queued: ${r.per_day} a day for ${r.days} day${r.days>1?'s':''}`);nuSettings()}
+        $('#cbMsg').innerHTML=n?`<b>${n}</b> contact-list numbers match.${f.limit&&n>f.limit?` The first ${f.limit} will be sent.`:''} At ${f.per} a day this takes <b>${Math.ceil(tot/f.per)} day${Math.ceil(tot/f.per)>1?'s':''}</b>.`:'No contact-list numbers match (numbers already in a running flow, or that already got this one, are left out).';$('#cbGo').disabled=!n}
+      else{const r=await rpc('contact_batch_send',{p_seq:f.seq,p_campaign:f.camp,p_language:f.lang,p_city:f.city,p_tag:f.tag,p_per_day:f.per,p_limit:f.limit});closeModal();toast(`${r.added} numbers queued: ${r.per_day} a day for ${r.days} day${r.days>1?'s':''}`);await nuBack()}
     }catch(e){fail(/contact_batch/.test(e.message)?{message:'Run supabase/sales-tools.sql in Supabase first.'}:e)}finally{t.disabled=false}break}
-    case'nuCBCancel':arm(t,async()=>{const n=await rpc('contact_batch_cancel',{p_seq:id});toast(`${n} waiting numbers removed`);nuSettings()},'Click again to cancel');break;
-    case'nuRun':{t.disabled=true;$('#nuMsg').textContent='Sending…';try{const r=await waFn({action:'nurture_run'});$('#nuMsg').textContent=r.skipped||`${r.sent||0} sent, ${r.failed||0} failed, ${r.stopped||0} stopped, ${r.done||0} finished`}finally{t.disabled=false}nuSettings();break}
+    case'nuCBCancel':arm(t,async()=>{const n=await rpc('contact_batch_cancel',{p_seq:id});toast(`${n} waiting numbers removed`);await nuBack()},'Click again to cancel');break;
+    case'nuRun':{t.disabled=true;const m=$('#nuMsg');if(m)m.textContent='Sending…';try{const r=await waFn({action:'nurture_run'})||{};toast(r.skipped||`${r.sent||0} sent, ${r.failed||0} failed, ${r.stopped||0} stopped, ${r.done||0} finished`)}finally{t.disabled=false}await nuBack();break}
     case'nuStopLead':await R(sb.from('nurture_enrollments').update({status:'stopped',stop_reason:`Stopped by ${S.me.name}`}).eq('id',id));toast('Stopped');if(S.lead)nuLeadBox(S.lead);break;
     case'nuStartLead':{const q=S.nu.seqs.find(x=>x.id===$('#nuPick').value);if(!q||!S.lead)break;const first=+(q.steps?.[0]?.day||0);
       await R(sb.from('nurture_enrollments').upsert({sequence_id:q.id,lead_id:S.lead.id,step:0,status:'active',stop_reason:null,attempts:0,last_error:null,enrolled_at:iso(now()),next_at:iso(now()+first*DAY)},{onConflict:'sequence_id,lead_id'}));toast('Sequence started');nuLeadBox(S.lead);break}

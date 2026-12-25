@@ -53,7 +53,7 @@ begin
     if tpl is not null then
       update public.nurture_sequences
          set steps = jsonb_set(jsonb_set(steps, '{0,params}', to_jsonb(p)), '{0,header_url}', to_jsonb(poster))
-       where name = r.seq and steps->0->>'template_id' = tpl::text
+       where campaign_id = c.id and auto_enroll and steps->0->>'template_id' = tpl::text   -- by program, so a flow can be renamed
          and (steps->0->>'params' is distinct from p or steps->0->>'header_url' is distinct from poster);
     end if;
     out := out || jsonb_build_object('program', r.camp, 'dates', d, 'poster', poster);
