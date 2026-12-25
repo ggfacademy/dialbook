@@ -2529,7 +2529,7 @@ function renderNav(){
 let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();if(v.load)v.load().catch(fail)}
 function go(v,o={}){if(v!=='leads'&&S.openLead&&!$('#dw')?.innerHTML){tStop('dw');S.openLead=null;S.lead=null}if(v!=='settings'){S.sd=null;S.sdirty=false}if(v!=='leads')S.sel.clear();S.view=v;render();window.scrollTo(0,0);
   // each page is a step in the browser history, so the phone's Back button goes to the previous page instead of leaving
-  if(!o.back)try{const h='#'+v,st=history.state||{};if(location.hash!==h&&!st.md&&!st.dw)history.pushState({v},'',h);else history.replaceState({v},'',h)}catch(e){}}
+  if(!o.back)try{const h=v==='home'?'':'#'+v,st=history.state||{},url=h||location.pathname+location.search;if(location.hash!==h&&!st.md&&!st.dw)history.pushState({v},'',url);else history.replaceState({v},'',url)}catch(e){}}
 /* Back button: close an open window or lead first, then go to the previous page */
 const histMark=k=>{try{if(!(history.state||{})[k])history.pushState({...(history.state||{}),v:S.view,[k]:1},'',location.hash)}catch(e){}};
 const histUnmark=k=>{try{if((history.state||{})[k])history.back()}catch(e){}};
@@ -3651,6 +3651,9 @@ async function boot(){
 // Nothing open (no lead, form, ticked rows, unsaved settings, call timer or typing): safe to load the new version by itself.
 const updIdle=()=>!S.openLead&&!$('#md')?.innerHTML&&!$('#dw')?.innerHTML&&S.view!=='dialer'&&!S.sdirty&&!(S.sel&&S.sel.size)&&!Object.values(S.tm||{}).some(t=>t&&t.iv)&&!document.activeElement?.matches?.('input,textarea,select')&&![...document.querySelectorAll('textarea')].some(x=>x.value.trim());
 // a fresh address, so a phone that cached the old page still fetches the new one; tried once per version (no reload loop)
+// after an update reload, tidy the address: drop the ?u= number (it has done its job) and the #home of the Dashboard
+try{const q=new URLSearchParams(location.search),hadU=q.has('u');q.delete('u');const qs=q.toString(),hs=location.hash==='#home'?'':location.hash;
+  if(hadU||hs!==location.hash)history.replaceState(history.state,'',location.pathname+(qs?'?'+qs:'')+hs)}catch(e){}
 function updLoad(v){try{sessionStorage.setItem('updTo',v)}catch(e){}location.replace(location.pathname+'?u='+encodeURIComponent(v)+location.hash)}
 async function checkUpdate(){if(!BUILD)return;try{const r=await fetch('version.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)return;const v=String((await r.json()).v||'');
   let tried='';try{tried=sessionStorage.getItem('updTo')||''}catch(e){}
