@@ -435,10 +435,11 @@ V.home={mount(){
 }};
 /* the black bar at the top of the dashboard: today's follow-ups by hour, done hours first, then now, then the hours still to come */
 function hBar(list,agent){const b=$('#hBar');if(!b)return;
-  const n=now(),by={};for(const l of list){const h=new Date(ts(l.next_follow_up_at)).getHours();const x=by[h]=by[h]||{n:0,o:{}};x.n++;if(l.assigned_to)x.o[l.assigned_to]=(x.o[l.assigned_to]||0)+1}
+  // the day starts at 10 am: anything booked earlier is counted in the 10 am pill
+  const H0=10,n=now(),by={};for(const l of list){const h=Math.max(H0,new Date(ts(l.next_follow_up_at)).getHours());const x=by[h]=by[h]||{n:0,o:{}};x.n++;if(l.assigned_to)x.o[l.assigned_to]=(x.o[l.assigned_to]||0)+1}
   const hrs=Object.keys(by).map(Number).sort((a,b)=>a-b),nowH=new Date(n).getHours();
   const chip=h=>{const x=by[h],own=agent?[]:Object.entries(x.o).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([id])=>nameOf(id));
-    return `<span class="hb-cl${h<nowH?' past':h===nowH?' cur':''}" title="${hourLbl(h)}: ${x.n} follow-up${x.n===1?'':'s'}${own.length?' · '+esc(own.join(', ')):''}"><small>${hourLbl(h)}</small>${own.map(o=>avatar(o,'xs')).join('')}<b class="num">${x.n.toLocaleString('en-IN')}</b></span>`};
+    return `<span class="hb-cl${h<nowH?' past':h===nowH?' cur':''}" title="${h===H0?'Up to 10:59 am':hourLbl(h)}: ${x.n} follow-up${x.n===1?'':'s'}${own.length?' · '+esc(own.join(', ')):''}"><small>${hourLbl(h)}</small>${own.map(o=>avatar(o,'xs')).join('')}<b class="num">${x.n.toLocaleString('en-IN')}</b></span>`};
   const past=hrs.filter(h=>h<nowH),fut=hrs.filter(h=>h>=nowH),left=list.filter(l=>ts(l.next_follow_up_at)>=n).length;
   b.innerHTML=`<button type="button" class="hb-in" data-act="nav" data-v="followups" title="Open Follow-ups"><span class="hb-t">Today's follow-ups</span><span class="hb-d">${ic('cal')}${esc(new Date(n).toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}))}</span>
     <span class="hb-track">${past.map(chip).join('')}<span class="hb-now"><i></i>${esc(tmLbl(n))}</span>${fut.map(chip).join('')}${!hrs.length?'<span class="hb-empty">No follow-ups booked for today</span>':!left?`<span class="hb-empty">Nothing booked after ${esc(tmLbl(n))}</span>`:''}</span>
