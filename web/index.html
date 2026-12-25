@@ -2219,6 +2219,28 @@ html[data-look="soft"] #waWrap .wa-unread{background:var(--l-primary);color:#fff
   #waWrap .wa-head .av{width:34px;height:34px}#waWrap .wa-hname .wa-win-l{display:none}#waWrap .wa-hname b{flex:0 1 auto}
   #waWrap .wa-tbar{flex-wrap:wrap;row-gap:8px}#waWrap .wa-from{flex:1 1 calc(100% - 52px);order:-2;min-width:0}#waWrap .wa-tbar .wa-ext{order:-1;margin-left:auto}#waWrap .wa-tbar .spacer{display:none}#waWrap .wa-from span{display:inline}#waWrap .wa-from select{flex:1;width:auto}
   #waWrap .wa-comp{padding:10px 12px 12px}}
+
+/* windows: a little air between a heading and the line under it */
+.modal h2+p[style*="margin-top:-6px"]{margin-top:4px!important}
+/* New batch form: the boxes line up even when a label takes two lines; file links in the app's own colour */
+.bd-form .grid2,.bd-form .grid3{align-items:end}
+.bd-sets a{color:inherit;text-underline-offset:2px}
+/* WhatsApp: marketing messages to this person are paused */
+.wa-note.wa-paused{display:flex;gap:8px;align-items:flex-start}
+.wa-note.wa-paused svg{flex:none;width:16px;height:16px;margin-top:1px}
+/* phones: no room for the legend line above the chat; every message carries its own label */
+@media (max-width:760px){.wa-legend{display:none}}
+
+/* WhatsApp list: All | Unread, the chosen one filled */
+.wa-seg{display:inline-flex;gap:2px;flex:none;padding:3px;border-radius:999px;background:var(--l-surface2);border:1px solid var(--l-line)}
+.wa-seg button{border:0;background:transparent;color:var(--l-muted);border-radius:999px;min-height:32px;padding:4px 14px;font:inherit;font-weight:500;cursor:pointer;white-space:nowrap}
+.wa-seg button:hover{color:var(--l-fg)}
+.wa-seg button[aria-pressed="true"]{background:var(--l-fg);color:var(--l-bg)}
+html[data-look="ws"] .wa-seg button[aria-pressed="true"]{background:var(--w-lime);color:#121315}
+html[data-look="soft"] .wa-seg{background:var(--g-field);border-color:var(--g-line)}
+html[data-look="soft"] .wa-seg button[aria-pressed="true"]{background:var(--l-accent-soft);color:var(--l-accent-ink)}
+.wa-frow{flex-wrap:nowrap}.wa-frow #waAgent{min-width:0}
+.wa-none{padding:14px 12px;display:grid;gap:8px;justify-items:start}.wa-none p{margin:0}
 </style>
 <link rel="icon" type="image/png" href="media/ggf-emblem-64.png">
 <link rel="apple-touch-icon" href="media/ggf-emblem-180.png">

@@ -155,6 +155,7 @@ begin
   return jsonb_build_object('added', n, 'leads', nl, 'contacts', n - nl, 'per_day', per, 'days', ceil(n::numeric / per)::int, 'sequence_id', seq);
 end $$;
 
+-- Newer versions of batch_announce_held and batch_announce_retry are in wa-marketing-pause.sql: run that file after this one.
 -- Who WhatsApp held back: their announcement failed because WhatsApp limits how many promotional messages one person
 -- gets from all businesses ("healthy ecosystem engagement"), and they have not received it since. Often goes through a
 -- few days later. Not those who are converted, "do not contact", or lost (unless the announcement includes Lost leads).
