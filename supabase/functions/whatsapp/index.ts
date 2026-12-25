@@ -27,7 +27,9 @@
 //   ask_place     { lead_id, account_id }   x-cron-token only (from whatsapp-webhook, about 40 s after a message from a lead
 //                                           with no State): asks once where they live; whatsapp-webhook reads the reply into City / State
 //   nurture_run   { }                       sends due nurture steps (called every 15 min by pg_cron with
-//                                           the x-cron-token header, or by an admin with "Run now")
+//                                           the x-cron-token header, or by an admin with "Run now"), and first the
+//                                           training video of a program to people who enquired and wrote to us
+//                                           (course_video_due() in supabase/course-video.sql)
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
@@ -672,7 +674,7 @@ async function cronAllowed(req: Request): Promise<boolean> {
   return !!data?.value?.token && data.value.token === t;
 }
 export function fillLeadVars(text: string, v: Obj): string {
-  return String(text || "").replace(/\{(first_name|name|city|program|course|fee|duration|timing|dates|venue|certificate|payment|company|agent|phone|address)\}/g, (_m, k) => String(v[k] ?? ""));
+  return String(text || "").replace(/\{(first_name|name|city|program|course|fee|duration|timing|dates|venue|certificate|payment|company|agent|phone|address|video_note|video)\}/g, (_m, k) => String(v[k] ?? ""));
 }
 /* ------------------------------------------------------------------ */
 /* Away message: an automatic reply to a lead who writes outside office hours or on a holiday   */
@@ -924,18 +926,50 @@ async function askPlace(b: Obj): Promise<Obj> {
   return { sent: true };
 }
 
+/* ------------------------------------------------------------------ */
+/* Training video: a program's details can hold a video link (Campaigns → Edit → Training video). Someone who   */
+/* enquired and wrote to us in the last 24 hours gets it as its own message; others get it inside the first     */
+/* welcome message ({video_note}, below).                                                                       */
+/* ------------------------------------------------------------------ */
+const VIDEO_LINE: Obj = { Tamil: "பயிற்சி, சான்றிதழ், கட்டணம் பற்றிய முழு விவரங்கள் இந்த வீடியோவில் உள்ளன." };
+export function videoText(o: { course: string; video: string; language?: string }): string {
+  return [`🎥 *${o.course || "Our"} training – full details*`, `This video explains the complete training, the certificate and the fees:\n${o.video}`,
+    VIDEO_LINE[String(o.language || "").trim()] || "", "Any questions? Just reply here."].filter(Boolean).join("\n\n");
+}
+async function sendCourseVideos(): Promise<number> {
+  const { data, error } = await admin.rpc("course_video_due", { p_limit: 20 });
+  if (error) { console.error("course_video_due:", error.message); return 0; }
+  const accs: Obj = {};
+  let sent = 0;
+  for (const v of (data || []) as Obj[]) {
+    if (!(v.account_id in accs)) {
+      const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", v.account_id).maybeSingle();
+      const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", v.account_id).maybeSingle();
+      accs[v.account_id] = acc ? { acc, sec: s?.data || {} } : null;
+    }
+    const a = accs[v.account_id];
+    const { data: lead } = await admin.from("leads").select("id,name,phone,dnd").eq("id", v.lead_id).maybeSingle();
+    if (!a || !lead || lead.dnd) continue;
+    const r = await deliver(a.acc, a.sec, lead, { text: videoText({ course: v.course, video: v.video, language: v.language }), params: [], senderId: null, note: "Training video sent (automatic)" });
+    if (r.status === "sent") sent++;
+  }
+  return sent;
+}
+
 async function runNurture(): Promise<Obj> {
   const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
   const cfg: Obj = st?.data || {};
   const nu: Obj = cfg.nurture || {};
   const h = istHour(), from = Number(nu.startHour ?? 9), to = Number(nu.endHour ?? 20);
   if (h < from || h >= to) return { skipped: `Outside sending hours (${from}:00–${to}:00 IST)` };
+  // First, so that a long run of other messages can't overlap with the next run and send it twice
+  const videos = await sendCourseVideos().catch((e) => { console.error("training video:", e); return 0; });
   const nowIso = new Date().toISOString();
   const { data: due, error } = await admin.from("nurture_enrollments")
     .select("*, seq:nurture_sequences(*), lead:leads(id,name,phone,city,stage,dnd,campaign_id,assigned_to)")
     .eq("status", "active").lte("next_at", nowIso).order("next_at").limit(100);
   if (error) throw new Error(error.message);
-  const out = { sent: 0, failed: 0, stopped: 0, done: 0, waiting: 0, paused: 0 };
+  const out = { sent: 0, failed: 0, stopped: 0, done: 0, waiting: 0, paused: 0, videos };
   const names: Obj = {};
   const accounts: Obj = {};
   for (const e of due || []) {
@@ -1002,7 +1036,13 @@ async function runNurture(): Promise<Obj> {
       program = c?.name || ""; if (c?.details && typeof c.details === "object") det = c.details;
     }
     const line = (x: unknown) => String(x || "").replace(/\s*\n\s*/g, ", ");
-    const vars = { first_name: String(lead.name || "").split(" ")[0] || "there", name: lead.name || "", city: lead.city || "", program,
+    const video = /^https:\/\/\S+$/i.test(String(det.video || "").trim()) ? String(det.video).trim() : "";
+    let videoNote = "";
+    if (video && String(step.params ?? "").includes("{video_note}")) {   // they can't get a normal message (sendCourseVideos): the link goes in this one
+      const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "in").gt("created_at", new Date(Date.now() - 23 * 3600e3).toISOString());
+      if (!count) videoNote = ` 🎥 Full training video: ${video}`;
+    }
+    const vars = { video, video_note: videoNote, first_name: String(lead.name || "").split(" ")[0] || "there", name: lead.name || "", city: lead.city || "", program,
       course: det.course || program, fee: line(det.fee), duration: line(det.duration), timing: line(det.timing), dates: line(det.dates), venue: line(det.venue), certificate: line(det.cert), payment: line(det.payment),
       company: cfg.company || "", agent: names[lead.assigned_to] || "", phone: lead.phone || "", address: String(seq.address || "").replace(/\s*\n\s*/g, ", ") };  // template values may not contain line breaks
     const params = String(step.params ?? "").split("|").map((x) => fillLeadVars(x.trim(), vars)).slice(0, Number(tpl.params) || 0);
