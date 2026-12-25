@@ -1855,6 +1855,9 @@ html[data-look="soft"] .lb-row:first-child .lb-bar span{background:var(--l-prima
 html[data-look="soft"] .hbar .track{background:var(--l-surface2);border-radius:999px}
 html[data-look="soft"] .hbar .fill{border-radius:999px}
 html[data-look="soft"] .ltb thead th{background:var(--l-surface2)}
+/* column lines on the Leads and Follow-ups tables, like the Workspace look */
+html[data-look="soft"] .ltb th+th,html[data-look="soft"] .ltb td+td{border-left:1px solid var(--l-line)}
+html[data-look="soft"] .ltb thead th{border-bottom:1px solid var(--l-line)}
 html[data-look="soft"] .ltb tbody tr.rsel td,html[data-look="soft"] .ltb tbody tr.on td{background:var(--l-accent-soft)}
 html[data-look="soft"] .pill{background:color-mix(in srgb,currentColor 12%,transparent);padding:3px 10px;border-radius:999px;font-weight:500}
 html[data-look="soft"] .card.prof{background:linear-gradient(170deg,#f4f8ff,#ffffff 60%)}
