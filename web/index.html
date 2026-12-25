@@ -2114,7 +2114,7 @@ html[data-look="ws"] .nl-f .chip-toggle[aria-pressed="true"].nlf-lost i{backgrou
 .b-who .who-c>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* round Global Gold Foundation logo */
-.brand-logo{width:72px;height:72px;max-width:none;border-radius:50%;object-fit:contain}
+.brand-logo{width:56px;height:56px;max-width:none;border-radius:50%;object-fit:contain}
 :root[data-theme="dark"] .brand-logo{padding:0}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .brand-logo{padding:0}}
 .auth .brand img.auth-logo{width:64px;height:64px;max-width:none;border-radius:50%;flex:none}
@@ -2131,6 +2131,17 @@ html[data-look="ws"] .nl-f .chip-toggle[aria-pressed="true"].nlf-lost i{backgrou
 html[data-look="ws"] .chip-toggle[aria-pressed="true"],html[data-look="ws"] .ltab.on,html[data-look="ws"] .nl-f .chip-toggle[aria-pressed="true"]{background:var(--w-lime);border-color:var(--w-lime);color:#121315}
 html[data-look="ws"] .ltab.on .num{background:#121315;color:var(--w-lime)}
 html[data-look="ws"] .nl-f .chip-toggle[aria-pressed="true"].nlf-lost i{background:#3a3d43}
+
+/* Workspace Dashboard: even spacing between the title row, the numbers row and New leads */
+html[data-look="ws"] .dash-top{align-items:center;margin-bottom:28px;row-gap:16px}
+html[data-look="ws"] #hRings{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:20px 28px;margin:0 0 28px}
+@media (max-width:760px){html[data-look="ws"] #hRings{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 16px}}
+html[data-look="ws"] #hRings .tile{min-width:0;justify-content:start}
+html[data-look="ws"] #hRings .tile .l{white-space:normal;line-height:1.25}
+html[data-look="ws"][data-view="home"] .ds-h{margin-bottom:16px}
+
+/* Workspace: your photo sits top right on the Dashboard, so the menu does not repeat it */
+@media (min-width:761px){html[data-look="ws"] .side-foot #meName,html[data-look="ws"] .side-foot #meRole{display:none}}
 </style>
 <link rel="icon" type="image/png" href="media/ggf-emblem-64.png">
 <link rel="apple-touch-icon" href="media/ggf-emblem-180.png">
