@@ -2007,10 +2007,16 @@ html[data-look="ws"] #tintBtn{display:none}
 .tint-sw.t-teal{background:radial-gradient(120px 80px at 0% 0%,#bfeee6,transparent 70%),radial-gradient(120px 90px at 100% 0%,#cde8ff,transparent 70%),radial-gradient(140px 90px at 80% 120%,#fff0d2,transparent 70%),#e5f1ef}
 .tint-sw.t-rose{background:radial-gradient(120px 80px at 0% 0%,#ffd6e0,transparent 70%),radial-gradient(120px 90px at 100% 0%,#f6e0c8,transparent 70%),radial-gradient(140px 90px at 80% 120%,#ead8ff,transparent 70%),#f6ebec}
 
-/* table heading rows in grey (Leads, Follow-ups, Reports), both looks */
-html[data-look="ws"] .ltb thead th,html[data-look="ws"] .tbl-wrap thead th{background:#e2e2dd;color:#26282c;border-bottom:1px solid rgba(0,0,0,.09)}
-html[data-look="soft"] .ltb thead th,html[data-look="soft"] .tbl-wrap thead th{background:rgba(222,227,236,.97);color:#2c3344;border-bottom:1px solid rgba(40,60,110,.08)}
-@media (prefers-color-scheme: dark){html[data-look="ws"]:not([data-theme="light"]) .ltb thead th,html[data-look="ws"]:not([data-theme="light"]) .tbl-wrap thead th,html[data-look="soft"]:not([data-theme="light"]) .ltb thead th,html[data-look="soft"]:not([data-theme="light"]) .tbl-wrap thead th{background:#262a33;color:#c9ccd4;border-bottom-color:rgba(255,255,255,.07)}}
+/* table heading rows: charcoal in Workspace (matches its black buttons and menu), a wash of the chosen colour in Soft */
+html[data-look="ws"] .ltb thead th,html[data-look="ws"] .tbl-wrap thead th{background:#1d1e21;color:#ececea;border-bottom:0}
+html[data-look="ws"] .ltb thead th+th,html[data-look="ws"] .tbl-wrap thead th+th{border-left-color:rgba(255,255,255,.09)}
+html[data-look="ws"] .ltb thead .th-sort:hover,html[data-look="ws"] .ltb thead .th-sort.on,html[data-look="ws"] .tbl-wrap thead .th-sort:hover,html[data-look="ws"] .tbl-wrap thead .th-sort.on{color:#fff}
+html[data-look="ws"] .ltb thead .th-sort.on span,html[data-look="ws"] .tbl-wrap thead .th-sort.on span{color:var(--w-lime)}
+html[data-look="ws"] .ltb thead input[type=checkbox]{accent-color:var(--w-lime)}
+html[data-look="soft"] .ltb thead th,html[data-look="soft"] .tbl-wrap thead th{background:var(--l-accent-soft);color:var(--l-accent-ink);border-bottom:1px solid color-mix(in srgb,var(--l-accent) 18%,transparent)}
+html[data-look="soft"] .ltb thead th+th,html[data-look="soft"] .tbl-wrap thead th+th{border-left-color:color-mix(in srgb,var(--l-accent) 14%,transparent)}
+html[data-look="soft"] .ltb thead .th-sort:hover,html[data-look="soft"] .ltb thead .th-sort.on,html[data-look="soft"] .tbl-wrap thead .th-sort:hover,html[data-look="soft"] .tbl-wrap thead .th-sort.on{color:var(--l-accent)}
+@media (prefers-color-scheme: dark){html[data-look="ws"]:not([data-theme="light"]) .ltb thead th,html[data-look="ws"]:not([data-theme="light"]) .tbl-wrap thead th{background:#2b2d32;color:#ececea}}
 </style>
 </head>
 <body>
