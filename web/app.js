@@ -166,7 +166,15 @@ const stageOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+S.cfg.stages.map(s=>op
 const campOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+S.campaigns.map(c=>opt(c.id,c.name,sel)).join('');
 const agentOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+agents().map(m=>opt(m.id,m.name,sel)).join('');
 const isPaper=v=>/^newspaper$/i.test(String(v||'').trim());
-const srcLabel=l=>[l.source,isPaper(l.source)?l.source_detail:''].map(x=>String(x||'').trim()).filter(Boolean).join(' · ');   // "NEWSPAPER · Dinamalar"
+const srcLabel=l=>[l.source,l.source_detail].map(x=>String(x||'').trim()).filter(Boolean).filter((x,i,a)=>!i||x.toLowerCase()!==a[0].toLowerCase()).join(' · ');   // "NEWSPAPER · Dinamalar", "YOUTUBE · gold_appraiser_tn_jan27"
+// "Where did you see us?" for leads added by hand from a phone call, a walk-in or a referral (saved as the source detail)
+const SEEN=['Google search','YouTube','Facebook / Instagram','Newspaper','Friend / past student','Other'];
+const askSeen=v=>/^(incoming call|walk[-_ ]?in(_lead)?|referral)$/i.test(String(v||'').trim());
+const seenOf=l=>askSeen(l.source)?SEEN.find(x=>String(l.source_detail||'').toLowerCase().startsWith(x.toLowerCase()))||'':'';
+// the ad a website enquiry came from (supabase/web-enquiry.sql saves the link's utm codes and Google's click ID)
+const adInfo=l=>{const e=l.extra&&typeof l.extra==='object'?l.extra:{};
+  return [e.utm_source&&'utm_source: <b>'+esc(e.utm_source)+'</b>',e.utm_campaign&&'utm_campaign: <b>'+esc(e.utm_campaign)+'</b>',e.utm_medium&&'utm_medium: '+esc(e.utm_medium),
+    e.utm_content&&'utm_content: '+esc(e.utm_content),e.utm_term&&'utm_term: '+esc(e.utm_term),(e.gclid||e.gbraid||e.wbraid)&&'Google click ID saved'].filter(Boolean).join(' · ')};
 // Merged sources (supabase: leads_source_upper): every "Facebook – <page>" is FACEBOOK; Phone call and Others are INCOMING CALL
 const srcMerge=x=>{const u=String(x).trim().toUpperCase();return /^(FACEBOOK.*|FB( ADS?| LEADS?)?|META( ADS?| LEADS?)?)$/.test(u)?'FACEBOOK':['PHONE CALL','OTHERS','OTHER'].includes(u)?'INCOMING CALL':u};
 const srcOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+[...new Set([...S.cfg.sources,...(S.lsNames||[]),'Interakt','WhatsApp','Newspaper',...(sel&&sel!=='_none'?[sel]:[])].map(srcMerge))].map(s=>opt(s,s,String(sel||'').toUpperCase())).join('');   // sources are saved in capitals (supabase/sources-caps.sql)
@@ -291,7 +299,8 @@ function lineChart(b){
     if(i%every===0)g+=`<text x="${X(i).toFixed(1)}" y="${H-6}" text-anchor="${i===0?'start':i===n-1?'end':'middle'}">${esc(x.label)}</text>`});
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Calls and connected calls over time">${g}</svg><div class="legend"><span><i style="background:var(--c-blue)"></i>Calls</span><span><i style="background:var(--c-green)"></i>Connected</span></div></div>`}
 /* A coloured mark for a lead source (its app's colour) or a campaign */
-const srcIco=s=>{s=String(s||'').toUpperCase();
+const srcIco=s=>{s=String(s||'').toUpperCase().split(' · ')[0];
+  if(/YOUTUBE/.test(s))return['#c4302b',ic('play')];
   if(/INTERAKT|WHATSAPP/.test(s))return['#128c4a',ic('msg')];if(/FACEBOOK|\bFB\b/.test(s))return['#1877f2',ic('fb')];if(/INSTAGRAM/.test(s))return['#c13584','<b>IG</b>'];
   if(/GOOGLE/.test(s))return['#4285f4',ic('gads')];if(/CHATGPT|OPENAI/.test(s))return['#10a37f','<b>AI</b>'];if(/CHAT/.test(s))return['#0e7c7b',ic('msg')];
   if(/WEB/.test(s))return['#566174',ic('globe')];if(/CALL|PHONE/.test(s))return['#566174',ic('phone')];if(/PAPER/.test(s))return['#6b2a1f','<b>N</b>'];
@@ -1492,7 +1501,7 @@ const recvKey=()=>{const r=S.rep;return [r.from,r.to,isMgr()?(r.agent||''):S.me.
 async function recvData(){
   const r=S.rep,key=recvKey();if(S.repRecv?.key===key)return S.repRecv;
   const from=r.from,to=r.to+DAY,a=iso(from),b=iso(to),agent=isMgr()?(r.agent||null):S.me.id;
-  const rows=await allRows(()=>{let q=sb.from('leads').select('id,name,phone,city,state,language,source,source_detail,assigned_to,campaign_id,stage,priority,call_count,last_call_at,last_outcome,next_follow_up_at,lost_reason,created_at,last_enquiry_at')
+  const rows=await allRows(()=>{let q=sb.from('leads').select('id,name,phone,city,state,language,source,source_detail,utm_source:extra->>utm_source,utm_campaign:extra->>utm_campaign,assigned_to,campaign_id,stage,priority,call_count,last_call_at,last_outcome,next_follow_up_at,lost_reason,created_at,last_enquiry_at')
     .not('contact_only','is',true).or(`and(created_at.gte.${a},created_at.lt.${b}),and(last_enquiry_at.gte.${a},last_enquiry_at.lt.${b})`).order('created_at').order('id');
     if(agent)q=q.eq('assigned_to',agent);if(r.camp)q=q.eq('campaign_id',r.camp);return q});
   const pay=id=>id==='negotiation'||/pay/i.test(stage(id)?.name||'');
@@ -1552,8 +1561,8 @@ async function exportRecv(kind){
       ...G.rows.map(r=>[dt(r.day),...r.v,r.tot]),['Grand Total',...G.col,G.all]]}])}
   if(kind==='sum')return saveCSV(nm+'-by-executive.csv',[['Executive','Leads received','Called or spoken to','Not called yet','Following up','Interested / payment pending','Converted','Lost','Hot','Conversion %'],
     ...[...d.byWho,{...d.tot,k:'Total'}].map(x=>[x.k,x.n,x.n-x.uncalled,x.uncalled,x.follow,x.intr,x.won,x.lost,x.hot,x.n?Math.round(x.won/x.n*100):0])]);
-  saveCSV(nm+'.csv',[['Executive','Received','New or repeat','Name','Phone','City','State','Language','Source','Program','Stage','Priority','Calls so far','Last call','Last call result','Next follow-up','Lost reason'],
-    ...d.list.map(l=>[l.who,fmtDT(l.recv),l.isNew?'New':'Enquired again',l.name||'',l.phone||'',l.city||'',l.state||'',l.language||'',srcLabel(l),camp(l.campaign_id)?.name||'',stage(l.stage)?.name||l.stage||'',
+  saveCSV(nm+'.csv',[['Executive','Received','New or repeat','Name','Phone','City','State','Language','Source','Ad source (utm_source)','Ad campaign (utm_campaign)','Program','Stage','Priority','Calls so far','Last call','Last call result','Next follow-up','Lost reason'],
+    ...d.list.map(l=>[l.who,fmtDT(l.recv),l.isNew?'New':'Enquired again',l.name||'',l.phone||'',l.city||'',l.state||'',l.language||'',srcLabel(l),l.utm_source||'',l.utm_campaign||'',camp(l.campaign_id)?.name||'',stage(l.stage)?.name||l.stage||'',
       l.priority||'',l.call_count||0,fmtDT(l.last_call_at),l.call_count>0?dp(l.last_outcome):(l.uncalled?'Not called yet':'No call logged'),fmtDT(l.next_follow_up_at),l.lost_reason||''])])}
 async function loadSpeed(from,to,agent){
   const rows=await rpc('speed_to_lead',{p_from:iso(from),p_to:iso(to),p_agent:agent});const b=$('#rSpeed');if(!b)return;
@@ -1997,7 +2006,7 @@ async function loadDrawer(){
     ${f('Next follow-up',l.next_follow_up_at?esc(fmtDT(l.next_follow_up_at))+` <span class="small muted">(${rel(l.next_follow_up_at)})</span>`:'')}
     ${f('Calls made',`<span class="num">${l.call_count}</span>${l.last_call_at?' · last '+rel(l.last_call_at):''}`)}
     ${f('Alternate phone',esc(l.alt_phone))}${f('Email',esc(l.email))}${f('Company',esc(l.company))}
-    ${f('Source',esc(srcLabel(l)))}${l.screen_use?f('Will use the training for',esc(l.screen_use)):''}${f('Deal value',+l.value?inr(l.value):'')}${f('Added',esc(fmtDT(l.created_at)))}${l.last_enquiry_at&&ts(l.last_enquiry_at)-ts(l.created_at)>36e5?f('Last enquiry',esc(fmtDT(l.last_enquiry_at))):''}${f('Tags',(l.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join(' '))}</div>
+    ${f('Source',esc(srcLabel(l)))}${adInfo(l)?f('Ad',adInfo(l)):''}${l.screen_use?f('Will use the training for',esc(l.screen_use)):''}${f('Deal value',+l.value?inr(l.value):'')}${f('Added',esc(fmtDT(l.created_at)))}${l.last_enquiry_at&&ts(l.last_enquiry_at)-ts(l.created_at)>36e5?f('Last enquiry',esc(fmtDT(l.last_enquiry_at))):''}${f('Tags',(l.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join(' '))}</div>
     <label class="row" style="margin-top:12px"><input type="checkbox" data-lset="dnd" ${l.dnd?'checked':''}> Do not contact: the customer asked us to stop (blocks calls, AI calls, WhatsApp and nurture)</label>
     ${l.note?`<div style="margin-top:12px"><div class="small muted">Notes</div><div style="white-space:pre-wrap">${esc(l.note)}</div></div>`:''}`;
   const items=[...cr.data.map(c=>({at:ts(c.started_at),c})),...ar.data.map(a=>({at:ts(a.created_at),a})),...air.data.map(x=>({at:ts(x.created_at),x}))].sort((a,b)=>b.at-a.at);
@@ -2032,14 +2041,18 @@ function leadModal(id){
   <label class="field"><span>City</span><input class="input" id="fCity" value="${esc(l.city||'')}"></label><label class="field"><span>State</span><input class="input" id="fState" list="stList" value="${esc(l.state||'')}" placeholder="Filled from the city" autocomplete="off"></label>
   <label class="field" style="grid-column:1/-1"><span>Company</span><input class="input" id="fCompany" value="${esc(l.company||'')}"></label>
   <label class="field"><span>Source${id?'':' *'}</span><select class="input" id="fSource"${id?'':' required'}>${srcOpts(l.source,id?'Not set':'Choose where they came from')}${l.source&&!S.cfg.sources.includes(l.source)?opt(l.source,l.source,l.source):''}</select></label><label class="field"><span>Campaign${id?'':' *'}</span><select class="input" id="fCamp"${id?'':' required'}>${campOpts(l.campaign_id||'',id?'No campaign':'Choose the program')}</select></label>
-  <label class="field" id="fPaperBox"${isPaper(l.source)?'':' style="display:none"'}><span>Which newspaper? *</span><input class="input" id="fPaper" list="fPaperList" value="${esc(l.source_detail||'')}" placeholder="e.g. Dinamalar, The Hindu" autocomplete="off"><datalist id="fPaperList"></datalist></label>
+  <label class="field" id="fSeenBox"${askSeen(l.source)?'':' style="display:none"'}><span>Where did you see us?${id?'':' *'}</span><select class="input" id="fSeen">${opt('',id?'Not set':'Ask the caller','')}${SEEN.map(x=>opt(x,x,seenOf(l))).join('')}</select></label>
+  <label class="field" id="fPaperBox"${isPaper(l.source)||seenOf(l)==='Newspaper'?'':' style="display:none"'}><span id="fPaperLbl">Which newspaper?${isPaper(l.source)?' *':''}</span><input class="input" id="fPaper" list="fPaperList" value="${esc(isPaper(l.source)?l.source_detail||'':seenOf(l)==='Newspaper'?String(l.source_detail||'').split(' · ')[1]||'':'')}" placeholder="e.g. Dinamalar, The Hindu" autocomplete="off"><datalist id="fPaperList"></datalist></label>
   ${isMgr()?`<label class="field"><span>Assigned to</span><select class="input" id="fAgent">${agentOpts(l.assigned_to||'','Unassigned')}</select></label>`:''}<label class="field"><span>Stage</span><select class="input" id="fStage">${stageOpts(l.stage)}</select></label>
   <label class="field"><span>Priority</span><select class="input" id="fPrio">${prioOpts(l.priority,'Not set')}</select></label><label class="field"><span>Language</span><select class="input" id="fLang">${langOpts(l.language||'','Not set')}</select></label><label class="field"><span>Deal value (₹)</span><input class="input" id="fValue" type="number" min="0" value="${esc(+l.value||'')}"></label></div>
   <label class="field"><span>Tags (comma separated)</span><input class="input" id="fTags" value="${esc((l.tags||[]).join(', '))}"></label>
   <label class="field"><span>Notes</span><textarea class="input" id="fNote">${esc(l.note||'')}</textarea></label><p id="fMsg" class="small prio-hot"></p>
   <div class="row"><button class="btn primary" type="submit" id="fSave">${id?'Save changes':'Add lead'}</button><button class="btn" type="button" data-act="closeMd">Cancel</button></div></form>`);
   // newspaper names already used, so everyone spells them the same way
-  $('#fSource').onchange=()=>{$('#fPaperBox').style.display=isPaper($('#fSource').value)?'':'none';if(isPaper($('#fSource').value))$('#fPaper').focus()};
+  const srcBoxes=()=>{const v=$('#fSource').value,ask=askSeen(v),paper=isPaper(v)||(ask&&$('#fSeen').value==='Newspaper');
+    $('#fSeenBox').style.display=ask?'':'none';$('#fPaperBox').style.display=paper?'':'none';$('#fPaperLbl').textContent='Which newspaper?'+(isPaper(v)?' *':'');return paper};
+  $('#fSource').onchange=()=>{srcBoxes();if(isPaper($('#fSource').value))$('#fPaper').focus();else if(askSeen($('#fSource').value))$('#fSeen').focus()};
+  $('#fSeen').onchange=()=>{if(srcBoxes())$('#fPaper').focus()};
   rpc('newspaper_names').then(n=>{const dl=$('#fPaperList');if(dl)dl.innerHTML=(n||[]).map(x=>`<option value="${esc(x)}">`).join('')}).catch(()=>{});
   $('#lForm').onsubmit=async e=>{e.preventDefault();
     const d={name:$('#fName').value.trim(),phone:normPhone($('#fPhone').value),alt_phone:normPhone($('#fAlt').value),email:$('#fEmail').value.trim(),city:$('#fCity').value.trim(),state:$('#fState').value.trim()||null,company:$('#fCompany').value.trim(),source:$('#fSource').value,campaign_id:$('#fCamp').value||null,stage:$('#fStage').value,priority:$('#fPrio').value,language:$('#fLang').value,value:+$('#fValue').value||0,tags:$('#fTags').value.split(',').map(s=>s.trim()).filter(Boolean),note:$('#fNote').value.trim()};
@@ -2048,7 +2061,9 @@ function leadModal(id){
     // a lead added by hand needs both, so reports can say where it came from and which program it is for
     if(!id&&!d.source){$('#fMsg').textContent='Choose the Source: where this person heard about us.';return}
     if(!id&&!d.campaign_id){$('#fMsg').textContent="Choose the Campaign: the program they want. Ask them if you're not sure.";return}
-    d.source_detail=isPaper(d.source)?$('#fPaper').value.trim():'';
+    const sameSrc=!!id&&String(d.source||'').toLowerCase()===String(S.lead.source||'').toLowerCase(),seen=$('#fSeen').value,paper=$('#fPaper').value.trim();
+    d.source_detail=isPaper(d.source)?paper:askSeen(d.source)&&seen?(seen==='Newspaper'&&paper?'Newspaper · '+paper:seen):sameSrc?(S.lead.source_detail||''):'';
+    if(!id&&askSeen(d.source)&&!seen){$('#fMsg').textContent='Ask the caller where they saw us, and choose it in "Where did you see us?".';$('#fSeen').focus();return}
     if(isPaper(d.source)&&!d.source_detail){$('#fMsg').textContent='Type which newspaper they saw the ad in.';$('#fPaper').focus();return}
     try{
       // one lead per number (supabase/no-duplicates.sql): a number already in Dialpro is updated, never added again.
