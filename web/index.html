@@ -2021,6 +2021,19 @@ html[data-look="soft"] .ltb thead th,html[data-look="soft"] .tbl-wrap thead th{b
 html[data-look="soft"] .ltb thead th+th,html[data-look="soft"] .tbl-wrap thead th+th{border-left-color:color-mix(in srgb,var(--l-accent) 14%,transparent)}
 html[data-look="soft"] .ltb thead .th-sort:hover,html[data-look="soft"] .ltb thead .th-sort.on,html[data-look="soft"] .tbl-wrap thead .th-sort:hover,html[data-look="soft"] .tbl-wrap thead .th-sort.on{color:var(--l-accent)}
 @media (prefers-color-scheme: dark){html[data-look="ws"]:not([data-theme="light"]) .ltb thead th,html[data-look="ws"]:not([data-theme="light"]) .tbl-wrap thead th{background:#2b2d32;color:#ececea}}
+
+/* Workspace: the Add lead button in the fluorescent lime used for highlights */
+html[data-look="ws"] .btn.primary[data-act="addLead"]{background:var(--w-lime);border-color:var(--w-lime);color:#121315}
+html[data-look="ws"] .btn.primary[data-act="addLead"]:hover{background:#c4e85a;border-color:#c4e85a}
+
+/* Pipeline: each column heading takes its stage's colour, so the stages read apart at a glance */
+html[data-look="ws"] .col-head,html[data-look="soft"] .col-head{background:color-mix(in srgb,var(--cc) 24%,#fff);border-bottom:0;box-shadow:inset 0 4px 0 var(--cc);padding-top:13px}
+html[data-look="ws"] .col-head b,html[data-look="soft"] .col-head b{color:#17181b;font-weight:600}
+html[data-look="ws"] .col-head .small.muted,html[data-look="soft"] .col-head .small.muted{color:#3b3e45}
+html[data-look="ws"] .col-head .col-n{background:#17181b;color:#fff;border:0}
+html[data-look="soft"] .col-head .col-n{background:var(--cc);color:#fff;border:0;text-shadow:0 0 1px rgba(0,0,0,.35)}
+@media (prefers-color-scheme: dark){html[data-look="ws"]:not([data-theme="light"]) .col-head,html[data-look="soft"]:not([data-theme="light"]) .col-head{background:color-mix(in srgb,var(--cc) 26%,#1a1c21)}
+  html[data-look="ws"]:not([data-theme="light"]) .col-head b,html[data-look="soft"]:not([data-theme="light"]) .col-head b{color:#f1f1ee}html[data-look="ws"]:not([data-theme="light"]) .col-head .small.muted,html[data-look="soft"]:not([data-theme="light"]) .col-head .small.muted{color:#c9ccd4}}
 </style>
 </head>
 <body>
