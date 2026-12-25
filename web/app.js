@@ -1447,7 +1447,7 @@ function campModal(id){
   modal(`<h2>${id?'Edit campaign':'New campaign'}</h2><form id="campForm" style="display:flex;flex-direction:column;gap:12px;margin-top:14px">
   <label class="field"><span>Name</span><input class="input" id="cName" required value="${esc(c.name)}"></label>
   <label class="field"><span>Description</span><input class="input" id="cDesc" value="${esc(c.description)}"></label>
-  <fieldset class="cdet" style="border:1px solid var(--line);border-radius:10px;padding:10px 12px 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px"><legend class="small" style="padding:0 6px"><b>Course details</b> <span class="muted">· filled into call scripts, messages and AI calls as {course}, {fee}, {duration}, {timing}, {dates}, {venue}, {certificate}, {payment}</span></legend>
+  <fieldset class="cdet" style="border:1px solid var(--line);border-radius:10px;padding:10px 12px 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px"><legend class="small" style="padding:0 6px"><b>Course details</b> <span class="muted">· filled into call scripts, messages and AI calls as {course}, {fee}, {duration}, {timing}, {dates}, {venue}, {certificate}, {payment}, {video}</span></legend>
   ${CDET.map(([k,lb,ph])=>(k==='venue'||k==='payment')?`<label class="field" style="grid-column:1/-1"><span>${lb}</span><textarea class="input" rows="2" id="cd-${k}" placeholder="${esc(ph)}">${esc(cDet(c)[k]||'')}</textarea></label>`:`<label class="field"><span>${lb}</span><input class="input" id="cd-${k}" ${k==='course'?'list="cdCourses" ':''}value="${esc(cDet(c)[k]||'')}" placeholder="${esc(ph)}"></label>`).join('')}
   <label class="field" style="grid-column:1/-1"><span>Application form (the “Send form” button)</span><select class="input" id="cd-form">${opt('','MSME application form',cDet(c).form||'')}${opt('gjsci','GJSCI application form (Global Gold Foundation)',cDet(c).form||'')}${opt('none','No application form for this course',cDet(c).form||'')}</select></label>
   <datalist id="cdCourses">${courses().map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
@@ -1459,7 +1459,9 @@ function campModal(id){
   <label class="row"><input type="checkbox" id="cActive" ${c.active?'checked':''}> Active</label>
   <div class="row"><button class="btn primary" type="submit">Save campaign</button><button class="btn" type="button" data-act="closeMd">Cancel</button>${id?`<span class="spacer"></span><button class="btn danger" type="button" data-act="campDel" data-id="${id}">Delete</button>`:''}</div></form>`);
   $('#campForm').onsubmit=async e=>{e.preventDefault();const d={name:$('#cName').value.trim(),description:$('#cDesc').value.trim(),script:$('#cScript').value,ai_agent_id:$('#cAgent').value.trim(),language:$('#cLang').value,active:$('#cActive').checked};if(!d.name)return;
-    const det={};['pay_link','pay_qr','pay_qr_at'].forEach(k=>{if(cDet(c)[k])det[k]=cDet(c)[k]});[...CDET.map(([k])=>k),'form'].forEach(k=>{const v=($('#cd-'+k)?.value||'').trim();if(v)det[k]=v});if(Object.keys(det).length||Object.keys(cDet(c)).length)d.details=det;
+    const det={...cDet(c)};[...CDET.map(([k])=>k),'form'].forEach(k=>{const v=($('#cd-'+k)?.value||'').trim();if(v)det[k]=v;else delete det[k]});   // details the form doesn't show are kept
+    if(det.video&&!/^https:\/\/\S+$/i.test(det.video))return toast('Paste the full video link, starting with https://');
+    if(Object.keys(det).length||Object.keys(cDet(c)).length)d.details=det;
     try{let cid=id;if(id)await R(sb.from('campaigns').update(d).eq('id',id));else{const {data:nc}=await R(sb.from('campaigns').insert(d).select('id').single());cid=nc.id}
       const kw=$('#cKw');if(kw&&isAdmin()&&kw.value.trim()!==((S.cfg.waKeywords||{})[id]||'')){const {data:cur}=await R(sb.from('settings').select('data').eq('id',1).single());const sd=cur.data||{};sd.waKeywords={...(sd.waKeywords||{})};if(kw.value.trim())sd.waKeywords[cid]=kw.value.trim();else delete sd.waKeywords[cid];await R(sb.from('settings').update({data:sd,updated_at:iso(now())}).eq('id',1))}
       await loadBase();closeModal();toast('Campaign saved');render()}catch(err){if(/details/.test(err?.message||''))toast('Course details need a one-time update: ask your admin to run supabase/courses.sql in Supabase.');else fail(err)}};
@@ -2297,18 +2299,20 @@ function scriptFor(l){const c=camp(l.campaign_id),co=courseOf(c),lang=(l.languag
   if(c&&(c.script||'').trim())return{title:c.name,body:c.script};
   return best?{title:best.name||'Call script',body:best.body}:null}
 /* A campaign's course details (Campaigns → Edit): filled into scripts and messages as {course}, {fee} … */
-const CDET=[['course','Course name','e.g. Gold Audit and Appraisal'],['fee','Course fee','e.g. Rs. 25,000 including GST'],['duration','Duration','e.g. 2 full days'],['timing','Class timing','e.g. 11 am to 5 pm'],['dates','Dates','e.g. 7 and 8 November 2026'],['venue','Venue','Hall name and full address'],['cert','Certificate given by','e.g. MSME Technology Development Centre, Chennai – or GJSCI'],['specimen','Certificate specimen (image)','File in the media folder, e.g. media/certificate-msme.jpg, or a full link. Several: separate with spaces'],['payment','How to pay','e.g. QR on the MSME website link, or DD in the name of “Director, MSME TDC Chennai”'],['ai_name','Name the AI caller uses','e.g. Divya – said where a Bolna agent prompt has {agent}']];
+const CDET=[['course','Course name','e.g. Gold Audit and Appraisal'],['fee','Course fee','e.g. Rs. 25,000 including GST'],['duration','Duration','e.g. 2 full days'],['timing','Class timing','e.g. 11 am to 5 pm'],['dates','Dates','e.g. 7 and 8 November 2026'],['venue','Venue','Hall name and full address'],['cert','Certificate given by','e.g. MSME Technology Development Centre, Chennai – or GJSCI'],['specimen','Certificate specimen (image)','File in the media folder, e.g. media/certificate-msme.jpg, or a full link. Several: separate with spaces'],['payment','How to pay','e.g. QR on the MSME website link, or DD in the name of “Director, MSME TDC Chennai”'],['video','Training video (YouTube link)','https://youtu.be/… – sent on WhatsApp after an enquiry'],['ai_name','Name the AI caller uses','e.g. Divya – said where a Bolna agent prompt has {agent}']];
 const cDet=c=>(c&&c.details&&typeof c.details==='object')?c.details:{};
 const courseOf=c=>cDet(c).course||'';
 const courses=()=>[...new Set(S.campaigns.map(courseOf).filter(Boolean))].sort();
 function tplVars(l){const c=camp(l.campaign_id),d=cDet(c),first=(l.name||'').split(' ')[0]||'there';
-  return{first_name:first,name:first,program:c?.name||'',course:d.course||c?.name||'',fee:d.fee||'',duration:d.duration||'',timing:d.timing||'',dates:d.dates||'',venue:d.venue||'',certificate:d.cert||'',payment:d.payment||'',city:l.city||'',agent:S.me.name||'our team',company:S.cfg.company||'',phone:l.phone||''}}
-function fillTpl(b,l){const v=tplVars(l);return String(b).replace(/\{(first_name|name|program|course|fee|duration|timing|dates|venue|certificate|payment|city|agent|company|phone)\}/g,(_m,k)=>v[k])}
-const TPLHELP='{first_name}, {course}, {fee}, {duration}, {timing}, {dates}, {venue}, {certificate}, {payment}, {city}, {program}, {agent} and {company}';
+  return{first_name:first,name:first,program:c?.name||'',course:d.course||c?.name||'',fee:d.fee||'',duration:d.duration||'',timing:d.timing||'',dates:d.dates||'',venue:d.venue||'',certificate:d.cert||'',payment:d.payment||'',video:d.video||'',city:l.city||'',agent:S.me.name||'our team',company:S.cfg.company||'',phone:l.phone||''}}
+function fillTpl(b,l){const v=tplVars(l);return String(b).replace(/\{(first_name|name|program|course|fee|duration|timing|dates|venue|certificate|payment|video|city|agent|company|phone)\}/g,(_m,k)=>v[k])}
+// a saved reply with {video} is only offered for programs that have a training video
+const tplFits=(t,l)=>!/\{video\}/.test(t.body||'')||!!(l&&cDet(camp(l.campaign_id)).video);
+const TPLHELP='{first_name}, {course}, {fee}, {duration}, {timing}, {dates}, {venue}, {certificate}, {payment}, {video}, {city}, {program}, {agent} and {company}';
 function msgModal(){
   const l=S.lead;if(!l)return;const ph=normPhone(l.phone);
   modal(`<h2>Message ${esc(l.name)}</h2><p class="muted small">Opens WhatsApp or your SMS app with the message filled in.</p><div class="list" style="margin-top:12px">
-  ${S.cfg.templates.map(t=>{const txt=fillTpl(t.body,l);const href=t.channel==='sms'?`sms:${ph}?body=${encodeURIComponent(txt)}`:waLink(ph,txt);return `<div class="li" style="flex-direction:column;align-items:stretch"><div class="row"><b>${esc(t.name)}</b><span class="pill">${t.channel==='sms'?'SMS':'WhatsApp'}</span><span class="spacer"></span><a class="btn sm ${t.channel==='sms'?'':'call'}" href="${esc(href)}" target="_blank" rel="noopener" data-act="msgSent" data-v="${esc(t.name)}" data-p="${t.channel}">Open ${t.channel==='sms'?'SMS':'WhatsApp'}</a><button class="btn sm" data-act="copy" data-v="${esc(txt)}">${ic('copy')}Copy</button></div><div class="small muted">${esc(txt)}</div></div>`}).join('')}
+  ${S.cfg.templates.filter(t=>tplFits(t,l)).map(t=>{const txt=fillTpl(t.body,l);const href=t.channel==='sms'?`sms:${ph}?body=${encodeURIComponent(txt)}`:waLink(ph,txt);return `<div class="li" style="flex-direction:column;align-items:stretch"><div class="row"><b>${esc(t.name)}</b><span class="pill">${t.channel==='sms'?'SMS':'WhatsApp'}</span><span class="spacer"></span><a class="btn sm ${t.channel==='sms'?'':'call'}" href="${esc(href)}" target="_blank" rel="noopener" data-act="msgSent" data-v="${esc(t.name)}" data-p="${t.channel}">Open ${t.channel==='sms'?'SMS':'WhatsApp'}</a><button class="btn sm" data-act="copy" data-v="${esc(txt)}">${ic('copy')}Copy</button></div><div class="small muted">${esc(txt)}</div></div>`}).join('')}
   <div class="li"><b class="grow">Blank WhatsApp chat</b><a class="btn sm" href="${esc(waLink(ph))}" target="_blank" rel="noopener">Open WhatsApp</a></div></div>`);
 }
 
@@ -3269,7 +3273,7 @@ async function waQrDone(){waQrStop();const b=$('#qrBox');if(b)b.innerHTML=`<div 
 
 /* ---------------- Nurture sequences ---------------- */
 S.nu={seqs:[],counts:{},missing:false};
-const NU_VARS='{first_name}, {name}, {city}, {program}, {address}, {company}, {agent}';
+const NU_VARS='{first_name}, {name}, {city}, {program}, {address}, {video}, {company}, {agent}';
 async function nuLoad(){
   try{const {data}=await R(sb.from('nurture_sequences').select('*').order('created_at'));S.nu.seqs=data;S.nu.missing=false}catch(e){S.nu.seqs=[];S.nu.missing=true}
 }
@@ -3398,7 +3402,7 @@ document.addEventListener('click',async e=>{
     case'waSend':await waSendText(t);break;
     case'waAttach':await waAttachModal();break;
     case'waReport':await waReportModal(id);break;
-    case'waSaved':{const l=S.wa.threadLead,list=(S.cfg.templates||[]).filter(x=>x.channel!=='sms'&&(x.body||'').trim());
+    case'waSaved':{const l=S.wa.threadLead,list=(S.cfg.templates||[]).filter(x=>x.channel!=='sms'&&(x.body||'').trim()&&tplFits(x,l));
       modal(`<h2>Saved replies</h2><p class="small muted">Tap one to put it in the message box. You can change it before sending.</p>
         ${list.length>5?`<input class="input" id="svQ" type="search" placeholder="Search" style="margin-top:8px" aria-label="Search saved replies">`:''}
         <div class="list" style="margin-top:10px">${list.map((x,i)=>`<button class="li sv-item" data-act="waSavedPick" data-v="${(S.cfg.templates||[]).indexOf(x)}" style="flex-direction:column;align-items:stretch;text-align:left;cursor:pointer;width:100%"><b>${esc(x.name)}</b><span class="small muted" style="white-space:pre-wrap">${esc(fillTpl(x.body,l).slice(0,220))}</span></button>`).join('')||'<p class="muted small">No saved replies yet.</p>'}</div>
