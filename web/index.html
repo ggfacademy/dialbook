@@ -1624,7 +1624,8 @@ html[data-look="ws"] .dash-top .sub{margin-top:8px}
   html[data-look="ws"] .side{background:transparent;border:0;padding:18px 8px 14px;align-items:center;gap:2px}
   html[data-look="ws"] .brand{padding:0 0 14px;justify-content:center}
   html[data-look="ws"] .brand #brandName{display:none}
-  html[data-look="ws"] .brand img{width:80px;max-width:80px;height:auto;border-radius:10px;background:#fff;padding:4px}
+  /* only the round emblem (left part of the logo picture), no lettering */
+  html[data-look="ws"] .brand img{width:57px;max-width:57px;height:56px;object-fit:cover;object-position:0 50%;border-radius:50%;background:#fff;padding:0;box-shadow:0 0 0 1px rgba(0,0,0,.06)}
   html[data-look="ws"] #sideNav{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%}
   html[data-look="ws"] .side .nav-group{font-size:0;height:1px;width:40px;background:var(--l-line-strong);margin:8px auto;padding:0;overflow:hidden}
   html[data-look="ws"] .side .nav-btn{position:relative;flex-direction:column;gap:3px;justify-content:center;width:84px;padding:4px 2px 6px;margin:0;background:none;box-shadow:none;border-radius:16px;color:var(--l-fg2);font-size:9.5px;line-height:1.15;text-align:center;font-weight:400}
