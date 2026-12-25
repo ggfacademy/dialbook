@@ -189,11 +189,11 @@ If you're not sure what to type, send me (or your provider's support) their API 
 Send approved templates automatically over the days after a lead arrives, for example Day 0 brochure, Day 2 video, Day 5 reminder, Day 10 last call.
 1. Supabase → **SQL Editor** → paste everything from `supabase/nurture.sql`. In the last block, replace `YOUR-PROJECT` with your project reference → **Run**. This creates the tables and a schedule that runs every 15 minutes.
 2. Redeploy the `whatsapp` function, with "Verify JWT" **off**.
-3. In the CRM: **Settings → Nurture sequences** → **Edit** the "Default follow-up" sequence (or **New sequence**). Pick the WhatsApp number, the program (or any program), the lead language (or any language), the lead city (or any city), the venue address (use it as `{address}`), a template for each step and the values for {{1}}, {{2}}… (`{first_name}`, `{program}`, `{city}`, `{address}`, `{company}`, `{agent}`). Tick **Sequence is on** → **Save**.
-   For several languages, make one sequence per language (for example "Tamil follow-up" with the Tamil templates, "Telugu follow-up", and an "Any language" one in English). Each lead gets the most specific match: program first, then language, then city (from the lead's City field); a sequence with nothing set is the fallback.
-4. New leads join automatically. Use **Add existing leads** for leads you already have, or **Start sequence** on a lead.
+3. In the CRM: **Automations → Lead nurture**. Pick a flow (or **New flow**): **Flow settings** holds the program (or any program), the lead language (or any language), the lead city (or any city), the venue address (used as `{address}`) and the WhatsApp number. Click a box to choose its template, its day and the values for {{1}}, {{2}}… (`{first_name}`, `{program}`, `{city}`, `{address}`, `{company}`, `{agent}`); **+** between two boxes adds a message. Then switch the flow on.
+   For several languages, make one flow per language (for example "Tamil follow-up" with the Tamil templates, "Telugu follow-up", and an "Any language" one in English). Each lead gets the most specific match: program first, then language, then city (from the lead's City field); a sequence with nothing set is the fallback.
+4. New leads join automatically. Use **More → Add leads you already have** for older leads, or **Start sequence** on a lead.
 
-A lead's sequence stops when they reply on WhatsApp, are converted or lost, or are marked do not call. After the last step, the lead moves to today's follow-ups for a call. Messages go out between 9:00 and 20:00 IST; you can change the hours in Settings. Each lead page shows which step it is on, with a **Stop** button.
+A lead's sequence stops when they reply on WhatsApp, are converted or lost, or are marked do not call. After the last step, the lead moves to today's follow-ups for a call. Messages go out between 9:00 and 20:00 IST; you can change the hours on the Automations page. Each lead page shows which step it is on, with a **Stop** button.
 
 ### 8e. Option D – Own WhatsApp by QR code
 This links a normal WhatsApp or WhatsApp Business app, the same way WhatsApp Web does. It runs through **Evolution API**, a free, open-source WhatsApp gateway you host yourself.
@@ -270,7 +270,7 @@ Run `supabase/sales-tools.sql` once in the SQL Editor, then redeploy the **leads
 - **Lost reasons**: when a lead is marked Lost (stage, Pipeline, bulk, or an outcome like "Not interested"), the caller picks why. Edit the list in **Settings → Lost reasons**; see **Reports → Lost reasons**.
 - **Daily targets**: **Settings → Daily targets** (team default and per telecaller). Progress shows on the dashboard and in the phone app.
 - **Call scripts**: **Settings → Call scripts**, by program and language. Shown in Calling mode, on the lead and in the phone app.
-- **Contact list in batches**: **Settings → Nurture sequences → Send to contact list** sends a sequence to the old data, a set number a day.
+- **Contact list in batches**: **Automations → Lead nurture → More → Send to the contact list** sends a flow to the old data, a set number a day.
 - **Facebook**: leads are also pulled every 15 minutes, in case Meta's instant delivery misses one.
 
 ### Sending files on WhatsApp (brochures, certificate samples)
@@ -367,6 +367,7 @@ supabase/merge-duplicates.sql        merges leads duplicated by importing a file
 supabase/pipeline-contacts.sql       keeps the contact list out of Pipeline counts; moves untouched old imports to the contact list
 supabase/conversion.sql              hot leads from form answers, new enquiries due at once, 2-minute WhatsApp nurture, speed-to-lead report
 supabase/auto-messages.sql           automatic WhatsApp after a not-connected call and on stage changes (e.g. Payment pending)
+supabase/automations.sql             the Automations page: last-7-days numbers, last runs, saving a lead nurture flow, off-switches (after auto-messages.sql)
 supabase/sales-tools.sql             lost reasons, daily targets, contact-list batches, Facebook check every 15 minutes
 supabase/team-chat.sql               team chat between telecallers, managers and admins (website and phone app)
 supabase/team-files.sql              photos and files in team chat (private storage bucket, up to 10 MB)
