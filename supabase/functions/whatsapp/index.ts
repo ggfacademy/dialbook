@@ -625,7 +625,7 @@ async function kumudDelete(b: Obj) {
 /* ------------------------------------------------------------------ */
 /* Sending to a lead (used by "send" and by nurture sequences)        */
 /* ------------------------------------------------------------------ */
-async function deliver(acc: Obj, sec: Obj, lead: Obj, o: { template?: Obj; params: string[]; text?: string; headerUrl?: string; media?: Media; senderId: string | null; note?: string }) {
+async function deliver(acc: Obj, sec: Obj, lead: Obj, o: { template?: Obj; params: string[]; text?: string; headerUrl?: string; media?: Media; senderId: string | null; note?: string; data?: Obj }) {
   const template = o.template;
   const headerUrl = String(o.headerUrl || template?.header_url || "").trim();
   if (template?.header_type && !/^https:\/\//i.test(headerUrl)) throw new UserError(`This template needs a public https link to its ${template.header_type}.`);
@@ -657,7 +657,7 @@ async function deliver(acc: Obj, sec: Obj, lead: Obj, o: { template?: Obj; param
       .eq("account_id", acc.id).eq("provider_id", providerId).select("*").single());
   }
   if (status === "sent") {
-    await admin.from("activities").insert({ lead_id: lead.id, actor_id: o.senderId, kind: "msg", text: o.note || (template ? `Template: ${template.name}` : shown.slice(0, 120)), data: { channel: "whatsapp" } });
+    await admin.from("activities").insert({ lead_id: lead.id, actor_id: o.senderId, kind: "msg", text: o.note || (template ? `Template: ${template.name}` : shown.slice(0, 120)), data: { channel: "whatsapp", ...(o.data || {}) } });
     await admin.from("leads").update({ updated_at: new Date().toISOString() }).eq("id", lead.id);
   }
   return { msg, status, error };
@@ -678,7 +678,7 @@ export function fillLeadVars(text: string, v: Obj): string {
 }
 /* ------------------------------------------------------------------ */
 /* Away message: an automatic reply to a lead who writes outside office hours or on a holiday   */
-/* Settings → WhatsApp → Away message (settings.data.away: on, text, start "09:30", end "19:00", */
+/* Automations → Away message (settings.data.away: on, text, start "09:30", end "19:00",          */
 /* days [1..6] with 0 = Sunday, holidays "2026-12-25" one per line). At most once in 12 hours.   */
 /* ------------------------------------------------------------------ */
 const hm = (x: unknown, d: number) => { const m = String(x || "").match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : d; };
@@ -965,9 +965,13 @@ async function runNurture(): Promise<Obj> {
   // First, so that a long run of other messages can't overlap with the next run and send it twice
   const videos = await sendCourseVideos().catch((e) => { console.error("training video:", e); return 0; });
   const nowIso = new Date().toISOString();
+  // Only flows that are on: people of a flow that is switched off wait outside the queue, or 100 of them would block everyone else
+  const { data: on, error: onErr } = await admin.from("nurture_sequences").select("id").eq("active", true);
+  if (onErr) throw new Error(onErr.message);
+  const ids = (on || []).map((q: Obj) => q.id);
   const { data: due, error } = await admin.from("nurture_enrollments")
     .select("*, seq:nurture_sequences(*), lead:leads(id,name,phone,city,stage,dnd,campaign_id,assigned_to)")
-    .eq("status", "active").lte("next_at", nowIso).order("next_at").limit(100);
+    .eq("status", "active").in("sequence_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]).lte("next_at", nowIso).order("next_at").limit(100);
   if (error) throw new Error(error.message);
   const out = { sent: 0, failed: 0, stopped: 0, done: 0, waiting: 0, paused: 0, videos };
   const names: Obj = {};
@@ -989,7 +993,9 @@ async function runNurture(): Promise<Obj> {
     }
     const steps: Obj[] = Array.isArray(seq.steps) ? seq.steps : [];
     const step = steps[e.step];
-    if (!step) { await set({ status: "done" }); out.done++; continue; }
+    // After the last message the lead is due for a call now, unless a call is already planned for later
+    const callNow = async () => { if (seq.end_followup) await admin.from("leads").update({ next_follow_up_at: nowIso }).eq("id", lead.id).or(`next_follow_up_at.is.null,next_follow_up_at.lt.${nowIso}`); };
+    if (!step) { await set({ status: "done" }); out.done++; await callNow(); continue; }
     if (!seq.account_id) { await stop("The sequence has no WhatsApp number"); continue; }
     if (!step.template_id) { await stop(`Step ${e.step + 1} has no template`); continue; }
     const { data: tpl } = await admin.from("wa_templates").select("*").eq("id", step.template_id).maybeSingle();
@@ -1001,18 +1007,28 @@ async function runNurture(): Promise<Obj> {
     }
     const a = accounts[seq.account_id];
     if (!a) { await stop("WhatsApp number not found"); continue; }
-    // On to the next step (or finish). minWait keeps two steps at least an hour apart after a real send.
-    const advance = async (extra: Obj, minWait: number) => {
-      const next = steps[e.step + 1];
-      if (next) {
-        const at = Math.max(new Date(e.enrolled_at).getTime() + Number(next.day || 0) * 864e5, Date.now() + minWait);
-        await set({ step: e.step + 1, next_at: new Date(at).toISOString(), attempts: 0, last_error: null, ...extra });
-      } else {
-        await set({ step: e.step + 1, status: "done", attempts: 0, last_error: null, ...extra });
-        out.done++;
-        if (seq.end_followup) await admin.from("leads").update({ next_follow_up_at: nowIso }).eq("id", lead.id);
-      }
+    // On to the next step (or finish), but only if nothing changed since this run read the person: another run, or an admin who
+    // saved the flow meanwhile, must not make a message go twice. minWait keeps two steps at least an hour apart after a real
+    // send. Someone more than a day behind (the flow was off) gets one message a day, not one an hour.
+    const next = steps[e.step + 1];
+    const advance = async (extra: Obj, minWait: number): Promise<boolean> => {
+      const plan = next ? new Date(e.enrolled_at).getTime() + Number(next.day || 0) * 864e5 : 0;
+      const at = next ? Math.max(plan, Date.now() + (minWait && plan < Date.now() - 864e5 ? 864e5 : minWait)) : 0;
+      const { data: mine, error: mErr } = await admin.from("nurture_enrollments")
+        .update({ step: e.step + 1, attempts: 0, last_error: null, ...(next ? { next_at: new Date(at).toISOString() } : { status: "done" }), ...extra })
+        .eq("id", e.id).eq("step", e.step).eq("status", "active").lte("next_at", nowIso).select("id");
+      if (mErr) { console.error("nurture claim:", mErr.message); return false; }
+      return !!mine?.length;
     };
+    const finish = async () => { if (next) return; out.done++; await callNow(); };
+    // A message they already had from this flow (an admin moved it to a later day) is not sent again
+    if (e.step > 0 && steps.filter((x) => x.template_id === step.template_id).length === 1) {
+      const { data: had } = await admin.from("activities").select("text,data").eq("lead_id", lead.id).eq("kind", "msg").gte("created_at", e.enrolled_at).like("text", "Nurture: %");
+      if ((had || []).some((x: Obj) => String(x.text).endsWith(`(${tpl.name})`) && (x.data?.seq ? x.data.seq === seq.id : String(x.text).startsWith(`Nurture: ${seq.name} · `)))) {
+        if (await advance({}, 0)) await finish();
+        continue;
+      }
+    }
     // WhatsApp blocked this person's last marketing message: the next one is blocked half the time too, so marketing
     // pauses for a week (supabase/wa-marketing-pause.sql). If the check itself fails, the message goes as usual.
     if (tpl.category === "MARKETING") {
@@ -1021,7 +1037,7 @@ async function runNurture(): Promise<Obj> {
       if (pz?.do) {
         out.paused++;
         if (pz.do === "wait") await set({ next_at: pz.until });
-        else if (pz.do === "skip") await advance({}, 0);
+        else if (pz.do === "skip") { if (await advance({}, 0)) await finish(); }
         else await stop(pz.optout ? "WhatsApp pause: turned off marketing messages" : "WhatsApp pause: their last marketing message was blocked");
         continue;
       }
@@ -1044,22 +1060,24 @@ async function runNurture(): Promise<Obj> {
     }
     const vars = { video, video_note: videoNote, first_name: String(lead.name || "").split(" ")[0] || "there", name: lead.name || "", city: lead.city || "", program,
       course: det.course || program, fee: line(det.fee), duration: line(det.duration), timing: line(det.timing), dates: line(det.dates), venue: line(det.venue), certificate: line(det.cert), payment: line(det.payment),
-      company: cfg.company || "", agent: names[lead.assigned_to] || "", phone: lead.phone || "", address: String(seq.address || "").replace(/\s*\n\s*/g, ", ") };  // template values may not contain line breaks
+      company: cfg.company || "", agent: names[lead.assigned_to] || "", phone: lead.phone || "", address: line(seq.address || det.venue) };  // template values may not contain line breaks
     const params = String(step.params ?? "").split("|").map((x) => fillLeadVars(x.trim(), vars)).slice(0, Number(tpl.params) || 0);
     while (params.length < (Number(tpl.params) || 0)) params.push("");
+    if (!(await advance({ last_sent_at: nowIso }, 3600e3))) continue;   // changed meanwhile: the next run takes this person
+    const back = (patch: Obj) => admin.from("nurture_enrollments").update({ step: e.step, status: "active", last_sent_at: e.last_sent_at || null, ignore_pause: !!e.ignore_pause, ...patch }).eq("id", e.id).eq("step", e.step + 1);
     let r: Obj;
-    try { r = await deliver(a.acc, a.sec, lead, { template: tpl, params, headerUrl: step.header_url || "", senderId: null, note: `Nurture: ${seq.name} · step ${e.step + 1} (${tpl.name})` }); }
+    try { r = await deliver(a.acc, a.sec, lead, { template: tpl, params, headerUrl: step.header_url || "", senderId: null, note: `Nurture: ${seq.name} · step ${e.step + 1} (${tpl.name})`, data: { seq: seq.id } }); }
     catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
     if (r.status !== "sent") {
       out.failed++;
       // these never work on a second try: opted out, wrong number, template gone
       const attempts = /WhatsApp Opted|Phone Number & Country Code|No approved template/i.test(String(r.error || "")) ? 3 : (e.attempts || 0) + 1;
-      if (attempts >= 3) await set({ status: "stopped", stop_reason: `Could not send: ${String(r.error || "").slice(0, 200)}`, attempts, last_error: r.error });
-      else await set({ attempts, last_error: r.error, next_at: new Date(Date.now() + 3600e3).toISOString() });
+      if (attempts >= 3) await back({ status: "stopped", stop_reason: `Could not send: ${String(r.error || "").slice(0, 200)}`, attempts, last_error: r.error });
+      else await back({ attempts, last_error: r.error, next_at: new Date(Date.now() + 3600e3).toISOString() });
       continue;
     }
     out.sent++;
-    await advance({ last_sent_at: nowIso }, 3600e3);
+    await finish();
   }
   return out;
 }

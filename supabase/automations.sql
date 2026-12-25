@@ -1,5 +1,6 @@
 -- Dialbook Pro – the Automations page (Manage → Automations): real numbers and last runs for every automation, and
--- saving a lead nurture flow without losing people's place in it.
+-- saving a lead nurture flow without losing people's place in it. (The off-switches of the messages sent after a call or a
+-- stage change are in auto-messages.sql: settings.autoMsg.off.)
 -- Run once in Supabase → SQL Editor, after conversion-boost.sql, wa-marketing-pause.sql and course-video.sql. Safe to run again.
 
 create index if not exists activities_created on public.activities (created_at);
@@ -9,7 +10,7 @@ create index if not exists leads_dnd on public.leads (id) where dnd;
 create or replace function public.automation_overview() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare t0 timestamptz := now() - interval '7 days'; today date := (now() at time zone 'Asia/Kolkata')::date;
-  n jsonb; seq jsonb; team jsonb; cd jsonb; ag jsonb := '{}'::jsonb; jobs jsonb := '{}'::jsonb; fl jsonb; top bigint;
+  n jsonb; seq jsonb; team jsonb; cd jsonb; ag jsonb := '{}'::jsonb; jobs jsonb := '{}'::jsonb; fl jsonb; bad jsonb := '[]'::jsonb; top bigint; h int; hs int; he int;
   mk text[] := (select array_agg(distinct name) from public.wa_templates where category = 'MARKETING');
 begin
   if not public.is_mgr() then raise exception 'managers only'; end if;
@@ -18,7 +19,7 @@ begin
      where created_at > t0 and (text like 'Nurture: %' or text like 'Asked on WhatsApp%' or text in ('AI reply', 'Away message', 'Training video sent (automatic)')
        or text like 'WhatsApp is blocking marketing%' or text like 'New batch added:%' or text like 'AI call started automatically%'
        or text like 'Course linked automatically%' or text like 'Added to campaign%' or text like 'WhatsApp reply%'
-       or text like 'Lead called and the call was missed%' or kind = 'enquiry' or text like 'Moved from the contact list%' or data ?| array['ask_screen', 'notnow'])
+       or text like 'Lead called and the call was missed%' or kind in ('enquiry', 'created') or text like 'Moved from the contact list%' or data ?| array['ask_screen', 'notnow'])
   )
   select jsonb_build_object(
            'ask_city', count(*) filter (where text like 'Asked on WhatsApp which%'), 'ask_place', count(*) filter (where text like 'Asked on WhatsApp where%'),
@@ -27,18 +28,23 @@ begin
            'newbatch', count(*) filter (where text like 'New batch added:%'), 'notnow', count(*) filter (where data ? 'notnow'),
            'backup', count(*) filter (where text like 'AI call started automatically%'), 'autolink', count(*) filter (where text like 'Course linked%' or text like 'Added to campaign%'),
            'stop', count(*) filter (where text like 'WhatsApp reply%do not contact%'), 'callback', count(*) filter (where text like 'Lead called and%'),
-           'replies', count(*) filter (where text like 'WhatsApp reply%'), 'again', count(distinct lead_id) filter (where kind = 'enquiry'), 'oldc', count(*) filter (where text like 'Moved from the contact list%')),
-         (select jsonb_object_agg(k, c) from (select btrim(split_part(substring(x.text from 10), ' · step ', 1)) k, count(*) c from a x where x.text like 'Nurture: %' group by 1) z)
+           'replies', count(*) filter (where text like 'WhatsApp reply%'), 'again', count(distinct lead_id) filter (where kind = 'enquiry'), 'oldc', count(*) filter (where text like 'Moved from the contact list%'),
+           'newchat', count(*) filter (where kind = 'created' and text in ('Interakt message', 'WhatsApp message'))),
+         (select jsonb_object_agg(z.k, z.c) from (
+            select coalesce(x.data->>'seq', s.id::text) k, count(*) c from a x
+              left join public.nurture_sequences s on x.data->>'seq' is null and s.name = btrim(split_part(substring(x.text from 10), ' · step ', 1))
+             where x.text like 'Nurture: %' and coalesce(x.data->>'seq', s.id::text) is not null group by 1) z)
     into n, seq from a;
   select jsonb_build_object('hot', count(*) filter (where body like '🔥%'), 'speed', count(*) filter (where body like '⏱%'), 'late', count(*) filter (where body like '⚠ Auto alert%'),
                             'summary', count(*) filter (where body like '☀ Good morning%' or body like '📊 Team summary%'))
     into team from public.team_messages where created_at > t0 and (body like '🔥%' or body like '⏱%' or body like '⚠ Auto alert%' or body like '☀%' or body like '📊%');
-  n := n || team || (select jsonb_build_object('new_leads', count(*) filter (where assigned_to is not null), 'facebook', count(*) filter (where source ~* 'facebook|instagram'))
+  n := n || team || (select jsonb_build_object('new_leads', count(*) filter (where assigned_to is not null), 'facebook', count(*) filter (where created_by is null and source ~* 'facebook|instagram'),
+                              'web', count(*) filter (where created_by is null and source !~* '(facebook|instagram|interakt|whatsapp|incoming)'),
+                              'answers', count(*) filter (where created_by is null and (coalesce(screen_dates, '') <> '' or coalesce(screen_fee, '') <> '')))
                        from public.leads where created_at > t0 and not coalesce(contact_only, false))
          || jsonb_build_object('dnd', (select count(*) from public.leads where dnd),
-              'newchat', (select count(*) from public.leads l where l.created_at > t0 and l.created_by is null and not coalesce(l.contact_only, false)
-                            and exists (select 1 from public.wa_messages w where w.lead_id = l.id and w.direction = 'in' and w.created_at < l.created_at + interval '10 minutes')),
               'noanswer', (select count(*) from public.calls where started_at > t0 and note = 'Auto: call did not connect'),
+              'phone', (select count(*) from public.calls where started_at > t0 and source = 'phone'),
               -- people whose last marketing message was blocked in the past week and who have not written since (as wa_marketing_pause)
               'paused_now', (select count(*) from (select distinct on (w.lead_id) w.lead_id, w.created_at, w.status from public.wa_messages w
                                 where w.direction = 'out' and w.created_at > now() - interval '6 days 20 hours' and w.template_name = any(mk)
@@ -70,11 +76,20 @@ begin
              -- a job that failed only because its function was missing, and the function is there now, is waiting for its next run
              or (d.return_message like '%does not exist%' and to_regproc('public.' || coalesce(substring(d.return_message from 'function (?:public\.)?([a-z_]+)\('), '-')) is not null))), '{}'::jsonb)
       into jobs from cron.job j
-      join lateral (select r.start_time, r.status, r.return_message from cron.job_run_details r
+      left join lateral (select r.start_time, r.status, r.return_message from cron.job_run_details r   -- left: a new job that has not run yet is listed without a time
                      where r.jobid = j.jobid and r.runid > top - 9000 and r.status in ('succeeded', 'failed') order by r.runid desc limit 1) d on true
      where j.active;
   end if;
-  return jsonb_build_object('at', now(), 'n', n, 'seq', coalesce(seq, '{}'::jsonb), 'countdown', coalesce(cd, '[]'::jsonb), 'flows', coalesce(fl, '{}'::jsonb), 'agent', ag, 'jobs', jobs);
+  -- what the schedule itself cannot see: a Facebook page or the calendar that answers with an error, messages that are stuck
+  select coalesce(jsonb_agg(jsonb_build_object('k', 'fb', 'name', l.name)), '[]'::jsonb) into bad from public.lead_sources l where l.active and l.kind = 'facebook' and coalesce(l.last_error, '') <> '';
+  if to_regclass('public.training_cal_config') is not null then
+    select bad || coalesce(jsonb_agg(jsonb_build_object('k', 'cal')), '[]'::jsonb) into bad from public.training_cal_config where coalesce(last_error, '') <> '';
+  end if;
+  select coalesce((data->'nurture'->>'startHour')::int, 9), coalesce((data->'nurture'->>'endHour')::int, 20) into hs, he from public.settings where id = 1;
+  h := extract(hour from now() at time zone 'Asia/Kolkata');
+  if h > hs and h < he and (select count(*) from public.nurture_enrollments e join public.nurture_sequences s on s.id = e.sequence_id and s.active
+                             where e.status = 'active' and e.next_at < now() - interval '45 minutes') > 5 then bad := bad || '[{"k": "stuck"}]'::jsonb; end if;
+  return jsonb_build_object('at', now(), 'bad', bad, 'n', n, 'sent', coalesce(seq, '{}'::jsonb), 'countdown', coalesce(cd, '[]'::jsonb), 'flows', coalesce(fl, '{}'::jsonb), 'agent', ag, 'jobs', jobs);
 end $$;
 revoke execute on function public.automation_overview() from anon, public;
 grant execute on function public.automation_overview() to authenticated;
@@ -84,7 +99,8 @@ grant execute on function public.automation_overview() to authenticated;
 drop function if exists public.automation_countdown_set(uuid, boolean);
 
 -- Save a flow's messages. p_from says, for each new message, which old one it was (-1 = a new one), so everyone who is
--- part-way keeps their place: next comes the first message after the last one they already had, on its own day.
+-- part-way keeps their place: next comes the first message after the last one they already had, on its own day. When a
+-- message they had is moved to a later day, they go on with the ones in between, and the sender leaves out the moved one.
 -- People still waiting for the first message keep their time (contact lists are spread over several days).
 create or replace function public.nurture_steps_save(p_seq uuid, p_steps jsonb, p_from int[]) returns int
 language plpgsql security definer set search_path = public as $$
@@ -96,8 +112,10 @@ begin
   if len <> coalesce(array_length(p_from, 1), 0) then raise exception 'the messages could not be read'; end if;
   select coalesce(steps, '[]'::jsonb) into old from public.nurture_sequences where id = p_seq for update;
   if not found then raise exception 'flow not found'; end if;
-  with m as (   -- the place after the last message they already had (messages 0 … step - 1 were sent): nothing is sent twice
-    select e.id, coalesce((select max(f.i)::int from unnest(p_from) with ordinality f(o, i) where f.o >= 0 and f.o < e.step), 0) st
+  with m as (   -- the place after the last message they already had, so that nothing is sent twice or left out
+    -- ("had" = messages 0 … step - 1), but never past one they have not had
+    select e.id, least(coalesce((select max(f.i)::int from unnest(p_from) with ordinality f(o, i) where f.o >= 0 and f.o < e.step), 0),
+                       coalesce((select min(f.i)::int - 1 from unnest(p_from) with ordinality f(o, i) where f.o >= e.step), len)) st
       from public.nurture_enrollments e where e.sequence_id = p_seq and e.status = 'active'
   ), x as (
     select m.id, m.st, e.step > 0 and m.st < len
@@ -115,50 +133,5 @@ begin
 end $$;
 revoke execute on function public.nurture_steps_save(uuid, jsonb, int[]) from anon, public;
 grant execute on function public.nurture_steps_save(uuid, jsonb, int[]) to authenticated;
-
--- Off-switches for the messages sent after a call and when a lead moves to a stage (settings.autoMsg.off = {missed, <stage id>}),
--- so switching one off keeps the chosen messages for later. Same functions as auto-messages.sql, with that one check added.
-create or replace function public.calls_auto_msg() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare cfg jsonb; seq uuid; conn boolean;
-begin
-  if new.outcome is null or new.outcome = '' or (tg_op = 'UPDATE' and new.outcome is not distinct from old.outcome) then return new; end if;
-  select data into cfg from public.settings where id = 1;
-  if cfg->'autoMsg'->'off'->>'missed' = 'true' then return new; end if;
-  seq := nullif(cfg->'autoMsg'->>'missed', '')::uuid;
-  if seq is null then return new; end if;
-  select coalesce((d->>'connected')::boolean, false) into conn
-    from jsonb_array_elements(coalesce(cfg->'dispositions', '[]'::jsonb)) d where d->>'id' = new.outcome limit 1;
-  if conn is distinct from false then return new; end if;          -- connected (or unknown outcome): no message
-  if new.outcome = 'wrong' or new.outcome = 'dnd' then return new; end if;
-  perform public.auto_msg_enroll(new.lead_id, seq);
-  return new;
-exception when others then
-  raise warning 'calls_auto_msg: %', sqlerrm;                      -- never block saving a call
-  return new;
-end $$;
-
-create or replace function public.leads_stage_auto_msg() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare cfg jsonb; seq uuid; tmr timestamptz;
-begin
-  if new.stage is not distinct from old.stage then return new; end if;
-  select data into cfg from public.settings where id = 1;
-  if cfg->'autoMsg'->'off'->>new.stage = 'true' then return new; end if;
-  -- the program's own message for this stage (e.g. its payment QR) first, then the general one
-  seq := coalesce(nullif(cfg->'autoMsg'->'campStages'->(new.campaign_id::text)->>new.stage, '')::uuid,
-                  nullif(cfg->'autoMsg'->'stages'->>new.stage, '')::uuid);
-  if seq is null then return new; end if;
-  perform public.auto_msg_enroll(new.id, seq, interval '1 day');
-  -- remind the owner to follow up tomorrow at 11 am (India time) if nothing earlier is planned
-  tmr := (date_trunc('day', now() at time zone 'Asia/Kolkata') + interval '1 day 11 hours') at time zone 'Asia/Kolkata';
-  if new.next_follow_up_at is null or new.next_follow_up_at < now() then
-    update public.leads set next_follow_up_at = tmr where id = new.id;
-  end if;
-  return new;
-exception when others then
-  raise warning 'leads_stage_auto_msg: %', sqlerrm;
-  return new;
-end $$;
 
 notify pgrst, 'reload schema';

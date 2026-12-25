@@ -193,7 +193,7 @@ Send approved templates automatically over the days after a lead arrives, for ex
    For several languages, make one flow per language (for example "Tamil follow-up" with the Tamil templates, "Telugu follow-up", and an "Any language" one in English). Each lead gets the most specific match: program first, then language, then city (from the lead's City field); a sequence with nothing set is the fallback.
 4. New leads join automatically. Use **More → Add leads you already have** for older leads, or **Start sequence** on a lead.
 
-A lead's sequence stops when they reply on WhatsApp, are converted or lost, or are marked do not call. After the last step, the lead moves to today's follow-ups for a call. Messages go out between 9:00 and 20:00 IST; you can change the hours on the Automations page. Each lead page shows which step it is on, with a **Stop** button.
+A lead's sequence stops when they reply on WhatsApp, are converted or lost, or are marked do not call. After the last step, the lead moves to today's follow-ups for a call, unless a later call is already planned. When a flow was switched off for a while, people in it get one message a day after it is on again. Messages go out between 9:00 and 20:00 IST; you can change the hours on the Automations page. Each lead page shows which step it is on, with a **Stop** button.
 
 ### 8e. Option D – Own WhatsApp by QR code
 This links a normal WhatsApp or WhatsApp Business app, the same way WhatsApp Web does. It runs through **Evolution API**, a free, open-source WhatsApp gateway you host yourself.
@@ -367,7 +367,7 @@ supabase/merge-duplicates.sql        merges leads duplicated by importing a file
 supabase/pipeline-contacts.sql       keeps the contact list out of Pipeline counts; moves untouched old imports to the contact list
 supabase/conversion.sql              hot leads from form answers, new enquiries due at once, 2-minute WhatsApp nurture, speed-to-lead report
 supabase/auto-messages.sql           automatic WhatsApp after a not-connected call and on stage changes (e.g. Payment pending)
-supabase/automations.sql             the Automations page: last-7-days numbers, last runs, saving a lead nurture flow, off-switches (after auto-messages.sql)
+supabase/automations.sql             the Automations page: last-7-days numbers, last runs, saving a lead nurture flow (after auto-messages.sql)
 supabase/sales-tools.sql             lost reasons, daily targets, contact-list batches, Facebook check every 15 minutes
 supabase/team-chat.sql               team chat between telecallers, managers and admins (website and phone app)
 supabase/team-files.sql              photos and files in team chat (private storage bucket, up to 10 MB)
