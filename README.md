@@ -333,7 +333,7 @@ timing, dates, venue), fills them in for the existing Gold Appraisal (GAC) campa
 Every night at 2:00 am India time, GitHub copies the CRM data into your Dropbox folder `/CRM` (on the PC: `F:\Dropbox\CRM`) as `dialbook-YYYY-MM-DD.zip`. (If the Dropbox app was created with **App folder** access, they are in `F:\Dropbox\Apps\<app name>\CRM` instead.) Each zip has the main tables as CSV files for Excel (`csv/leads.csv`…), a full copy for restoring (`database.sql`, `logins.sql`) and a README. The last 30 days are kept. Call recordings are not included.
 
 Set it up once:
-1. Open `https://ggfacademy.github.io/dialbook/backup-setup.html` and follow it. At the end it gives two values, `DROPBOX_APP_KEY` and `DROPBOX_REFRESH_TOKEN`.
+1. Open `https://dialpro.globalgoldfoundation.com/backup-setup.html` and follow it. At the end it gives two values, `DROPBOX_APP_KEY` and `DROPBOX_REFRESH_TOKEN`.
 2. Supabase → **Connect** (top of the project) → **Session pooler** → copy the URI. Replace `[YOUR-PASSWORD]` with your database password (reset it in **Project Settings → Database** if needed; use only letters and numbers).
 3. GitHub → this repository → **Settings → Secrets and variables → Actions → New repository secret**, three times: `SUPABASE_DB_URL` (the URI), `DROPBOX_APP_KEY`, `DROPBOX_REFRESH_TOKEN`.
 4. **Actions → Daily backup to Dropbox → Run workflow** to test. A green tick means the zip is in Dropbox.
