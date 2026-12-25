@@ -106,7 +106,9 @@ x:'<path d="M6 6l12 12M18 6L6 18"/>',
 skip:'<path d="M5 5l10 7-10 7zM19 5v14"/>',
 more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
 edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',
-play:'<path d="M7 4l13 8-13 8z"/>'
+play:'<path d="M7 4l13 8-13 8z"/>',
+bldg:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 21v-4h6v4M8.5 7h.01M12 7h.01M15.5 7h.01M8.5 11h.01M12 11h.01M15.5 11h.01"/>',
+mobile:'<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/>'
 };
 const ic=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
 
@@ -222,7 +224,10 @@ const adInfo=l=>{const e=l.extra&&typeof l.extra==='object'?l.extra:{};
 const srcMerge=x=>{const u=String(x).trim().toUpperCase();return /^(FACEBOOK.*|FB( ADS?| LEADS?)?|META( ADS?| LEADS?)?)$/.test(u)?'FACEBOOK':['PHONE CALL','OTHERS','OTHER'].includes(u)?'INCOMING CALL':u};
 const srcOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+[...new Set([...S.cfg.sources,...(S.lsNames||[]),'Interakt','WhatsApp','Newspaper',...(sel&&sel!=='_none'?[sel]:[])].map(srcMerge))].map(s=>opt(s,s,String(sel||'').toUpperCase())).join('');   // sources are saved in capitals (supabase/sources-caps.sql)
 const prioOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+opt('hot','Hot',sel)+opt('warm','Warm',sel)+opt('cold','Cold',sel);
-const head=(title,sub,actions='')=>`<div class="page-head"><div><h1>${esc(title)}</h1>${sub?`<p class="muted">${sub}</p>`:''}</div><div class="row">${actions}</div></div>`;
+// page title with one accent letter (the Workspace look shows it in lime, like the Dashboard's ring "o")
+const limeTitle=t=>{t=String(t||'');let i=t.search(/o/i),ring=i>=0;if(!ring){i=t.slice(1).search(/[aeiu]/i);i=i>=0?i+1:(t.length>1?1:0)}
+  return t?`${esc(t.slice(0,i))}<span class="${ring?'ring-o':'lime-l'}">${esc(t[i])}</span>${esc(t.slice(i+1))}`:''};
+const head=(title,sub,actions='')=>`<div class="page-head"><div><h1 aria-label="${esc(title)}">${limeTitle(title)}</h1>${sub?`<p class="muted">${sub}</p>`:''}</div><div class="row">${actions}</div></div>`;
 const endToday=()=>sod(now())+DAY;
 
 /* ---------- data operations ---------- */
@@ -2892,6 +2897,12 @@ const tplOff=t=>/REJECTED|DISABLED|PAUSED|PENDING|IN_APPEAL|DELETED|LIMIT_EXCEED
 const waNeedsTemplate=(acc,lastIn)=>acc&&(acc.provider==='meta'||acc.provider==='twilio')&&(!lastIn||now()-ts(lastIn)>24*36e5);
 function openChat(leadId){S.wa.lead=leadId;closeDrawer();closeModal();go('wa')}
 /* A failed WhatsApp message: a plain-language reason, with the provider's own words under "Details" */
+/* Which WhatsApp a message went through: the company number (Interakt / Meta / Twilio…) or an employee's own WhatsApp
+   linked with a QR code. Every message shows it, so nobody mixes up the two. */
+const waChan=a=>a&&a.provider==='qr'?'own':'biz';
+const waChanName=a=>!a?'Company number':a.provider==='qr'?(!a.owner_id?'Own WhatsApp':`${a.owner_id===S.me.id?'Your':(nameOf(a.owner_id)||'Staff').split(' ')[0]+"'s"} own WhatsApp`):'Company number';
+const waChanTag=(a,pre='')=>`<span class="ch-tag ch-${waChan(a)}">${ic(waChan(a)==='own'?'mobile':'bldg')}${esc(pre+(pre?waChanName(a).replace(/^(Your|Company)/,w=>w.toLowerCase()):waChanName(a)))}</span>`;
+const waBothKinds=()=>S.wa.accounts.some(a=>a.provider==='qr')&&S.wa.accounts.some(a=>a.provider!=='qr');
 function waErrHTML(err){const e=String(err||'');let why='The provider did not accept this message.';
   let t=e.match(/no approved template found with name '([^']+)' and language '([^']+)'/i);
   if(t)why=`Template “${t[1]}” (${t[2]}) is not approved in Interakt under this exact name and language. Check Interakt → Templates, then Settings → WhatsApp → Templates here.`;
@@ -2900,6 +2911,11 @@ function waErrHTML(err){const e=String(err||'');let why='The provider did not ac
   else if(/balance|credit|wallet|insufficient/i.test(e))why='Not enough balance in the WhatsApp provider account.';
   else if(/param|variable|placeholder/i.test(e))why='The template values do not match the template (number of {{1}}, {{2}}… values).';
   else if(/unauth|token|api key|401|403/i.test(e))why='The WhatsApp provider rejected the API key. Check Settings → WhatsApp.';
+  else if(/ecosystem|131049/i.test(e))why='WhatsApp held this back: this person has had many marketing messages lately (from all businesses). Call them, or try again after a few days.';
+  else if(/experiment|130472/i.test(e))why='WhatsApp is testing “no marketing messages” on this number. Call them instead.';
+  else if(/undeliverable|user not found|not available for the organization|131026/i.test(e))why='This number does not seem to be on WhatsApp, or cannot receive messages.';
+  else if(/stop receiving marketing|opted.?out|131050/i.test(e))why='This person has turned off marketing messages from us on WhatsApp.';
+  else if(/something went wrong|503|upstream|timeout/i.test(e))why='WhatsApp or the provider had a problem at that moment. Send it again.';
   return `<div class="wa-err"><b>Not delivered</b><span>${esc(why)}</span><details><summary>Details</summary>${esc(e)}</details></div>`}
 // A message's text, or for a picture / video sent as a file ("📎 name, caption, link") the picture itself
 function waBodyHTML(m){const b=String(m.body||''),url=(m.media_type==='image'||m.media_type==='video')?(b.match(/https:\/\/\S+/g)||[]).pop():'';
@@ -2913,24 +2929,27 @@ function fmtWhen(t){t=ts(t);if(!t)return'';return sod(t)===sod(now())?new Date(t
 V.wa={mount(){
   const setupHint=!S.wa.accounts.length?`<div class="banner"><b>No WhatsApp connected yet.</b><span>${isAdmin()?'Connect your company number (WhatsApp Business API or any provider), or link your own WhatsApp with a QR code.':'Ask your admin to connect the company number, or link your own WhatsApp with a QR code.'}</span><button class="btn sm primary" data-act="nav" data-v="settings">Open WhatsApp settings</button></div>`:'';
   const f=S.wa.f;
-  return head('WhatsApp',isMgr()?'Every chat your team has with leads, in one place.':'Your chats with your leads.',`<button class="btn" data-act="nav" data-v="settings">${ic('gear')}WhatsApp settings</button>`)+setupHint+
+  return head('WhatsApp',(isMgr()?'Every chat your team has with leads, in one place.':'Your chats with your leads.')+(waBothKinds()?`<span class="wa-legend">${waChanTag(S.wa.accounts.find(a=>a.provider!=='qr'))}${waChanTag({provider:'qr',owner_id:''})}</span>`:''),`<button class="btn" data-act="nav" data-v="settings">${ic('gear')}WhatsApp settings</button>`)+setupHint+
   `<div class="wa-wrap ${S.wa.lead?'wa-open':''}" id="waWrap"><div class="wa-list"><div class="wa-tools"><input class="input" id="waQ" type="search" placeholder="Search name or number" value="${esc(f.q)}" aria-label="Search chats">
     <div class="row"><button class="chip-toggle" data-act="waUnread" aria-pressed="${f.unread}">Unread only</button>${isMgr()?`<select class="input" id="waAgent" style="width:auto;flex:1" aria-label="Employee">${agentOpts(f.agent,'All employees')}</select>`:''}</div>
     ${S.wa.accounts.length>1?`<select class="input" id="waAccF" aria-label="WhatsApp number">${opt('','All numbers',f.acc)}${S.wa.accounts.map(a=>opt(a.id,a.provider==='qr'?`${a.owner_id===S.me.id?'My':nameOf(a.owner_id).split(' ')[0]+"'s"} WhatsApp`:`${a.name}${a.phone?' · '+a.phone:''}`,f.acc)).join('')}</select>`:''}</div>
-    <div id="waConvs">${loadingHTML}</div></div>
+    <div id="waConvs">${S.wa.convHTML&&S.wa.convKey===waConvKey()?S.wa.convHTML:loadingHTML}</div></div>
     <div class="wa-thread" id="waThread">${S.wa.lead?loadingHTML:'<div class="empty" style="margin:16px">Pick a chat on the left, or press WhatsApp on any lead to start one.</div>'}</div></div>`;
 },async load(){
   const rv=S.rv;if(!S.wa.loaded)await loadWa();
-  const f=S.wa.f;
+  const f=S.wa.f;const th=S.wa.lead&&!S.wa.skipThread?waThread(rv).catch(()=>{}):null;S.wa.skipThread=false;   // the open chat loads at the same time as the list
   const convs=await rpc('wa_conversations',{p_agent:isMgr()?(f.agent||null):null,p_account:f.acc||null,p_unread:f.unread,p_search:f.q.trim(),p_limit:200});
   if(rv!==S.rv)return;const box=$('#waConvs');if(!box)return;
+  const both=waBothKinds();
   box.innerHTML=convs.length?convs.map(c=>{const who=c.last_dir==='out'?(c.last_sender===S.me.id?'You':c.last_sender?nameOf(c.last_sender).split(' ')[0]:'Auto'):'';
     return `<button class="wa-conv ${S.wa.lead===c.lead_id?'on':''}${c.unread?' unread':''}" data-act="waOpen" data-id="${c.lead_id}">${avatar(c.lead_name||c.phone)}
     <span class="grow"><span class="wa-l1"><b class="wa-name">${esc(c.lead_name||c.phone)}</b><span class="wa-time">${esc(fmtWhen(c.last_at))}</span></span>
-    <span class="wa-l2"><span class="wa-snip">${who?`<span class="wa-who">${esc(who)}:</span> `:''}${esc((c.last_body||'').replace(/\s+/g,' ').slice(0,90))}</span>${c.unread?`<span class="wa-unread">${c.unread}</span>`:''}</span>
+    <span class="wa-l2"><span class="wa-snip">${both?waChanTag(S.wa.accounts.find(a=>a.id===c.last_account)):''}${who?`<span class="wa-who">${esc(who)}:</span> `:''}${esc((c.last_body||'').replace(/\s+/g,' ').slice(0,90))}</span>${c.unread?`<span class="wa-unread">${c.unread}</span>`:''}</span>
     ${isMgr()&&c.assigned_to?`<span class="wa-agent">${avatar(nameOf(c.assigned_to),'xs',c.assigned_to)}${esc(nameOf(c.assigned_to))}</span>`:''}</span></button>`}).join(''):`<p class="muted small" style="padding:12px">${f.unread||f.q?'No chats match.':'No chats yet.'}</p>`;
-  if(S.wa.lead)await waThread(rv);
+  S.wa.convHTML=box.innerHTML;S.wa.convKey=waConvKey();
+  if(th)await th;
 }};
+const waConvKey=()=>{const f=S.wa.f;return [S.me&&S.me.id,f.agent||'',f.acc||'',f.unread?1:0,(f.q||'').trim()].join('|')};
 
 async function waThread(rv,keepComposer){
   const id=S.wa.lead;const [lr,mr,ar]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('wa_messages').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(300),
@@ -2941,10 +2960,11 @@ async function waThread(rv,keepComposer){
   const usable=waUsable();
   if(!S.wa.sendAcc||!usable.find(a=>a.id===S.wa.sendAcc)){const lastAcc=[...msgs].reverse().find(m=>m.account_id&&usable.find(a=>a.id===m.account_id))?.account_id;S.wa.sendAcc=lastAcc||usable[0]?.id||''}
   const acc=S.wa.accounts.find(a=>a.id===S.wa.sendAcc);
-  let lastDay='';const bubbles=msgs.map(m=>{const a=S.wa.accounts.find(x=>x.id===m.account_id);const dd=new Date(ts(m.created_at));const day=dd.toDateString();
+  const mixed=new Set(msgs.map(m=>waChan(S.wa.accounts.find(x=>x.id===m.account_id)))).size>1;   // this chat used both the company number and someone's own WhatsApp
+  let lastDay='';const bubbles=msgs.map(m=>{const a=S.wa.accounts.find(x=>x.id===m.account_id);const dd=new Date(ts(m.created_at));const day=dd.toDateString();const out=m.direction==='out';
     const sep=day!==lastDay?`<div class="wa-day"><span>${esc(day===new Date().toDateString()?'Today':day===new Date(now()-DAY).toDateString()?'Yesterday':dd.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}))}</span></div>`:'';lastDay=day;
-    return sep+`<div class="bub ${m.direction}"><div class="bub-in">${m.template_name?`<span class="tag" style="margin-bottom:4px">Template · ${esc(m.template_name)}</span><br>`:''}${waBodyHTML(m)}${m.error?waErrHTML(m.error):''}
-    <div class="bub-meta" title="${esc((a?a.name+' · ':'')+fmtDT(m.created_at))}">${m.direction==='out'?esc(m.sender_id?nameOf(m.sender_id).split(' ')[0]:'Automatic')+' · ':''}${esc(dd.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} ${m.direction==='out'?tick(m.status):''}</div></div></div>`}).join('')||'<p class="muted small" style="text-align:center">No messages yet. Say hello, or send an approved template.</p>';
+    return sep+`<div class="bub ${m.direction} ch-${waChan(a)}${m.error?' has-err':''}"><div class="bub-in">${m.template_name?`<span class="bub-tpl">${ic('flag')}Template · ${esc(m.template_name)}</span>`:''}${waBodyHTML(m)}${m.error?waErrHTML(m.error):''}
+    <div class="bub-meta" title="${esc((a?a.name+' · ':'')+fmtDT(m.created_at))}">${out?waChanTag(a):mixed?waChanTag(a,'to '):''}<span class="bub-when">${out?esc(m.sender_id?nameOf(m.sender_id).split(' ')[0]:'Automatic')+' · ':''}${esc(dd.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} ${out?tick(m.status):''}</span></div></div></div>`}).join('')||'<p class="muted small" style="text-align:center">No messages yet. Say hello, or send an approved template.</p>';
   const needT=waNeedsTemplate(acc,lastIn);
   // the Facebook/Instagram ad the chat came from ("Hello! Can I get more info on this?" says nothing by itself)
   const adTxt=ar?.data?.[0]?.text||'',adBody=((adTxt.match(/ body: (.*?)(?: · (?:headline|media_type|image_url|video_url):|$)/s)||[])[1]||(adTxt.match(/ headline: (.*?)(?: · |$)/s)||[])[1]||'').split('\n').map(x=>x.trim()).filter(Boolean)[0]||'';
@@ -2956,9 +2976,9 @@ async function waThread(rv,keepComposer){
   }
   $('#waMsgs').innerHTML=adNote+bubbles;$('#waMsgs').scrollTop=$('#waMsgs').scrollHeight;
   $$('#waMsgs .bub-img').forEach(im=>im.addEventListener(im.tagName==='IMG'?'load':'loadedmetadata',()=>{const b=$('#waMsgs');if(b)b.scrollTop=b.scrollHeight},{once:true}));
-  const win=$('#waWin');if(win){const left=lastIn?ts(lastIn)+DAY-now():0;win.innerHTML=!acc||acc.provider==='qr'?'':left>0?`<span class="wa-win ok" title="Free messages are allowed until ${esc(fmtDT(ts(lastIn)+DAY))}">Reply window · ${left>36e5?Math.floor(left/36e5)+'h':Math.max(1,Math.round(left/6e4))+'m'} left</span>`:'<span class="wa-win tpl" title="The customer has not messaged in the last 24 hours">Template only</span>'}
+  const win=$('#waWin');if(win){const left=lastIn?ts(lastIn)+DAY-now():0;win.innerHTML=!acc||acc.provider==='qr'?'':left>0?`<span class="wa-win ok" title="Free messages are allowed until ${esc(fmtDT(ts(lastIn)+DAY))}"><span class="wa-win-l">Reply window · </span>${left>36e5?Math.floor(left/36e5)+'h':Math.max(1,Math.round(left/6e4))+'m'} left</span>`:'<span class="wa-win tpl" title="The customer has not messaged in the last 24 hours">Template only</span>'}
   const comp=$('#waComp');const typed=$('#waText')?.value||'';
-  comp.innerHTML=usable.length?`<div class="wa-tbar"><label class="wa-from"><span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,`${a.name} · ${a.provider==='qr'?'own WhatsApp':PROV[a.provider]}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waSaved" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>${ic('msg')}Saved replies</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Open in the WhatsApp app">↗<span> Open in WhatsApp app</span></a></div>
+  comp.innerHTML=usable.length?`<div class="wa-tbar"><label class="wa-from ch-${waChan(acc)}">${ic(waChan(acc)==='own'?'mobile':'bldg')}<span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,a.provider==='qr'?waChanName(a):`Company number · ${a.name}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waSaved" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>${ic('msg')}Saved replies</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Opens WhatsApp on your own phone or computer. Messages sent there come from your own number and are not saved in Dialpro.">↗<span> Open in my WhatsApp app</span></a></div>
     ${needT?`<p class="wa-note">This customer has not messaged this number in the last 24 hours, so WhatsApp only allows an approved <b>template</b> right now.</p>`:''}
     <div class="wa-input"><textarea class="input" id="waText" rows="1" placeholder="${needT?'Pick a template to start the chat':'Type a message'}" ${needT?'disabled':''}>${esc(typed)}</textarea><button class="btn primary wa-send" data-act="waSend" ${needT?'disabled':''} aria-label="Send">${ic('send')}</button></div>`
     :`<p class="small muted" style="margin:0">No WhatsApp number is ready to send from. <button class="btn sm" data-act="nav" data-v="settings">Connect one</button> <a class="btn sm ghost" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener">Open in WhatsApp app</a></p>`;
@@ -2967,7 +2987,7 @@ async function waThread(rv,keepComposer){
 }
 async function waSendText(btn){
   const t=$('#waText');const text=t.value.trim();if(!text)return;btn.disabled=true;
-  try{await waFn({action:'send',lead_id:S.wa.lead,account_id:$('#waAcc').value,text});t.value='';await waThread(S.rv,true);V.wa.load()}catch(e){fail(e)}finally{btn.disabled=false}
+  try{await waFn({action:'send',lead_id:S.wa.lead,account_id:$('#waAcc').value,text});t.value='';await waThread(S.rv,true);S.wa.skipThread=true;V.wa.load()}catch(e){fail(e)}finally{btn.disabled=false}
 }
 /* Attach a file (brochure, certificate sample, poster…) in a WhatsApp chat. Files live in the public "wa-media"
    storage bucket (supabase/wa-media.sql), shared by the whole team. Only inside the 24-hour reply window. */
@@ -3009,7 +3029,7 @@ function waTemplateModal(){
 }
 async function waTemplateSend(btn){
   btn.disabled=true;
-  try{await waFn({action:'send',lead_id:S.wa.lead,account_id:$('#waAcc')?.value||S.wa.sendAcc,template_id:$('#tplSel').value,params:$$('.tplP').map(x=>x.value),header_url:$('#tplHUrl')?.value.trim()||undefined});closeModal();toast('Template sent');await waThread(S.rv,true);V.wa.load()}
+  try{await waFn({action:'send',lead_id:S.wa.lead,account_id:$('#waAcc')?.value||S.wa.sendAcc,template_id:$('#tplSel').value,params:$$('.tplP').map(x=>x.value),header_url:$('#tplHUrl')?.value.trim()||undefined});closeModal();toast('Template sent');await waThread(S.rv,true);S.wa.skipThread=true;V.wa.load()}
   catch(e){fail(e);btn.disabled=false}
 }
 
@@ -3381,7 +3401,7 @@ document.addEventListener('click',async e=>{
     case'waSavedPick':{const x=(S.cfg.templates||[])[+v];if(!x)break;closeModal();const ta=$('#waText');if(!ta)break;ta.value=fillTpl(x.body,S.wa.threadLead);ta.focus();ta.dispatchEvent(new Event('input',{bubbles:true}));break}
     case'waLibDel':arm(t,async()=>{const {error}=await sb.storage.from('wa-media').remove([v]);if(error)throw error;toast('File deleted');waLibLoad()});break;
     case'waAttSend':{const r=document.querySelector('input[name=waAtt]:checked');if(!r){toast('Pick a file or upload one.');break}
-      t.disabled=true;try{await waFn({action:'send',lead_id:S.wa.lead,account_id:$('#waAcc')?.value||S.wa.sendAcc,text:$('#waCap').value.trim(),media:{url:r.value,name:r.dataset.n,type:fileKind(r.dataset.n||r.value)}});closeModal();toast('File sent');await waThread(S.rv,true);V.wa.load()}catch(e){fail(e)}finally{t.disabled=false}break}
+      t.disabled=true;try{await waFn({action:'send',lead_id:S.wa.lead,account_id:$('#waAcc')?.value||S.wa.sendAcc,text:$('#waCap').value.trim(),media:{url:r.value,name:r.dataset.n,type:fileKind(r.dataset.n||r.value)}});closeModal();toast('File sent');await waThread(S.rv,true);S.wa.skipThread=true;V.wa.load()}catch(e){fail(e)}finally{t.disabled=false}break}
     case'waTpl':waTemplateModal();break;
     case'waTplSend':await waTemplateSend(t);break;
     case'waConnect':S.wa.newProv=S.wa.newProv||'meta';waConnectModal(id);break;
