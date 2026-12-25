@@ -2514,7 +2514,7 @@ window.addEventListener('popstate',e=>{if(!S.me)return;const st=e.state||{};
   const h=(location.hash||'').slice(1),v=V[h]?h:h.startsWith('wa:')?'wa':'home';
   if(v==='automations'&&st.tab&&st.tab!==S.au.tab){S.au.tab=st.tab;if(v===S.view)auRender()}
   if(v===S.view)return;
-  if(S.view==='settings'&&S.sdirty&&!confirm('Leave Settings without saving your changes?')){try{history.pushState({v:'settings'},'','#settings')}catch(_){}return}
+  if(S.view==='settings'&&S.sdirty&&!S.sdSave&&!confirm('Leave Settings without saving your changes?')){try{history.pushState({v:'settings'},'','#settings')}catch(_){}return}
   go(v,{back:true})});
 let liveT;
 document.addEventListener('focusout',e=>{if(S.dwStale&&e.target.closest&&e.target.closest('#dwInfo')){S.dwStale=false;setTimeout(()=>{const ae=document.activeElement;if(S.openLead&&!(ae&&ae.closest&&ae.closest('#dwInfo')&&ae.matches('input:not([type=checkbox]),textarea')))loadDrawer().catch(()=>{})},400)}});
@@ -2588,7 +2588,7 @@ document.addEventListener('click',async e=>{
   if(a==='lead'&&e.target.closest('input,select,textarea,a,label.li-sel,button:not([data-act="lead"])'))return;
   try{switch(a){
     case'fanTog':{if(document.getElementById('fan'))fanClose();else{fanOpen(t);setTimeout(()=>$('#fan .fan-it')?.focus({preventScroll:true}),60)}break}
-    case'nav':fanClose();if(S.view==='settings'&&v!=='settings'&&S.sdirty&&!confirm('Leave Settings without saving your changes?'))break;closeModal();go(v);break;
+    case'nav':fanClose();if(S.view==='settings'&&v!=='settings'&&S.sdirty&&!S.sdSave&&!confirm('Leave Settings without saving your changes?'))break;closeModal();go(v);break;
     case'waOpen':openChat(id);break;
     case'sendForm':{const l=S.lead;if(!l)break;if(cDet(camp(l.campaign_id)).form==='none'){toast('This course has no application form (Campaigns → Edit → Application form).');break}
       modal(`<h2>Send the ${formName(l)} application form</h2><p class="small muted" style="margin-top:-6px">The candidate fills it on the phone, taps <b>Print / Save as PDF</b>, signs it and brings it on the first day. Names and number are filled in from here.</p>
@@ -2781,14 +2781,14 @@ case'campQr':qrModal(id);break;case'qrUse':qrUse(id,t);break;case'qrDl':qrDl(v);
     case'dStart':{t.disabled=true;const d=S.dialSetup;let q=queueQuery('id');q=d.order==='new'?q.order('created_at',{ascending:false}):d.order==='hot'?(d.queue==='fresh'?q.order('priority_rank').order('created_at',{ascending:false}):q.order('priority_rank').order('next_follow_up_at',{nullsFirst:false})):d.queue==='due'?q.order('next_follow_up_at'):q.order('created_at');const {data}=await R(q.limit(500));startDialer(data.map(x=>x.id));break}
     case'dSkip':tStop('dc');S.dialer.skipped++;S.dialer.i++;S.pick.dc=null;render();break;
     case'dEnd':tStop('dc');S.dialer=null;render();break;
-    case'saveSet':{const ch=new Set(Object.keys(S.sd).filter(k=>JSON.stringify(S.sd[k])!==JSON.stringify(S.sd0?.[k]))),d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
+    case'saveSet':{S.sdSave=1;try{const ch=new Set(Object.keys(S.sd).filter(k=>JSON.stringify(S.sd[k])!==JSON.stringify(S.sd0?.[k]))),d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
 
       if(d.targets){const num=x=>{const n=Math.round(+x);return n>0?n:''};const T=d.targets;['calls','connected','converted'].forEach(k=>T[k]=num(T[k]));for(const [uid,o] of Object.entries(T.agents||{})){['calls','connected','converted'].forEach(k=>{o[k]=num(o[k]);if(o[k]==='')delete o[k]});if(!Object.keys(o).length)delete T.agents[uid]}}
       d.scripts=(d.scripts||[]).filter(x=>(x.body||'').trim());d.sources=d.sources.filter(Boolean);d.languages=(d.languages||[]).filter(Boolean);(d.assignment?.rules||[]).forEach(r=>{if(r.mode!=='people')r.agents=[]});['startHour','endHour','maxBatch'].forEach(k=>d.ai[k]=+d.ai[k]||DEF.ai[k]);
       // Write only what was changed on this page. Everything else keeps its newest value: other admins, the Automations page and the look are saved at once
       const cur=(await R(sb.from('settings').select('data').eq('id',1).maybeSingle())).data?.data||{},own=['look','tint','autoMsg','away','askProgram','askPlace','nurture','speedToLead','notNow','dailySummary'];
       new Set([...Object.keys(d),...Object.keys(cur),...own]).forEach(k=>{if(!own.includes(k)&&ch.has(k))return;if(k in cur)d[k]=cur[k];else if(own.includes(k))delete d[k]});if(cur.ai?.backup)d.ai.backup=cur.ai.backup;
-      await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.sdirty=false;S.sd=null;await loadBase();toast('Settings saved');render();break}
+      await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.sdirty=false;S.sd=null;await loadBase();toast('Settings saved');render()}finally{S.sdSave=0}break}
     case'setAdd':{const d=S.sd;if(v==='dispositions')d.dispositions.push({id:gid('d'),name:'New outcome',connected:true,stage:'',fu:false});if(v==='stages')d.stages.splice(d.stages.length-2,0,{id:gid('s'),name:'New stage'});if(v==='templates')d.templates.push({id:gid('t'),name:'New template',channel:'whatsapp',body:'Hi {name}, '});if(v==='scripts')d.scripts.push({id:gid('sc'),name:'',campaign_id:'',language:'',body:''});S.sdirty=true;render();break}
     case'setDel':{const[k,i]=v.split('.');if(k==='stages'){const sid=S.sd.stages[+i].id;const {count}=await R(sb.from('leads').select('id',{count:'exact',head:true}).eq('stage',sid));if(count)return toast(`${count} leads are in this stage. Move them first.`)}S.sd[k].splice(+i,1);S.sdirty=true;render();break}
     case'setUp':{const i=+v;const s=S.sd.stages;if(i>1&&!['won','lost'].includes(s[i-1].id)){[s[i-1],s[i]]=[s[i],s[i-1]];S.sdirty=true;render()}break}
@@ -2856,7 +2856,7 @@ const PROV={meta:'WhatsApp Business API (Meta)',twilio:'Twilio WhatsApp',custom:
 async function waFn(body){const{data,error}=await sb.functions.invoke('whatsapp',{body});if(error){let m=error.message;try{const j=await error.context.json();if(j&&j.error)m=j.error}catch(_){}throw new Error(m)}if(data&&data.error)throw new Error(data.error);return data}
 async function loadWa(){
   try{const [a,t]=await Promise.all([R(sb.from('wa_accounts').select('*').order('created_at')),R(sb.from('wa_templates').select('*').order('name'))]);S.wa.accounts=a.data;S.wa.templates=t.data;S.wa.loaded=true}
-  catch(e){S.wa.accounts=[];S.wa.templates=[];S.wa.missing=true}
+  catch(e){if(!S.wa.loaded){S.wa.accounts=[];S.wa.templates=[];S.wa.missing=true}}
 }
 async function waBadge(){try{S.wa.unread=await rpc('wa_unread_count',{})||0;renderNav()}catch(e){}}
 const waUsable=()=>S.wa.accounts.filter(a=>(a.shared||a.owner_id===S.me.id)&&a.status==='connected');
@@ -2883,7 +2883,8 @@ function waErrHTML(err){const e=String(err||'');let why='The provider did not ac
   else if(/experiment|130472/i.test(e))why='WhatsApp is testing “no marketing messages” on this number. Please call them. Dialpro pauses automatic marketing messages to that person for 30 days.';
   else if(/undeliverable|user not found|not available for the organization|131026/i.test(e))why='This number does not seem to be on WhatsApp, or cannot receive messages.';
   else if(/stop receiving marketing|opted.?out|131050/i.test(e))why='This person has turned off marketing messages from us on WhatsApp.';
-  else if(/something went wrong|503|upstream|timeout/i.test(e))why='WhatsApp or the provider had a problem at that moment. Send it again.';
+  else if(/did not answer within/i.test(e))why='The WhatsApp provider did not answer in time. The message may still have arrived, so please check with the customer before you send it again.';
+  else if(/something went wrong|answered 5\d\d|503|upstream|time-?out/i.test(e))why='WhatsApp or the provider had a problem at that moment. Send it again.';
   return `<div class="wa-err"><b>Not delivered</b><span>${esc(why)}</span><details><summary>Details</summary>${esc(e)}</details></div>`}
 // A message's text, or for a picture / video sent as a file ("📎 name, caption, link") the picture itself
 function waBodyHTML(m){const b=String(m.body||''),url=(m.media_type==='image'||m.media_type==='video')?(b.match(/https:\/\/\S+/g)||[]).pop():'';
@@ -3114,6 +3115,7 @@ function failWhy(r){const s=String(r||'');
   if(/undeliverable/i.test(s))return 'Not delivered: the number is not on WhatsApp or could not receive it.';
   if(/No approved template/i.test(s))return 'The template was not approved for this number when it was sent.';
   if(/variable valu/i.test(s))return 'A template value was empty or wrong.';
+  if(/did not answer within|answered 5\d\d/i.test(s))return 'The WhatsApp provider had a problem at that moment.';
   return s}
 /* ---------------- Template builder (numbers connected straight to Meta) ---------------- */
 const tplStatus=s=>{const u=String(s||'').toUpperCase(),c=/APPROVED|SYNCED/.test(u)?'var(--call)':/PENDING|APPEAL/.test(u)?'var(--warn)':'var(--danger)';
@@ -3239,16 +3241,17 @@ async function waQrDone(){waQrStop();const b=$('#qrBox');if(b)b.innerHTML=`<div 
 /* Tab "All automations" is one list in plain words: when it happens, what Dialpro does, who it is for, the last 7 days, on or off.
    Tab "Lead nurture" draws each program's welcome messages as connected boxes (further down). The numbers and last runs come from
    automation_overview (supabase/automations.sql); the switches change the same settings and flows that the senders read. */
-S.au={tab:'all',g:'',ov:null,ready:false,busy:{}};
+S.au={tab:'all',g:'',ov:null,ready:false,busy:{},sv:0};   // sv counts what this page saved, see auLoad
 S.nu={seqs:[],missing:false,err:false,wait:{},rep:{},repAt:{},sel:''};
 async function nuLoad(){
-  try{const {data}=await R(sb.from('nurture_sequences').select('*').order('created_at'));S.nu.seqs=data;S.nu.missing=S.nu.err=false}
+  const sv=S.au.sv;try{const {data}=await R(sb.from('nurture_sequences').select('*').order('created_at'));if(sv!==S.au.sv)return nuLoad();S.nu.seqs=data;S.nu.missing=S.nu.err=false}
   catch(e){S.nu.missing=/^(42P01|PGRST205)$/.test(e?.code||'');S.nu.err=!S.nu.missing;if(S.nu.missing)S.nu.seqs=[]}   // no internet is not “not installed”
 }
 async function auLoad(){
-  await Promise.all([nuLoad(),auBase().catch(()=>{}),S.wa.loaded?0:loadWa(),tbLoad().catch(()=>{}),
-    (async()=>{try{const {data,error}=await sb.rpc('automation_overview');S.au.ov=error?S.au.ov||{}:data||{}}catch(e){S.au.ov=S.au.ov||{}}})(),
+  const sv=S.au.sv;await Promise.all([nuLoad(),auBase().catch(()=>{}),S.wa.loaded?0:loadWa(),tbLoad().catch(()=>{}),
+    (async()=>{try{const {data,error}=await sb.rpc('automation_overview');if(sv===S.au.sv||!S.au.ov)S.au.ov=error?S.au.ov||{}:data||{}}catch(e){S.au.ov=S.au.ov||{}}})(),
     (async()=>{const w={};try{const {data}=await sb.rpc('contact_batch_waiting');for(const x of data||[])w[x.sequence_id]=x}catch(e){}S.nu.wait=w})()]);
+  if(sv!==S.au.sv)return auLoad();   // something was saved while this was being read: the answer may be older than that
   S.au.ready=true;
 }
 // The newest settings and programs, read in the same queue as the switches are saved: an older answer never replaces a newer switch
@@ -3397,16 +3400,18 @@ function auNum(r){
 // "Right now": late jobs, and what a schedule cannot see (a Facebook page or the calendar that answers with an error, stuck messages)
 function auHealth(rows){
   const ov=S.au.ov||{},late=rows.filter(r=>r.job&&r.on!==false&&auLate(r.job)),bad=ov.bad||[],fb=bad.filter(x=>x.k==='fb');
-  if(!ov.jobs||!Object.keys(ov.jobs).length)return {bad:1,t:'Could not check just now'};
+  if(!ov.jobs||!Object.keys(ov.jobs).length)return {bad:1,L:[{t:'Could not check just now'}]};
   const L=[...(bad.some(x=>x.k==='stuck')?[{t:'Messages are waiting too long'}]:[]),...(fb.length?[{t:`Facebook: ${fb.length===1?fb[0].name:`${fb.length} pages`} cannot be read`,go:'src'}]:[]),...(bad.some(x=>x.k==='cal')?[{t:'The Google Calendar cannot be read',nav:'training'}]:[]),
     ...(late.length?[{t:late.length===1?`“${late[0].t}” did not run on time`:`${late.length} automations did not run on time`}]:[])];
-  return L.length?{bad:1,...L[0],more:L.length-1}:{t:'No problems'};
+  return L.length?{bad:1,L}:{L:[{t:'No problems'}]};
 }
 function auListHTML(){
   const rows=auRows(),ov=S.au.ov||{},n=ov.n||{},g=S.au.g,H=auHealth(rows),adm=isAdmin();
   const total=Object.values(ov.sent||{}).reduce((a,b)=>a+(+b||0),0)+['ask_city','ask_screen','ask_place','agent','away','video'].reduce((a,k)=>a+(+n[k]||0),0);
   const can=rows.filter(r=>r.state!=='Not used'),cell=(l,v,x='')=>`<div><span>${l}</span><b>${v}${x}</b></div>`;
-  return `<div class="card au-top">${cell('Right now',`<i class="au-dot${H.bad?' bad':''}"></i>${esc(H.t)}`,H.more?` <small>and ${H.more} more</small>`:H.go&&adm?`<button class="au-link" data-act="auGo" data-v="${H.go}">Open</button>`:H.nav?`<button class="au-link" data-act="nav" data-v="${H.nav}">Open</button>`:'')}
+  // one line for each problem, with its own dot and link; the link stays beside the last word
+  const pb=x=>{const i=x.t.lastIndexOf(' ')+1,go=x.go&&adm?['auGo',x.go]:x.nav?['nav',x.nav]:null;return `<div class="au-pb"><i class="au-dot${H.bad?' bad':''}"></i><div>${esc(x.t.slice(0,i))}<span class="nw">${esc(x.t.slice(i))}${go?` <button class="au-link" data-act="${go[0]}" data-v="${go[1]}">Open</button>`:''}</span></div></div>`};
+  return `<div class="card au-top">${cell('Right now',`<div>${H.L.map(pb).join('')}</div>`)}
     ${cell('Switched on',ov.countdown?`${can.filter(r=>r.on===null||r.on===true).length} of ${can.length}`:'–')}${cell('Messages, last 7 days',ov.sent?total.toLocaleString('en-IN'):'–')}${cell('Welcome and reminder messages go out',auHours(),adm?'<button class="au-link" data-act="nuHours">Change</button>':'')}</div>
   ${nuWaitHTML()}<div class="au-gs" role="group" aria-label="Show">${[['','All'],...AU_G.map(x=>[x[0],x[1]])].map(([k,l])=>`<button class="chip-toggle" data-act="auG" data-v="${k}" aria-pressed="${g===k}">${l}</button>`).join('')}</div>
   <div class="tbl-wrap au-w"><table class="au-t"><thead><tr><th>Automation</th><th>When it happens</th><th>What Dialpro does</th><th>Who it is for</th><th>Last 7 days</th><th>On or off</th></tr></thead>
@@ -3493,11 +3498,11 @@ function auMore(id){
           <h3>Office hours</h3>${adm?`<p class="small muted">If you change these, write the new hours in the message above too.</p><div class="grid2">${auField('away.start','Opens','09:30',{type:'time'})}${auField('away.end','Closes','19:00',{type:'time'})}</div><div class="au-days" role="group" aria-label="Working days">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((n,i)=>`<label><input type="checkbox" data-day="${i}" ${on.has(i)?'checked':''}><span>${n}</span></label>`).join('')}</div>
           <label class="field" style="margin-top:12px"><span>Holidays, closed all day. One on each line, day first: 26-01-2027</span><textarea class="input mono" rows="3" data-k="away.holidays" placeholder="26-01-2027">${esc(w.holidays||'')}</textarea></label><p class="small muted">${String(w.holidays||'').trim()?'':'No dates entered: on a public holiday Dialpro treats the office as open. '}If Interakt also has a working-hours reply switched on, switch that one off. Otherwise people get two answers.</p>`:`<p>${esc(w.start||'09:30')} to ${esc(w.end||'19:00')}</p>`}`}}
     case'replies':return {how:'Read the moment they arrive, day and night. Longer messages are left for the team and the assistant.',html:`<div class="tbl-wrap"><table class="au-w2"><thead><tr><th>They write</th><th>Dialpro does</th></tr></thead><tbody>${[['YES, Interested, Reserve my seat','Moves the lead to Interested, marks it Hot, sends the training details and tells the caller to call now'],['PAY, QR code, Payment details','Moves the lead to Payment pending, sends the payment details and tells the caller. If it is already Payment pending, only the caller is told'],['CALL, Fees, Details','Marks the lead Hot and tells the caller to call now'],['LATER, Next batch, Not now','Takes the planned call away and tags the lead “Next batch”. It comes back only when you add another batch for that city'],['Not interested, Not needed','Moves the lead to Lost: “Not interested now”'],['STOP, Unsubscribe','Do not contact: no more messages and no more calls']].map(([a,b])=>`<tr><td><b>${a}</b></td><td>${b}</td></tr>`).join('')}</tbody></table></div>`};
-    case'missed':{const q=nuSeq(am.missed);const no=c.dispositions.filter(d=>!d.connected&&!['wrong','dnd'].includes(d.id)).map(d=>`“${esc(d.name)}”`);return {how:`Goes out when the caller saves ${listAnd(no,'or')}, when a call from the phone app is not answered, or when an AI call is not answered. Not for a wrong number or “do not call”.`,form:adm,
+    case'missed':{const q=nuSeq(am.missed);const no=c.dispositions.filter(d=>!d.connected&&!['wrong','wrong_number','dnd'].includes(d.id)).map(d=>`“${esc(d.name)}”`);return {how:`Goes out when the caller saves ${listAnd(no,'or')}, when a call from the phone app is not answered, or when an AI call is not answered. Not for a wrong number or “do not call”.`,form:adm,
       html:`<h3>The message</h3>${adm?`<select class="input" data-k="autoMsg.missed" aria-label="Message">${nuPick(am.missed,'No message')}</select>`:''}${auPv(q)}`}}
     case'noans':return {how:'After 4 pm, the next call is planned for 10:30 the next morning. If a call is already planned, that one stays.'};
     case'back':return {how:'It shows in Follow-ups under Overdue, as “Earlier today”, below the older overdue leads. The lead has the note “Lead called and the call was missed – call back now”.'};
-    case'speed':return {how:`Works only between the two times below. Leads that came in the evening are counted from the next morning. Leads who said No to the dates or the fee get no reminder.${firstAdmin()?` ${esc(firstAdmin().name)} gets none, because they are sent from that login.`:''}`,form:adm,html:adm?`<h3>Times</h3><div class="au-nums">${auNumF('speedToLead.minutes','Remind the caller after',30,'minutes',5,600)}${auNumF('speedToLead.yesMinutes','After',15,'minutes, if they said yes to the dates and the fee',5,600)}${auNumF('speedToLead.escalateMinutes','Tell the managers after',90,'more minutes',5,600)}${auHrF('speedToLead.startHour','Start at',9,5,23)}${auHrF('speedToLead.endHour','Stop at',20,6,24)}</div>`:''};
+    case'speed':return {how:`Works only ${adm?'between the two times below':`from ${hr12(cfgGet('speedToLead.startHour',9))} to ${hr12(cfgGet('speedToLead.endHour',20))}`}. Leads that came in the evening are counted from the next morning. Leads who said No to the dates or the fee get no reminder.${firstAdmin()?` ${esc(firstAdmin().name)} gets none, because they are sent from that login.`:''}`,form:adm,html:adm?`<h3>Times</h3><div class="au-nums">${auNumF('speedToLead.minutes','Remind the caller after',30,'minutes',5,600)}${auNumF('speedToLead.yesMinutes','After',15,'minutes, if they said yes to the dates and the fee',5,600)}${auNumF('speedToLead.escalateMinutes','Tell the managers after',90,'more minutes',5,600)}${auHrF('speedToLead.startHour','Start at',9,5,23)}${auHrF('speedToLead.endHour','Stop at',20,6,24)}</div>`:''};
     case'backup':{const h=+(c.ai?.startHour??10);return {how:`For people who wrote YES, PAY or CALL on WhatsApp. Only ${hr12(h)} to ${hr12(c.ai?.endHour??19)} counts, on every day, also Sundays and holidays. It never calls before ${h%12||12}:30 ${h<12?'am':'pm'}. Programs without an AI agent in Campaigns are not called.`,form:adm,html:adm?`<h3>Limits</h3><div class="au-nums">${auNumF('ai.backup.minutes','Wait',30,'minutes for a caller',5,600)}${auNumF('ai.backup.dailyCap','At most',30,'AI backup calls a day',1,200)}</div>`:'',go:['ai','AI calling settings']}}
     case'countdown':{const cd=ov.countdown||[],dt=batchDay,tab=k=>{const x=cd.find(y=>y.kind===k&&y.batch)||cd.find(y=>y.kind===k);if(!x)return '';const s=x.batch?dt(x.batch)+' '+String(x.batch).slice(0,4):'6 Jan 2027';
         return `<h3>${k==='gac'?'Gold Appraisal':'Gold Audit and Appraisal'}: the messages</h3>${AU_CD[k].map(([d,t,p])=>{const tp=S.wa.templates.find(y=>y.id===t);return tp?`<div class="au-cd"><b>${d===1?'1 day before':`${d} days before`}</b><span class="small muted">To ${AU_WHO[k][d]}</span>${auBub(nuSample(null,{params:p.replace(/\{city\}/g,x.city).replace(/\{start\}/g,s)},tp),{type:tp.header_type,url:tp.header_url})}</div>`:''}).join('')}`};
@@ -3551,9 +3556,9 @@ async function auSet(id,on){
 // People still waiting for a batch reminder are taken out when it is switched off: later they would get its old date. The next
 // batch's reminder adds them again. In the other flows people wait until the flow is on again.
 async function nuActive(ids,on){
-  if(!ids.length)return;await R(sb.from('nurture_sequences').update({active:on}).in('id',ids));S.nu.seqs.forEach(q=>{if(ids.includes(q.id))q.active=on});
+  if(!ids.length)return;await R(sb.from('nurture_sequences').update({active:on}).in('id',ids));S.nu.seqs.forEach(q=>{if(ids.includes(q.id))q.active=on});S.au.sv++;
   const rem=on?[]:ids.filter(id=>(S.au.ov?.countdown||[]).some(x=>x.seq===id||x.paid_seq===id));
-  if(rem.length)await R(sb.from('nurture_enrollments').update({status:'stopped',stop_reason:'Reminder switched off'}).in('sequence_id',rem).eq('status','active'));
+  if(rem.length){await R(sb.from('nurture_enrollments').update({status:'stopped',stop_reason:'Reminder switched off'}).in('sequence_id',rem).eq('status','active'));rem.forEach(id=>{const f=S.au.ov?.flows?.[id];if(f)f.active=0})}
 }
 const auShut=win=>{if($('#md .modal')===win){closeModal();histUnmark('md')}};
 async function auSave(f){
@@ -3586,13 +3591,13 @@ document.addEventListener('click',async e=>{
     case'auOpen':auOpen(id);break;
     case'auTry':S.au.ready=false;auRender();await auLoad();auRender();break;
     case'auGo':closeModal();S.setTab=v;go('settings');break;
-    case'auSw':{const on=t.checked,inWin=!!t.closest('#md');t.disabled=true;S.au.busy[id]=on;try{await auSet(id,on);delete S.au.busy[id];const keep=$('#md .au-m');auRender();if(keep){const x=keep.querySelector('.au-dh .au-o'),r=auRows().find(y=>y.id===S.au.open);if(x&&r)x.innerHTML=auState(r);keep.querySelectorAll('input[data-act=auSw][data-id^="seq:"]').forEach(i=>{const q=nuSeq(i.dataset.id.slice(4));if(q)i.checked=!!q.active})}}catch(err){delete S.au.busy[id];t.checked=!on;auRender();fail(err)}finally{t.disabled=false}
+    case'auSw':{const on=t.checked,inWin=!!t.closest('#md');t.disabled=true;S.au.busy[id]=on;let er;try{await auSet(id,on);S.au.sv++}catch(err){er=err;t.checked=!on}delete S.au.busy[id];const keep=$('#md .au-m');auRender();if(keep){const x=keep.querySelector('.au-dh .au-o'),r=auRows().find(y=>y.id===S.au.open);if(x&&r)x.innerHTML=auState(r);keep.querySelectorAll('input[data-act=auSw][data-id^="seq:"]').forEach(i=>{const q=nuSeq(i.dataset.id.slice(4));if(q)i.checked=!!q.active})}t.disabled=false;if(er)fail(er);
       const at=document.activeElement;if(!at||at===document.body||!at.isConnected)$(`${inWin?'#md':'#auBody'} input[data-act=auSw][data-id="${id}"]`)?.focus({preventScroll:true});break}
   }}catch(err){fail(err)}
 });
 
 /* ---------- LEAD NURTURE: each program's welcome messages as connected boxes ---------- */
-const flWhen=(st,i,steps)=>{const d=+st.day||0;return i>0&&d===(+steps[i-1].day||0)?'1 hour later':d===0?'Right away':d===1?'Next day':`${d} days after enquiry`};
+const flWhen=(st,i,steps,auto=true)=>{const d=+st.day||0;return i>0&&d===(+steps[i-1].day||0)?'1 hour later':d===0?'Right away':d===1?'Next day':`${d} days after ${auto?'enquiry':'the start'}`};
 // The first message of a program's flow: city, dates, venue and poster are filled in from the Training calendar every hour (program_sync)
 const nuSynced=(q,i)=>{if(i!==0||!q?.auto_enroll||!q.campaign_id)return false;const st=(q.steps||[])[0],d=cDet(camp(q.campaign_id)).dates;return !!d&&/_batch_announce$/.test(nuTpl(st)?.name||'')&&String(st.params||'').split('|')[2]===d};
 const nuSelQ=()=>{const f=nuBoxed();return f.find(q=>q.id===S.nu.sel)||f[0]};
@@ -3611,7 +3616,7 @@ function nuCanvas(q){
   const by=q.auto_enroll?[]:nuUses(q.id).map(u=>u.w+(u.t?` (${u.t})`:'')),N=[`<div class="fl-n start"><span class="fl-top"><span class="fl-w">Start</span></span><span class="fl-big">${ic('leads')}</span><b>${q.auto_enroll?'New lead':by.length?'An automation starts it':'You start it'}</b><span class="fl-x">${!q.auto_enroll?esc(by.join('. ')||'By hand, from a lead or with “More”'):c?`For ${esc(c.name)}: from WhatsApp, a form, an ad or a call, or added or imported by you`:'The program is not known yet, or has no messages of its own'}${only?`. Only ${esc(only)}`:''}</span></div>`];
   steps.forEach((st,i)=>{
     const t=nuTpl(st),n=+w[i]||0,txt=t?nuSample(q,st,t,nuCid(q)).replace(/\*/g,'').replace(/\s+/g,' ').trim():'Pick the message to send here';
-    N.push(`<button type="button" class="fl-n${t?'':' todo'}${t?.header_type?' pic':''}" data-act="nuMsg" data-id="${q.id}" data-v="${i}"${add(i)}><span class="fl-top"><span class="fl-w">${flWhen(st,i,steps)}</span>${n?`<span class="fl-q" title="People who get this message next">${n} waiting</span>`:''}</span>${flThumb(st,t)}<b>${esc(tplNice(t,st))}</b><span class="fl-x">${esc(txt)}</span>${tplBad(t)?'<span class="fl-bad">Can’t be sent now</span>':''}<span class="fl-st" data-i="${i}">${flStat(q,i)}</span></button>`);
+    N.push(`<button type="button" class="fl-n${t?'':' todo'}${t?.header_type?' pic':''}" data-act="nuMsg" data-id="${q.id}" data-v="${i}"${add(i)}><span class="fl-top"><span class="fl-w">${flWhen(st,i,steps,q.auto_enroll)}</span>${n?`<span class="fl-q" title="People who get this message next">${n} waiting</span>`:''}</span>${flThumb(st,t)}<b>${esc(tplNice(t,st))}</b><span class="fl-x">${esc(txt)}</span>${tplBad(t)?'<span class="fl-bad">Can’t be sent now</span>':''}<span class="fl-st" data-i="${i}">${flStat(q,i)}</span></button>`);
     if(i===0&&vid&&q.auto_enroll)N.push(`<button type="button" class="fl-n vid pic" data-act="auOpen" data-id="video"><span class="fl-top"><span class="fl-w">2 minutes later</span></span><span class="fl-th v">${ic('play')}</span><b>Training video</b><span class="fl-x">The YouTube video, if they wrote on WhatsApp in the last day. If not, its link is in the first message</span></button>`);
   });
   if(!steps.length&&adm)N.push(`<button type="button" class="fl-n todo" data-act="nuAdd" data-id="${q.id}" data-v="0"><span class="fl-big">${ic('plus')}</span><b>Add the first message</b><span class="fl-x">Pick an approved WhatsApp message and the day it goes out</span></button>`);
@@ -3619,7 +3624,7 @@ function nuCanvas(q){
   return `<div class="fl-cv${adm?' can':''}"><svg class="fl-svg" aria-hidden="true"></svg><div class="fl-g">${N.join('')}</div></div>`;
 }
 // Contact lists that are being sent, a few hundred a day: one line for each, on top of both tabs
-const nuWaitHTML=()=>Object.values(S.nu.wait).filter(k=>nuSeq(k.sequence_id)).map(k=>`<p class="fl-wait top">${ic('clock')}<span>Contact list: <b>${(+k.waiting).toLocaleString('en-IN')}</b> numbers are waiting for “${esc(nuLabel(nuSeq(k.sequence_id)))}”, the next batch goes ${esc(fmtDT(k.next_at))}.</span>${isAdmin()?`<button class="btn sm" data-act="nuCBCancel" data-id="${k.sequence_id}">Cancel waiting</button>`:''}</p>`).join('');
+const nuWaitHTML=()=>Object.values(S.nu.wait).filter(k=>nuSeq(k.sequence_id)).map(k=>`<p class="fl-wait top">${ic('clock')}<span>Contact list: <b>${(+k.waiting).toLocaleString('en-IN')}</b> numbers are waiting for “${esc(nuLabel(nuSeq(k.sequence_id)))}”, ${nuSeq(k.sequence_id).active?`the next batch goes ${esc(fmtDT(k.next_at))}`:'which is off. They go out after you switch it on'}.</span>${isAdmin()?`<button class="btn sm" data-act="nuCBCancel" data-id="${k.sequence_id}">Cancel waiting</button>`:''}</p>`).join('');
 function nuTabHTML(){
   const flows=nuBoxed(),q=nuSelQ(),adm=isAdmin(),ov=S.au.ov||{},fl=q&&ov.flows?.[q.id]||{},c=q&&camp(q.campaign_id),len=(q?.steps||[]).length;if(q)S.nu.sel=q.id;
   const others=S.nu.seqs.filter(x=>!flows.includes(x)),cds=new Set((ov.countdown||[]).map(x=>x.seq)),sys=x=>cds.has(x.id)||/^Batch countdown/.test(x.name),ann=others.filter(x=>sys(x)||/^Announcement/.test(x.name));
@@ -3719,24 +3724,26 @@ function nuMsgRead(){
 }
 function nuMsgPrev(){
   nuMsgRead();const E=S.nu.ed,q=nuSeq(E.id),b=$('#muPrev'),t=nuTpl(E.st);if(b)b.innerHTML=t?nuBub(q,E.st):'<div class="au-chat"><p class="small muted">Choose a message to see it here.</p></div>';
-  const T=$('#muDayT');if(T){const d=+E.st.day||0,others=(q.steps||[]).filter((_,k)=>k!==E.i),same=others.some((s,k)=>(+s.day||0)===d&&(E.i<0?k<E.at:k<E.i));T.textContent=d===0?(same?'days after the enquiry: the same day, 1 hour after the message before it':'days after the enquiry: right away'):`day${d===1?'':'s'} after the enquiry${same?', 1 hour after the message before it':''}`}
+  const T=$('#muDayT');if(T){const d=+E.st.day||0,w=q.auto_enroll?'the enquiry':'the start',others=(q.steps||[]).filter((_,k)=>k!==E.i),same=others.some((s,k)=>(+s.day||0)===d&&(E.i<0?k<E.at:k<E.i));T.textContent=d===0?(same?`days after ${w}: the same day, 1 hour after the message before it`:`days after ${w}: right away`):`day${d===1?'':'s'} after ${w}${same?', 1 hour after the message before it':''}`}
 }
 // Save one message. The flow's newest messages are read first and only what was changed here is written, so a change made
 // meanwhile (another admin, a new payment QR, the hourly batch dates) is never lost;
 // nurture_steps_save keeps everyone's place in the flow.
-const nuMsgSave=async del=>{if(S.nu.saving)return;S.nu.saving=1;const b=$('[data-act="nuMsgSave"]');if(b)b.disabled=true;try{await nuMsgSave1(del)}finally{S.nu.saving=0;if(b)b.disabled=false}};
+const nuMsgSave=async del=>{if(S.nu.saving)return toast('The last change is still being saved. Press the button again in a moment.');S.nu.saving=1;const b=$('[data-act="nuMsgSave"]');let r;if(b)b.disabled=true;
+  try{r=await nuMsgSave1(del)}finally{S.nu.saving=0;if(b)b.disabled=false}
+  if(r){auRender();if(r!==true)toast(r);await auLoad();auRender()}};   // saved (true) or someone else changed it (the text to show): then read the page again, without holding up the next save
 async function nuMsgSave1(del){
   nuMsgRead();const E=S.nu.ed,st=E.st,q=nuSeq(E.id),win=$('#md .modal'),shut=()=>auShut(win);
   if(!del){const t=nuTpl(st);if(!t)return toast('Choose a message first.');const n=+t.params||0,ps=String(st.params??'').split('|');const k=Array.from({length:n},(_,i)=>i).find(i=>!String(ps[i]??'').trim());if(k!==undefined)return toast(`Fill in “${slotName(t.body,k+1)}”. WhatsApp refuses a message with an empty part.`);
     if(st.header_url&&!/^https:\/\//i.test(st.header_url))return toast('The picture or video link must start with https://');st.params=ps.slice(0,n).join('|')}
   const {data}=await R(sb.from('nurture_sequences').select('steps').eq('id',E.id).maybeSingle()),cur=data?.steps||[];
-  if(JSON.stringify(cur.map(s=>[+s.day||0,s.template_id||'']))!==E.base){shut();await auLoad();auRender();return toast('Someone changed this flow a moment ago. This is the newest version: please make your change again.')}
+  if(JSON.stringify(cur.map(s=>[+s.day||0,s.template_id||'']))!==E.base){const x=nuSeq(E.id);if(x)x.steps=cur;shut();return 'Someone changed this flow a moment ago. This is the newest version: please make your change again.'}
   const syn=E.i===0&&nuSynced(q,0)&&cur[0]?.template_id===st.template_id;let L=cur.map((s,k)=>({s,o:k}));
   if(del)L.splice(E.i,1);else if(E.i>=0){const s={...cur[E.i]};(syn?['label']:['day','template_id','params','header_url','label']).forEach(k=>{if((st[k]??'')===(E.was[k]??''))return;if(st[k]===undefined||st[k]===null||st[k]==='')delete s[k];else s[k]=st[k]});L[E.i]={s,o:E.i}}else L.splice(E.at,0,{s:st,o:-1});
   if(!L.length&&q.active&&q.auto_enroll)return toast('A flow that is on needs a message. Switch the flow off first.');
   L=L.map((x,k)=>({...x,k})).sort((a,b)=>(+a.s.day||0)-(+b.s.day||0)||a.k-b.k);
-  const moved=await rpc('nurture_steps_save',{p_seq:E.id,p_steps:L.map(x=>x.s),p_from:L.map(x=>x.o)});
-  if(L.length>1)S.nu.sel=E.id;if(!q.auto_enroll&&L.length>1&&(q.steps||[]).length<2)window.scrollTo(0,0);shut();delete S.nu.rep[E.id];delete S.nu.repAt[E.id];toast(`${del?'Message removed':'Saved'}${+moved?`. ${moved} people in this flow keep their place`:''}`);await auLoad();auRender();
+  const moved=await rpc('nurture_steps_save',{p_seq:E.id,p_steps:L.map(x=>x.s),p_from:L.map(x=>x.o)}),nq=nuSeq(E.id);S.au.sv++;if(nq)nq.steps=L.map(x=>x.s);   // on the page at once: the next box opens with them
+  if(L.length>1)S.nu.sel=E.id;if(!q.auto_enroll&&L.length>1&&cur.length<2)window.scrollTo(0,0);shut();delete S.nu.rep[E.id];delete S.nu.repAt[E.id];toast(`${del?'Message removed':'Saved'}${+moved?`. ${moved} people in this flow keep their place`:''}`);return true;
 }
 
 /* ---------- flow settings, more actions, sending hours ---------- */
@@ -3830,7 +3837,9 @@ document.addEventListener('input',e=>{if(e.target.closest?.('#muForm')&&e.target
 document.addEventListener('change',e=>{
   if(e.target.id==='muTpl'){const was=nuTpl(S.nu.ed.st);nuMsgRead();const st=S.nu.ed.st,t=nuTpl(st),ps=String(st.params||'').split('|').map(x=>x.trim()),D={Name:'{first_name}',Venue:'{address}',Dates:'{dates}',City:'{city}',Fee:'{fee}'};
     const old={};if(was)ps.forEach((x,k)=>{const n=slotName(was.body,k+1);if(k<(+was.params||0)&&!(n in old))old[n]=x});
-    if(t)st.params=Array.from({length:+t.params||0},(_,k)=>{const n=slotName(t.body,k+1);return old[n]||D[n]||''}).join('|');delete st.header_url;nuMsgDraw();setTimeout(()=>$('#muTpl')?.focus({preventScroll:true}),60);return}
+    if(t)st.params=Array.from({length:+t.params||0},(_,k)=>{const n=slotName(t.body,k+1);return old[n]||D[n]||''}).join('|');delete st.header_url;
+    const w=S.nu.ed.was;if(t&&w.template_id===t.id){st.params=w.params;if(w.header_url)st.header_url=w.header_url}   // the message this box had: with its own picture (Trichy's payment QR is not Chennai's) and words
+    nuMsgDraw();setTimeout(()=>$('#muTpl')?.focus({preventScroll:true}),60);return}
   // another message picked for a call or a stage: show that one
   const s=e.target.closest?.('#auForm select[data-k^="autoMsg."]');if(!s)return;const cid=(s.dataset.k.match(/^autoMsg\.campStages\.([^.]+)\./)||[])[1],p=s.closest('.au-p1'),h=auPv(nuSeq(s.value),cid,!!p),d=(s.closest('.au-p')||s.closest('form')).querySelector('.au-pv');
   if(!d){if(h)(p||s).insertAdjacentHTML('afterend',h)}else if(!h)d.remove();else d.outerHTML=d.open?h.replace('<details','<details open'):h;
@@ -3841,7 +3850,7 @@ document.addEventListener('click',async e=>{
   try{switch(a){
     case'nuSel':S.nu.sel=id;auRender();break;
     case'nuMsg':{const f=$('#auForm');if(f&&[...f.querySelectorAll('select[data-k]')].some(x=>x.selectedOptions[0]&&!x.selectedOptions[0].defaultSelected)&&!confirm('Open the message without saving your choice?'))break;nuMsgOpen(id,+v||0);break}
-    case'nuEnd':arm(t,async()=>{await R(sb.from('nurture_enrollments').update({status:'stopped',stop_reason:'Flow switched off'}).eq('sequence_id',id).eq('status','active'));closeModal();histUnmark('md');toast('Their messages are stopped');await nuBack()},'Click again to stop');break;
+    case'nuEnd':arm(t,async()=>{await R(sb.from('nurture_enrollments').update({status:'stopped',stop_reason:nuSeq(id)?.active?`Stopped by ${S.me.name}`:'Flow switched off'}).eq('sequence_id',id).eq('status','active'));closeModal();histUnmark('md');toast('Their messages are stopped');await nuBack()},'Click again to stop');break;
     case'nuAdd':nuMsgOpen(id,-1,+v||0);break;
     case'nuVar':{const x=S.nu.fld&&document.contains(S.nu.fld)?S.nu.fld:$('.muP');if(!x)break;const p=x.selectionStart??x.value.length,z=x.selectionEnd??p,w=`{${v}}`;x.value=x.value.slice(0,p)+w+x.value.slice(z);x.focus();x.selectionStart=x.selectionEnd=p+w.length;nuMsgPrev();break}
     case'nuMsgSave':await nuMsgSave();break;
@@ -3853,7 +3862,7 @@ document.addEventListener('click',async e=>{
     case'nuDel':{if(!S.au.ov?.countdown)return toast('Dialpro could not read where this is used. Open the page again, then try once more.');const u=nuUses(id);if(u.length)return toast(`Still in use: ${u.map(x=>x.w+(x.t?` (${x.t})`:'')).join(', ')}. ${u.some(x=>x.sys)?'Switch it off instead.':'Choose another message there first.'}`);
       const n=+S.au.ov?.flows?.[id]?.active||0;arm(t,async()=>{await R(sb.from('nurture_sequences').delete().eq('id',id));closeModal();histUnmark('md');toast('Deleted');if(S.nu.sel===id)S.nu.sel='';await nuBack()},n?`${n} people are in it. Delete?`:'Click again to delete');break}
     case'nuExisting':nuExModal(id);break;
-    case'nuExGo':{const d=Math.max(1,Math.round(+$('#nuDays').value||30));t.disabled=true;try{const n=await rpc('nurture_enroll_existing',{p_seq:id,p_days:d});closeModal();histUnmark('md');toast(n?`${n} leads added to “${nuLabel(nuSeq(id))}”`:'No new leads to add: they are all in it already, or none match.');await nuBack()}finally{t.disabled=false}break}
+    case'nuExGo':{const d=Math.max(1,Math.round(+$('#nuDays').value||30)),win=$('#md .modal');t.disabled=true;try{const n=await rpc('nurture_enroll_existing',{p_seq:id,p_days:d});auShut(win);toast(n?`${n} leads added to “${nuLabel(nuSeq(id))}”`:'No new leads to add: they are all in it already, or none match.');await nuBack()}finally{t.disabled=false}break}
     case'nuContacts':nuContactsModal(id);break;
     case'nuCBPrev':case'nuCBGo':{const f=nuCBRead();if(!f)break;t.disabled=true;try{
       if(a==='nuCBPrev'){const n=await rpc('contact_batch_preview',{p_seq:f.seq,p_campaign:f.camp,p_language:f.lang,p_city:f.city,p_tag:f.tag});const tot=f.limit?Math.min(n,f.limit):n;

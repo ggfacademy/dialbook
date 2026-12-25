@@ -171,8 +171,9 @@ async function sendCustom(cfg: Obj, sec: Obj, m: SendReq): Promise<string> {
   let headers: Obj = { "Content-Type": "application/json" };
   try { headers = { ...headers, ...JSON.parse(fill(cfg.headers || "{}", vars, true)) }; } catch { throw new UserError("The headers for this provider are not valid JSON."); }
   const body = fill(bodyTpl, vars, String(headers["Content-Type"] || "").includes("json"));
-  const r = await fetch(url, { method: cfg.method || "POST", headers, body });
-  const text = await r.text();
+  let r: Response, text = "";
+  try { r = await fetch(url, { method: cfg.method || "POST", headers, body, signal: AbortSignal.timeout(65e3) }); text = await r.text(); }   // a usual gateway gives up after 60 s: its answer is still received
+  catch (e) { throw e instanceof Error && e.name === "TimeoutError" ? new UserError("Provider did not answer within a minute. The message may still have arrived.") : e; }
   let j: unknown = {}; try { j = JSON.parse(text); } catch { /* plain text answer */ }
   if (!r.ok) throw new UserError(`Provider answered ${r.status}: ${text.slice(0, 200)}`);
   const id = pick(j, cfg.id_path || "");
@@ -936,12 +937,16 @@ export function videoText(o: { course: string; video: string; language?: string 
   return [`🎥 *${o.course || "Our"} training – full details*`, `This video explains the complete training, the certificate and the fees:\n${o.video}`,
     VIDEO_LINE[String(o.language || "").trim()] || "", "Any questions? Just reply here."].filter(Boolean).join("\n\n");
 }
-async function sendCourseVideos(): Promise<number> {
+/** A run must end by itself: Supabase stops a long one half-way, and the person being sent to at that moment would be lost.
+ *  True after a minute, or when one person took more than 20 seconds (the provider is slow or down). The rest goes with the next run. */
+const runClock = () => { const t0 = Date.now(); let prev = Infinity; return () => { const now = Date.now(), late = now - t0 > 60e3 || now - prev > 20e3; prev = now; return late; }; };
+async function sendCourseVideos(late: () => boolean): Promise<number> {
   const { data, error } = await admin.rpc("course_video_due", { p_limit: 20 });
   if (error) { console.error("course_video_due:", error.message); return 0; }
   const accs: Obj = {};
   let sent = 0;
   for (const v of (data || []) as Obj[]) {
+    if (late()) break;
     if (!(v.account_id in accs)) {
       const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", v.account_id).maybeSingle();
       const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", v.account_id).maybeSingle();
@@ -957,13 +962,14 @@ async function sendCourseVideos(): Promise<number> {
 }
 
 async function runNurture(): Promise<Obj> {
+  const late = runClock();
   const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
   const cfg: Obj = st?.data || {};
   const nu: Obj = cfg.nurture || {};
   const h = istHour(), from = Number(nu.startHour ?? 9), to = Number(nu.endHour ?? 20);
   if (h < from || h >= to) return { skipped: `Outside sending hours (${from}:00–${to}:00 IST)` };
   // First, so that a long run of other messages can't overlap with the next run and send it twice
-  const videos = await sendCourseVideos().catch((e) => { console.error("training video:", e); return 0; });
+  const videos = await sendCourseVideos(late).catch((e) => { console.error("training video:", e); return 0; });
   const nowIso = new Date().toISOString();
   // Only flows that are on: people of a flow that is switched off wait outside the queue, or 100 of them would block everyone else
   const { data: on, error: onErr } = await admin.from("nurture_sequences").select("id").eq("active", true);
@@ -977,6 +983,7 @@ async function runNurture(): Promise<Obj> {
   const names: Obj = {};
   const accounts: Obj = {};
   for (const e of due || []) {
+    if (late()) break;
     const set = (patch: Obj) => admin.from("nurture_enrollments").update(patch).eq("id", e.id);
     const stop = async (reason: string) => { await set({ status: "stopped", stop_reason: reason }); out.stopped++; };
     const seq = e.seq, lead = e.lead;
@@ -1009,11 +1016,13 @@ async function runNurture(): Promise<Obj> {
     if (!a) { await stop("WhatsApp number not found"); continue; }
     // On to the next step (or finish), but only if nothing changed since this run read the person: another run, or an admin who
     // saved the flow meanwhile, must not make a message go twice. minWait keeps two steps at least an hour apart after a real
-    // send. Someone more than a day behind (the flow was off) gets one message a day, not one an hour.
+    // send. Someone who gets this one more than 17 hours late (the flow was off; a night makes 14 hours at most) gets the
+    // next day's message a day later, never two on one day. Messages for the same day, such as the payment QR, still follow.
     const next = steps[e.step + 1];
+    const behind = !!next && Number(next.day || 0) > Number(step.day || 0) && Date.now() - new Date(e.enrolled_at).getTime() - Number(step.day || 0) * 864e5 > 17 * 3600e3;
     const advance = async (extra: Obj, minWait: number): Promise<boolean> => {
       const plan = next ? new Date(e.enrolled_at).getTime() + Number(next.day || 0) * 864e5 : 0;
-      const at = next ? Math.max(plan, Date.now() + (minWait && plan < Date.now() - 864e5 ? 864e5 : minWait)) : 0;
+      const at = next ? Math.max(plan, Date.now() + (minWait && behind ? 864e5 : minWait)) : 0;
       const { data: mine, error: mErr } = await admin.from("nurture_enrollments")
         .update({ step: e.step + 1, attempts: 0, last_error: null, ...(next ? { next_at: new Date(at).toISOString() } : { status: "done" }), ...extra })
         .eq("id", e.id).eq("step", e.step).eq("status", "active").lte("next_at", nowIso).select("id");
@@ -1021,10 +1030,11 @@ async function runNurture(): Promise<Obj> {
       return !!mine?.length;
     };
     const finish = async () => { if (next) return; out.done++; await callNow(); };
-    // A message they already had from this flow (an admin moved it to a later day) is not sent again
-    if (e.step > 0 && steps.filter((x) => x.template_id === step.template_id).length === 1) {
+    // A message they already had from this flow (an admin moved it to a later day) is not sent again. The template's id counts,
+    // because the English and the Hindi version of a message have the same name
+    if ((e.step > 0 || e.last_sent_at) && steps.filter((x) => x.template_id === step.template_id).length === 1) {
       const { data: had } = await admin.from("activities").select("text,data").eq("lead_id", lead.id).eq("kind", "msg").gte("created_at", e.enrolled_at).like("text", "Nurture: %");
-      if ((had || []).some((x: Obj) => String(x.text).endsWith(`(${tpl.name})`) && (x.data?.seq ? x.data.seq === seq.id : String(x.text).startsWith(`Nurture: ${seq.name} · `)))) {
+      if ((had || []).some((x: Obj) => (x.data?.tpl ? x.data.tpl === tpl.id : String(x.text).endsWith(`(${tpl.name})`)) && (x.data?.seq ? x.data.seq === seq.id : String(x.text).startsWith(`Nurture: ${seq.name} · `)))) {
         if (await advance({}, 0)) await finish();
         continue;
       }
@@ -1064,9 +1074,10 @@ async function runNurture(): Promise<Obj> {
     const params = String(step.params ?? "").split("|").map((x) => fillLeadVars(x.trim(), vars)).slice(0, Number(tpl.params) || 0);
     while (params.length < (Number(tpl.params) || 0)) params.push("");
     if (!(await advance({ last_sent_at: nowIso }, 3600e3))) continue;   // changed meanwhile: the next run takes this person
-    const back = (patch: Obj) => admin.from("nurture_enrollments").update({ step: e.step, status: "active", last_sent_at: e.last_sent_at || null, ignore_pause: !!e.ignore_pause, ...patch }).eq("id", e.id).eq("step", e.step + 1);
+    // Put the person back after a failed try, unless the team stopped them meanwhile
+    const back = (patch: Obj) => admin.from("nurture_enrollments").update({ step: e.step, status: "active", last_sent_at: e.last_sent_at || null, ignore_pause: !!e.ignore_pause, ...patch }).eq("id", e.id).eq("step", e.step + 1).eq("status", next ? "active" : "done");
     let r: Obj;
-    try { r = await deliver(a.acc, a.sec, lead, { template: tpl, params, headerUrl: step.header_url || "", senderId: null, note: `Nurture: ${seq.name} · step ${e.step + 1} (${tpl.name})`, data: { seq: seq.id } }); }
+    try { r = await deliver(a.acc, a.sec, lead, { template: tpl, params, headerUrl: step.header_url || "", senderId: null, note: `Nurture: ${seq.name} · step ${e.step + 1} (${tpl.name})`, data: { seq: seq.id, tpl: tpl.id } }); }
     catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
     if (r.status !== "sent") {
       out.failed++;
