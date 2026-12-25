@@ -165,7 +165,7 @@ begin
   if not public.is_mgr() then raise exception 'only managers can do this'; end if;
   select * into s from public.nurture_sequences where id = p_seq;
   if not found then raise exception 'sequence not found'; end if;
-  if not s.active then raise exception 'Switch the sequence on first (Edit → Sequence is on).'; end if;
+  if not s.active then raise exception 'Switch it on first (Automations → Lead nurture).'; end if;
   if jsonb_array_length(s.steps) = 0 then raise exception 'The sequence has no steps.'; end if;
   select coalesce(nullif(data->'nurture'->>'startHour', '')::int, 9) into h from public.settings where id = 1;
   day0 := date_trunc('day', now() at time zone tz) at time zone tz;     -- today 00:00 India time

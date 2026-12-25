@@ -2,7 +2,7 @@
 -- (for example "Payment pending" → payment details). Run once in Supabase → SQL Editor, after
 -- nurture.sql and contacts.sql. Safe to run again.
 --
--- You choose the messages in Settings → Nurture sequences → "Automatic messages": each is a nurture
+-- You choose the messages on the Automations page (Missed-call message, Training details, Payment details): each is a nurture
 -- sequence (make it with "New lead joins automatically" OFF, so only these events use it). The messages
 -- go out within about 2 minutes, in sending hours, from the sequence's WhatsApp number.
 -- A lead gets the same automatic message at most once in 2 days.
@@ -39,6 +39,7 @@ declare cfg jsonb; seq uuid; conn boolean;
 begin
   if new.outcome is null or new.outcome = '' or (tg_op = 'UPDATE' and new.outcome is not distinct from old.outcome) then return new; end if;
   select data into cfg from public.settings where id = 1;
+  if cfg->'autoMsg'->'off'->>'missed' = 'true' then return new; end if;   -- switched off on the Automations page; the message stays chosen
   seq := nullif(cfg->'autoMsg'->>'missed', '')::uuid;
   if seq is null then return new; end if;
   select coalesce((d->>'connected')::boolean, false) into conn
@@ -62,6 +63,7 @@ declare cfg jsonb; seq uuid; tmr timestamptz;
 begin
   if new.stage is not distinct from old.stage then return new; end if;
   select data into cfg from public.settings where id = 1;
+  if cfg->'autoMsg'->'off'->>new.stage = 'true' then return new; end if;
   -- the program's own message for this stage (e.g. its payment QR) first, then the general one
   seq := coalesce(nullif(cfg->'autoMsg'->'campStages'->(new.campaign_id::text)->>new.stage, '')::uuid,
                   nullif(cfg->'autoMsg'->'stages'->>new.stage, '')::uuid);

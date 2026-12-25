@@ -102,8 +102,8 @@ grant execute on function public.course_video_due(int) to service_role;
 -- ---------------------------------------------------------------------
 -- The video for Gold Appraisal in Chennai and Trichy (Tamil), asked for by the owner on 25 Dec 2026
 -- ---------------------------------------------------------------------
-update public.campaigns set details = coalesce(details, '{}'::jsonb) || jsonb_build_object('video', 'https://youtu.be/PRwY8aJlVZ0')
- where name in ('Gold Appraisal Training - Chennai', 'Gold Appraisal Training - Trichy') and coalesce(details->>'video', '') = '';
+-- Set once on 25 Dec 2026: details.video = https://youtu.be/PRwY8aJlVZ0 for Gold Appraisal Training - Chennai and - Trichy.
+-- Not repeated here, so that running this file again never brings back a link that was emptied on the Automations page or in Campaigns.
 select public.program_sync();
 
 -- A saved reply callers can use ({video} is the program's link; shown only for programs that have one)
