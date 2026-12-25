@@ -182,7 +182,7 @@ async function changeStage(l,to){if(!l||l.stage===to)return;const d={stage:to};
   if(HOT_STAGES.includes(to)&&!l.campaign_id&&!l.contact_only&&progList().length){const c=await askProgram(stage(to)?.name||to);if(!c)return false;
     await rpc('set_lead_program',{p_lead:l.id,p_campaign:c});l.campaign_id=c}
   if(!(await scrOk(l,to)))return false;
-  if(to==='lost'&&S.hasLost){const r=await askLost(1,l);if(r===null)return false;if(typeof r==='object'){const x=await changeStage(l,r.stage);return x===false?false:{kept:r.stage}}d.lost_reason=r}
+  if(to==='lost'&&S.hasLost){const r=await askLost(1,l);if(r===null)return false;if(typeof r==='object'){const x=await changeStage(l,r.stage);if(x===false)return false;if(r.unreach)await markUnreach([l.id]);return {kept:r.stage}}d.lost_reason=r}
   await R(sb.from('leads').update(d).eq('id',l.id));await addActivity(l.id,'stage',d.lost_reason?'Reason: '+d.lost_reason:'',{from:l.stage,to,reason:d.lost_reason||undefined})}
 /* Program for a lead moved to Interested / Payment pending / Converted: resolves with the campaign id, or null if closed */
 function askProgram(what){return new Promise(res=>{if(S.progRes)S.progRes(null);
@@ -196,6 +196,12 @@ function askProgram(what){return new Promise(res=>{if(S.progRes)S.progRes(null);
    (owner's decision, 24 Dec 2026, asked for by the ads team). Not asked for wrong numbers, unreachable leads, "do not
    contact", fee and other reasons a later date can't fix. Several leads at once: the caller ticks that each was offered. */
 const LOST_SKIP=/wrong|not reachable|unreachable|switched off|asked not|not to be contacted|don.?t call|\bdnd\b|joined|already|complet|\bjob\b|placement|not enquired|mistake|language|fee|price|cost|expensive/i;
+// No answer is never Lost (ads team, 25 Dec 2026): picking a no-answer reason keeps the lead in Follow-up, next call in
+// 7 days, tagged Unreachable. supabase/ads-followups.sql does the same for any other way a lead is marked Lost.
+const UNREACH=/not reachable|unreachable|switched off|did ?n.?t pick|not picking|no answer|not answering|no response|not responding|cut the call|ringing/i;
+const isUnreach=r=>UNREACH.test(r||'')&&!/wrong/i.test(r||'');
+const unreachFu=()=>sod(now())+7*DAY+10.5*36e5;
+async function markUnreach(ids){for(const c of chunk(ids,200))await rpc('leads_unreachable',{p_ids:c})}
 const campKind=c=>{const n=String(c?.name||'').toLowerCase();return /solar/.test(n)?'spi':/gjsci/.test(n)?'gjsci':/audit/.test(n)?'gaa':'gac'};
 async function tbLoad(){if(S.tb&&S.tbAt&&now()-S.tbAt<30*60e3)return S.tb;const {data,error}=await sb.from('training_batches').select('*').order('starts');if(!error){S.tb=data||[];S.tbAt=now()}return S.tb||[]}
 // batches that haven't started yet: the lead's own program, or for "venue too far" the same course in the other cities that teach in its language
@@ -206,6 +212,7 @@ function askLost(n,l){return new Promise(async res=>{if(S.lostRes)S.lostRes(null
   if(S.lostCtx.l?.campaign_id)await tbLoad().catch(()=>{});if(S.lostRes===res)lostReasonStep()})}
 function lostReasonStep(){const {n,l}=S.lostCtx||{},rs=(S.cfg.lostReasons||[]).filter(Boolean),nb=l?lostOffers(l,''):[];
   modal(`<h2>Why was ${n>1?`this group of ${n} leads`:'this lead'} lost?</h2><p class="small muted" style="margin-top:-6px">Pick the main reason. Reports → Lost reasons shows them, so you can see what to fix (fees, venue, dates…).</p>
+  <p class="small muted" style="margin:6px 0 0">Couldn't reach them? Pick “Not reachable”: the lead stays in Follow-up with the next call in 7 days, and isn't marked lost.</p>
   ${nb.length?`<div class="lost-next small">Offer the next batch before marking lost: ${tbList(nb)}</div>`:''}
   <div class="dispo-grid">${rs.map(r=>`<button type="button" class="dispo" data-act="lostPick" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div>
   <label class="field" style="margin-top:12px"><span>Or type the reason</span><input class="input" id="lostOther" placeholder="e.g. Wants online classes"></label>
@@ -217,7 +224,9 @@ function lostOfferStep(reason,opts){const c=S.lostCtx,l=c.l,pc=camp(l.campaign_i
   <label class="field" style="margin-top:12px"><span>If they agree: is the fee${fee?' ('+esc(fee)+')':''} OK?</span><select class="input" id="loFee">${opt('','Pick…',sf)}${opt('yes','Yes',sf)}${opt('discuss','Wants to discuss it',sf)}${opt('no','No',sf)}</select></label>
   <div class="row" style="margin-top:12px"><button class="btn primary" data-act="lostAccept">They agreed to this batch</button><button class="btn" data-act="lostDecline">Offered: still not interested</button><button class="btn ghost" data-act="lostBack">Back</button></div>`)}
 // "Not interested" on a call, but they agreed to a later batch: save the call as Interested (fee OK) or Call back later instead
-function lostToOutcome(o,a){const ds=S.cfg.dispositions||[];const m=ds.find(d=>d.connected&&d.stage===a.stage)||(a.stage==='negotiation'&&ds.find(d=>d.connected&&d.stage==='interested'))||ds.find(d=>d.connected&&d.stage==='followup')||ds.find(d=>d.connected&&d.stage!=='lost');
+function lostToOutcome(o,a){const ds=S.cfg.dispositions||[];
+  if(a.unreach){const u=ds.find(d=>d.id==='unreachable')||ds.find(d=>!d.connected&&d.stage==='followup');if(u)o.outcome=u.id;o.fu=unreachFu();o.askScr=false;return}
+  const m=ds.find(d=>d.connected&&d.stage===a.stage)||(a.stage==='negotiation'&&ds.find(d=>d.connected&&d.stage==='interested'))||ds.find(d=>d.connected&&d.stage==='followup')||ds.find(d=>d.connected&&d.stage!=='lost');
   if(m){o.outcome=m.id;if(!o.fu&&m.fu)o.fu=fuTime('tmr')}o.askScr=false}
 /* Interested and Payment pending need both call answers (can they attend the dates, is the fee OK): the ads count a lead as
    qualified only when a call confirms them (supabase/qualified-lead.sql). Owner's decision, 24 Dec 2026. */
@@ -1400,7 +1409,7 @@ function callsQuery(){
 }
 V.reports={mount(){const r=S.rep;
   const ranges=[['d0','Today'],['d1','Yesterday'],['d7','Last 7 days'],['m0','This month'],['m1','Last month'],['m3','Last 3 months'],['y0','This year']];
-  const tabs=[['ov','Overview','chart'],['conv','Conversions & lost','flag'],['speed','Speed to lead','clock'],['work','Working time & transfers','team'],['log','Call log','phone'],['recv','Leads received','leads']];const cur=S.repTab||'ov';
+  const tabs=[['ov','Overview','chart'],['conv','Conversions & lost','flag'],['speed','Speed to lead','clock'],['work','Working time & transfers','team'],['log','Call log','phone'],['recv','Leads received','leads'],...(isMgr()?[['ads','Weekly ads counts','target']]:[])];const cur=S.repTab||'ov';
   return head('Reports','How the team is calling and converting, for any period.',`<button class="btn" data-act="repDl">${ic('down')}Download</button>`)+
   `<div class="card rep-filters"><div class="row" style="gap:6px">${ranges.map(([k,l])=>`<button class="chip-toggle" data-act="rRange" data-v="${k}" aria-pressed="${r.preset===k}">${l}</button>`).join('')}</div>
    <div class="row" style="margin-top:12px;gap:12px;align-items:flex-end"><label class="field" style="flex:0 1 160px"><span>From</span><input class="input" type="date" id="rFrom" value="${toDateInput(r.from)}"></label><label class="field" style="flex:0 1 160px"><span>To</span><input class="input" type="date" id="rTo" value="${toDateInput(r.to)}"></label>
@@ -1431,6 +1440,7 @@ V.reports={mount(){const r=S.rep;
   <div class="card" data-tab="conv" id="rLost"><h2>Lost reasons</h2><p class="small muted">Loading…</p></div>
   <div class="card" data-tab="speed" id="rSpeed"><h2>Speed to lead</h2><p class="small muted">Loading…</p></div>
   <div data-tab="recv" id="rRecv"><div class="card"><h2>Leads received</h2><p class="small muted">Loading…</p></div></div>
+  ${isMgr()?'<div data-tab="ads" id="rAds"><div class="card"><h2>Weekly ads counts</h2><p class="small muted">Loading…</p></div></div>':''}
   <div class="card" data-tab="work"><h2>Working time</h2><p class="small muted">Per caller per day, from their phone-app and logged calls (all campaigns). Idle time is the time between the end of one call and the start of the next; a gap of 15 minutes or more counts as a break.</p><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Caller</th><th class="r">First call</th><th class="r">Last call ended</th><th class="r">Calls</th><th class="r">Talk time</th><th class="r">Idle time</th><th class="r">Idle %</th><th class="r hide-sm">Longest gap</th><th class="r hide-sm">Breaks</th></tr></thead><tbody>
   ${work.slice(0,150).map(d=>`<tr><td class="small">${esc(fmtD(d.day))}</td><td><b>${esc(nameOf(d.agent))}</b></td><td class="r num">${esc(fmtTm(d.first))}</td><td class="r num">${esc(fmtTm(d.last))}</td><td class="r num">${d.calls}</td><td class="r num">${dur(d.talk)}</td><td class="r num">${dur(d.idle)}</td><td class="r num">${pct(d.span?d.idle/d.span:0)}</td><td class="r num hide-sm">${dur(d.longest)}</td><td class="r num hide-sm">${d.breaks}</td></tr>`).join('')||'<tr><td colspan="10" class="muted">No calls in this range.</td></tr>'}</tbody></table></div>${work.length>150?'<p class="small muted">Showing the latest 150 rows. Download the Working time CSV for all of them.</p>':''}</div>
   ${isMgr()?'<div class="card" data-tab="work" id="rTransfers"><h2>Lead transfers</h2><p class="small muted">Loading…</p></div>':''}
@@ -1442,7 +1452,40 @@ V.reports={mount(){const r=S.rep;
   loadLost(from,to,isMgr()?(r.agent||null):S.me.id,r.camp||null).catch(e=>{const b=$('#rLost');if(b)b.innerHTML='<h2>Lost reasons</h2><p class="small muted">'+(/lost_reasons|function/i.test(e.message)?'Run supabase/sales-tools.sql in Supabase to see this report.':esc(e.message))+'</p>'});
   if(isMgr())loadTransfers(from,to).catch(e=>{const b=$('#rTransfers');if(b)b.innerHTML='<h2>Lead transfers</h2><p class="small muted">'+esc(e.message)+'</p>'});
   if((S.repTab||'ov')==='recv')V.reports.recv();
-},recv(){loadRecv().catch(e=>{const b=$('#rRecv');if(b)b.innerHTML='<div class="card"><h2>Leads received</h2><p class="small muted">'+esc(e.message)+'</p></div>'})}};
+  if((S.repTab||'ov')==='ads'&&isMgr())V.reports.ads();
+},recv(){loadRecv().catch(e=>{const b=$('#rRecv');if(b)b.innerHTML='<div class="card"><h2>Leads received</h2><p class="small muted">'+esc(e.message)+'</p></div>'})},
+ads(){loadAds().catch(e=>{const b=$('#rAds');if(b)b.innerHTML='<div class="card"><h2>Weekly ads counts</h2><p class="small muted">'+(/ads_week_counts|function/i.test(e.message)?'Run supabase/ads-followups.sql in Supabase to see this report.':esc(e.message))+'</p></div>'})}};
+/* Weekly ads counts (asked for by the ads team, 25 Dec 2026): leads that came in during one Monday–Sunday week, per Meta
+   form and per WhatsApp program, and where they stand now. Counts only, so they can be passed on (supabase/ads-followups.sql). */
+const wkStart=t=>{const d=sod(t);return d-((new Date(d).getDay()+6)%7)*DAY};
+const adsWk=()=>S.adsWk??wkStart(now())-7*DAY;
+const wkLabel=a=>{const A=new Date(a),B=new Date(a+6*DAY),m=x=>x.toLocaleDateString('en-IN',{month:'short'});return `Mon ${A.getDate()} ${m(A)} – Sun ${B.getDate()} ${m(B)} ${B.getFullYear()}`};
+const ADS_COLS=['n','contacted','qualified','paid','lost'];
+const sumAds=a=>a.reduce((t,x)=>{for(const k of [...ADS_COLS,'repeat'])t[k]+=x[k]||0;return t},{n:0,repeat:0,contacted:0,qualified:0,paid:0,lost:0});
+async function loadAds(){
+  const from=adsWk(),to=from+7*DAY;
+  const d=await rpc('ads_week_counts',{p_from:iso(from),p_to:iso(to)});const b=$('#rAds');if(!b||from!==adsWk())return;
+  const rows=d?.rows||[],F=rows.filter(x=>x.kind==='form'),W=rows.filter(x=>x.kind==='wa').map(x=>({...x,name:shortProg(x.name)})),
+    O=sumAds(rows.filter(x=>x.kind==='other')),all=sumAds([...F,...W]);
+  const tbl=(title,first,list)=>`<div class="card"><h2>${title}</h2>${list.length?`<div class="tbl-wrap"><table style="table-layout:fixed"><colgroup><col style="width:34%"><col span="5"></colgroup><thead><tr><th>${first}</th><th class="r">New leads</th><th class="r">Contacted</th><th class="r">Qualified</th><th class="r">Paid</th><th class="r">Lost</th></tr></thead><tbody>
+    ${list.map(x=>`<tr><td><b>${esc(x.name)}</b></td>${ADS_COLS.map(k=>`<td class="r num">${x[k]||'<span class="muted">0</span>'}</td>`).join('')}</tr>`).join('')}
+    ${list.length>1?`<tr class="tot"><td><b>Total</b></td>${ADS_COLS.map(k=>`<td class="r num"><b>${sumAds(list)[k]}</b></td>`).join('')}</tr>`:''}</tbody></table></div>`:'<p class="muted small">None this week.</p>'}</div>`;
+  S.adsText=adsText(from,d?.at,F,W,all);
+  b.innerHTML=`<div style="display:flex;flex-direction:column;gap:16px">
+  <div class="card"><div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <div><h2 style="margin:0">${esc(wkLabel(from))}</h2><p class="small muted" style="margin:4px 0 0">As of ${esc(fmtDT(d?.at||now()))}. This tab has its own week; the dates, caller and program above don't apply.</p></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" data-act="adsWk" data-v="-1">Previous week</button><button class="btn sm" data-act="adsWk" data-v="1"${to>now()?' disabled':''}>Next week</button><button class="btn sm primary" data-act="adsCopy">${ic('copy')}Copy for the ads team</button></div></div>
+    <p class="small muted" style="margin:12px 0 0">New leads: everyone who enquired that week, including ${all.repeat} who had enquired before. The other columns show where those leads stand now. Contacted: spoken to on an answered call. Qualified: an answered call confirmed the dates and the fee, or they paid. Paid: converted. Lost: marked lost.</p></div>
+  ${tbl('Meta lead forms','Form',F)}
+  ${tbl('WhatsApp, by program','Program',W)}
+  ${O.n?`<p class="small muted" style="margin:0">Not included: ${O.n} lead${O.n===1?'':'s'} from other sources that week (website, phone calls, Google ads, newspaper).</p>`:''}</div>`}
+function adsText(from,at,F,W,all){
+  const line=x=>`${x.name}: ${ADS_COLS.map(k=>x[k]||0).join(' / ')}`;
+  const sec=(t,l)=>l.length?[t,...l.map(line),...(l.length>1?[line({...sumAds(l),name:'Total'})]:[])].join('\n'):'';
+  return [`Dialpro weekly counts, ${wkLabel(from)} (as of ${fmtDT(at||now())})`,'New leads / Contacted / Qualified / Paid / Lost',
+    sec('Meta lead forms',F),sec('WhatsApp, by program',W),
+    `New leads: everyone who enquired that week, including ${all.repeat} who had enquired before. The other numbers show where those leads stand now. Counts only.`]
+    .filter(Boolean).join('\n\n')}
 /* Leads received: every lead that came in during the period (new, or an older lead who enquired again), by executive.
    Counts leads, not calls, so it answers "how many Chennai leads came in since the 8th and what happened to them". */
 const recvKey=()=>{const r=S.rep;return [r.from,r.to,isMgr()?(r.agent||''):S.me.id,r.camp||''].join('|')};
@@ -2013,10 +2056,10 @@ function leadModal(id){
       if(!id||pkey(d.phone)!==pkey(S.lead.phone)){const ex=await rpc('lead_lookup',{p_phone:d.phone});
         if(ex&&ex.id!==id){if(id){$('#fMsg').textContent=`${ex.name||'Another lead'} already has this number${ex.agent?` (${ex.agent})`:''}. Two leads can't share a number.`;return}
           return dupLeadModal(ex,d)}}
-      if(id){const o=S.lead,ol={...o,campaign_id:d.campaign_id||o.campaign_id};let why=null;
-        if(d.stage==='lost'&&o.stage!=='lost'&&S.hasLost){const r=await askLost(1,ol);if(r===null)d.stage=o.stage;else if(typeof r==='object'){d.stage=r.stage;d.campaign_id=ol.campaign_id}else why=r}
+      if(id){const o=S.lead,ol={...o,campaign_id:d.campaign_id||o.campaign_id};let why=null,un=false;
+        if(d.stage==='lost'&&o.stage!=='lost'&&S.hasLost){const r=await askLost(1,ol);if(r===null)d.stage=o.stage;else if(typeof r==='object'){d.stage=r.stage;d.campaign_id=ol.campaign_id;un=!!r.unreach}else why=r}
         if(o.stage!==d.stage&&!(await scrOk(ol,d.stage)))d.stage=o.stage;
-        await R(sb.from('leads').update(d).eq('id',id));if(o.stage!==d.stage)await addActivity(id,'stage','',{from:o.stage,to:d.stage});if(why)await rpc('set_lost_reason',{p_lead:id,p_reason:why});if(isMgr()&&(o.assigned_to||null)!==(d.assigned_to||null))await addActivity(id,'assign','',{to:d.assigned_to||''});closeModal();toast('Lead updated');loadDrawer()}
+        await R(sb.from('leads').update(d).eq('id',id));if(o.stage!==d.stage)await addActivity(id,'stage','',{from:o.stage,to:d.stage});if(why)await rpc('set_lost_reason',{p_lead:id,p_reason:why});if(un)await markUnreach([id]);if(isMgr()&&(o.assigned_to||null)!==(d.assigned_to||null))await addActivity(id,'assign','',{to:d.assigned_to||''});closeModal();toast('Lead updated');loadDrawer()}
       else{d.created_by=S.me.id;const {data}=await R(sb.from('leads').insert(d).select('id').single());await addActivity(data.id,'created',d.source);closeModal();toast('Lead added');openLead(data.id);if(S.view==='leads')V.leads.load()}
     }catch(err){fail(err)}
   };
@@ -2035,14 +2078,14 @@ function dupLeadModal(ex,d){
   <div class="row" style="margin-top:8px"><button class="btn primary" id="dxSave">${co?'Make it my lead':'Update this lead'}</button>${ex.can_open?'<button class="btn" id="dxOpen">Open lead</button>':''}<button class="btn" data-act="closeMd">Cancel</button></div>`);
   if($('#dxOpen'))$('#dxOpen').onclick=()=>{closeModal();openLead(ex.id)};
   $('#dxSave').onclick=async()=>{
-    let stage=$('#dxStage').value;const btn=$('#dxSave');
+    let stage=$('#dxStage').value,un=false;const btn=$('#dxSave');
     const patch={name:d.name,source:d.source,source_detail:d.source_detail||'',campaign_id:d.campaign_id||'',city:d.city,email:d.email,language:d.language};
     if(co&&isMgr()&&d.assigned_to)patch.assigned_to=d.assigned_to;
     const exl={...ex,campaign_id:d.campaign_id||ex.campaign_id||null};
-    if(stage==='lost'&&ex.stage!=='lost'&&S.hasLost){const r=await askLost(1,exl);if(r===null)stage=ex.stage;else if(typeof r==='object'){stage=r.stage;patch.campaign_id=exl.campaign_id||''}else patch.lost_reason=r}
+    if(stage==='lost'&&ex.stage!=='lost'&&S.hasLost){const r=await askLost(1,exl);if(r===null)stage=ex.stage;else if(typeof r==='object'){stage=r.stage;patch.campaign_id=exl.campaign_id||'';un=!!r.unreach}else patch.lost_reason=r}
     if(stage!==ex.stage&&!(await scrOk(exl,stage)))stage=ex.stage;
     if(btn)btn.disabled=true;
-    try{const r=await rpc('lead_update_existing',{p_lead:ex.id,p_stage:stage===ex.stage?null:stage,p_patch:patch});closeModal();
+    try{const r=await rpc('lead_update_existing',{p_lead:ex.id,p_stage:stage===ex.stage?null:stage,p_patch:patch});if(un)await markUnreach([ex.id]).catch(()=>{});closeModal();
       toast(r.can_open?'Lead updated':`Status updated. The lead stays with ${r.agent||'its telecaller'}.`);
       if(r.can_open)openLead(r.id);if(S.view==='leads')V.leads.load()}
     catch(err){if(btn)btn.disabled=false;fail(err)}};
@@ -2120,9 +2163,9 @@ async function saveCall(p){
   const o=readOutcome(p);if(!o.outcome)return toast('Pick a call outcome first');
   if(progMissing(o))return toast(progMissing(o));
   if(scrMissing(o))return toast(scrMissing(o));
-  let why=null;if(lostDispo(o.outcome)){why=await askLost(1,p==='dc'?S.dialLead:S.lead);if(why===null)return;if(typeof why==='object'){lostToOutcome(o,why);why=null}}
+  let why=null,un=false;if(lostDispo(o.outcome)){why=await askLost(1,p==='dc'?S.dialLead:S.lead);if(why===null)return;if(typeof why==='object'){un=!!why.unreach;lostToOutcome(o,why);why=null}}
   tStop(p);
-  try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why});await saveProg(leadId,o);await saveScr(leadId,o)}catch(e){return fail(e)}
+  try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why});if(un)await markUnreach([leadId]);await saveProg(leadId,o);await saveScr(leadId,o)}catch(e){return fail(e)}
   toast('Call saved'+(o.fu?' · follow-up '+fmtDT(o.fu):''));
   if(p==='dc'){const D=S.dialer;D.saved++;if(dispo(o.outcome)?.connected)D.conn++;D.i++;S.pick.dc=null;render()}
   else{S.pick.dw=null;$$('#dw .dispo').forEach(b=>b.setAttribute('aria-pressed','false'));$('#dwDur').value='00:00';$('#dwNote').value='';$('#dwFu').value='';loadDrawer()}
@@ -2393,7 +2436,9 @@ document.addEventListener('click',async e=>{
     case'certCopy':{const l=S.lead;if(!l)break;copyText(certMsg(l));addActivity(l.id,'msg','Certificate sample (copied)',{channel:'whatsapp'}).catch(()=>{});break}
     case'sfLog':{const l=S.lead;if(!l)break;const c=($('#sfChild')?.value||'').trim();addActivity(l.id,'msg',formName(l)+' application form link'+(c?' · candidate: '+c+(sfRel()==='child'?' (son/daughter)':' (friend/relative)'):''),{channel:'whatsapp',candidate:c||undefined}).catch(()=>{});break}
     case'sfCopy':{const l=S.lead;if(!l)break;const c=($('#sfChild')?.value||'').trim();copyText(formMsg(l,formLink(l,c),c));addActivity(l.id,'msg',formName(l)+' application form link (copied)'+(c?' · candidate: '+c+(sfRel()==='child'?' (son/daughter)':' (friend/relative)'):''),{channel:'whatsapp',candidate:c||undefined}).catch(()=>{});break}
-    case'repTab':{S.repTab=v;const b=$('.rep-body');if(b)b.dataset.cur=v;$$('.set-tabs [data-act=repTab]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));if(v==='recv')V.reports.recv();break}
+    case'repTab':{S.repTab=v;const b=$('.rep-body');if(b)b.dataset.cur=v;$$('.set-tabs [data-act=repTab]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));if(v==='recv')V.reports.recv();if(v==='ads')V.reports.ads();break}
+    case'adsWk':{S.adsWk=adsWk()+(+v)*7*DAY;const b=$('#rAds');if(b)b.innerHTML='<div class="card"><h2>Weekly ads counts</h2><p class="small muted">Loading…</p></div>';V.reports.ads();break}
+    case'adsCopy':if(S.adsText)copyText(S.adsText);break;
     case'rRange':{const d=new Date(),y=d.getFullYear(),m=d.getMonth();let a,b=d;
       if(v==='d0')a=d;else if(v==='d1'){a=new Date(y,m,d.getDate()-1);b=a}else if(v==='d7')a=new Date(y,m,d.getDate()-6);else if(v==='y0')a=new Date(y,0,1);
       else{a=new Date(y,m-(v==='m1'?1:v==='m3'?2:0),1);if(v==='m1')b=new Date(y,m,0)}
@@ -2472,9 +2517,10 @@ document.addEventListener('click',async e=>{
     case'fuq':$('#'+p+'Fu').value=v==='none'?'':toLocalInput(fuTime(v));break;
     case'saveCall':saveCall(p);break;
     case'logPending':S.pick.pm=null;pendingModal(id);break;
-    case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');if(progMissing(o))return toast(progMissing(o));if(scrMissing(o))return toast(scrMissing(o));let why=null;if(lostDispo(o.outcome)){why=await askLost(1,S.lead);if(why===null)return toast('Not saved: pick a reason, or a different outcome');if(typeof why==='object'){lostToOutcome(o,why);why=null}}
-      await rpc('set_call_outcome',{p_call:id,p_outcome:o.outcome,p_note:o.note,p_follow_up:o.fu?iso(o.fu):null});if(why&&S.hasLost&&S.lead)await rpc('set_lost_reason',{p_lead:S.lead.id,p_reason:why});if(S.lead){await saveProg(S.lead.id,o);await saveScr(S.lead.id,o)}closeModal();toast('Outcome saved');loadDrawer();break}
+    case'savePending':{const o=readOutcome('pm');if(!o.outcome)return toast('Pick a call outcome first');if(progMissing(o))return toast(progMissing(o));if(scrMissing(o))return toast(scrMissing(o));let why=null,un=false;if(lostDispo(o.outcome)){why=await askLost(1,S.lead);if(why===null)return toast('Not saved: pick a reason, or a different outcome');if(typeof why==='object'){un=!!why.unreach;lostToOutcome(o,why);why=null}}
+      await rpc('set_call_outcome',{p_call:id,p_outcome:o.outcome,p_note:o.note,p_follow_up:o.fu?iso(o.fu):null});if(why&&S.hasLost&&S.lead)await rpc('set_lost_reason',{p_lead:S.lead.id,p_reason:why});if(un&&S.lead)await markUnreach([S.lead.id]);if(S.lead){await saveProg(S.lead.id,o);await saveScr(S.lead.id,o)}closeModal();toast('Outcome saved');loadDrawer();break}
     case'lostPick':{const r=v||($('#lostOther')?.value||'').trim();if(!r)return toast('Pick or type a reason');const c=S.lostCtx||{};
+      if(isUnreach(r)){const f=S.lostRes;S.lostRes=null;closeModal();toast('Not reachable: kept in Follow-up, next call in 7 days');if(f)f({accepted:true,stage:'followup',unreach:true});break}
       if(!LOST_SKIP.test(r)){if(c.n>1&&!$('#lostOffered')?.checked)return toast('Offer the next batch to each of these leads first, then tick the box');
         const opts=c.l?lostOffers(c.l,r):[];if(opts.length){lostOfferStep(r,opts);break}}
       const f=S.lostRes;S.lostRes=null;closeModal();if(f)f(r);break}
@@ -2583,12 +2629,12 @@ document.addEventListener('change',async e=>{
   if(t.classList.contains('selOne')){t.checked?S.sel.add(t.dataset.id):S.sel.delete(t.dataset.id);return V.leads.load()}
   if(id==='bk-agent'||id==='bk-stage'||id==='bk-camp'){const v=t.value;if(!v)return;const ids=[...S.sel];t.disabled=true;
     if(id==='bk-agent'){if(v==='_rr'){let ag=agents().filter(m=>m.role==='telecaller').map(m=>m.id);if(!ag.length)ag=agents().map(m=>m.id);await roundRobin(ids,ag)}else{await assignLeads(ids,v==='_none'?null:v);toast(`${ids.length} leads assigned`)}}
-    if(id==='bk-stage'){const d={stage:v};let todo=ids;
+    if(id==='bk-stage'){const d={stage:v};let todo=ids,un=false;
       if(SCR_STAGES.includes(v)){todo=[];for(const c of chunk(ids,200)){const {data}=await R(sb.from('leads').select('id,screen_dates,screen_fee,contact_only').in('id',c));todo.push(...(data||[]).filter(x=>x.contact_only||(x.screen_dates&&x.screen_fee)).map(x=>x.id))}
         if(!todo.length){t.disabled=false;t.value='';return toast(`None of these leads has both call answers (dates and fee). Open each lead and record them before marking ${stage(v)?.name||v}.`)}}
       if(v==='lost'&&S.hasLost){let one=null;if(ids.length===1){const {data}=await sb.from('leads').select('id,stage,campaign_id,screen_dates,screen_fee').eq('id',ids[0]).maybeSingle();one=data}
-        const r=await askLost(ids.length,one);if(r===null){t.disabled=false;t.value='';return}if(typeof r==='object')d.stage=r.stage;else d.lost_reason=r}
-      for(const c of chunk(todo,200)){await R(sb.from('leads').update(d).in('id',c));await R(sb.from('activities').insert(c.map(x=>({lead_id:x,actor_id:S.me.id,kind:'stage',data:{to:d.stage}}))))}toast(`${todo.length} leads moved`+(todo.length<ids.length?` · ${ids.length-todo.length} left as they were: no dates or fee answer yet`:''))}
+        const r=await askLost(ids.length,one);if(r===null){t.disabled=false;t.value='';return}if(typeof r==='object'){d.stage=r.stage;un=!!r.unreach}else d.lost_reason=r}
+      for(const c of chunk(todo,200)){await R(sb.from('leads').update(d).in('id',c));await R(sb.from('activities').insert(c.map(x=>({lead_id:x,actor_id:S.me.id,kind:'stage',data:{to:d.stage}}))))}if(un)await markUnreach(todo);toast(un?`${todo.length} leads kept in Follow-up, next call in 7 days`:`${todo.length} leads moved`+(todo.length<ids.length?` · ${ids.length-todo.length} left as they were: no dates or fee answer yet`:''))}
     if(id==='bk-camp'){for(const c of chunk(ids,200))await R(sb.from('leads').update({campaign_id:v==='_none'?null:v}).in('id',c));toast(`${ids.length} leads updated`)}
     S.sel.clear();return V.leads.load()}
   if(id==='fuAgent'){S.fuAgent=t.value;S.fuTab='';return V.followups.load()}
