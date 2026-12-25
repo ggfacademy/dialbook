@@ -934,7 +934,7 @@ const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
   const def=n===1?[`the ${course}${A.i.city?' in '+A.i.city:''} on ${A.dates}`]:[A.i.city||'',A.dates,A.venue,d.timing||'',d.fee||''];
-  const hdr=t.header_type&&t.header_type!=='image'?t.header_url||'':t.header_type?(A.x.poster_url||(TB_POSTER[A.i.city]?`https://ggfacademy.github.io/dialbook/media/${TB_POSTER[A.i.city]}`:t.header_url||'')):'';   // image: this batch's poster, else the city's
+  const hdr=t.header_type&&t.header_type!=='image'?t.header_url||'':t.header_type?(A.x.poster_url||(TB_POSTER[A.i.city]?`https://dialpro.globalgoldfoundation.com/media/${TB_POSTER[A.i.city]}`:t.header_url||'')):'';   // image: this batch's poster, else the city's
   $('#annVals').innerHTML=`${n?`<div class="grid2" style="margin-top:12px">${Array.from({length:n},(_,k)=>`<label class="field"><span>Value {{${k+2}}}</span><input class="input annP" value="${esc(String(def[k]??'').replace(/\s*\n\s*/g,', '))}"></label>`).join('')}</div>`:''}
     ${t.header_type?`<label class="field" style="margin-top:12px"><span>${esc(t.header_type)} link (https)</span><input class="input" id="annHdr" value="${esc(hdr)}"></label>`:''}
     ${t.header_type==='image'?`<div class="row" style="gap:8px;margin-top:6px"><label class="btn sm">${ic('up')}Upload your ad design (JPG or PNG)<input type="file" id="annUp" accept="image/jpeg,image/png" hidden></label><span class="small muted" id="annUpMsg">Up to 5 MB. It is sent as the message's picture.</span></div>`
@@ -1875,7 +1875,8 @@ V.ai={mount(){
 function setPath(o,p,v){const k=p.split('.');let x=o;for(let i=0;i<k.length-1;i++)x=x[isNaN(k[i])?k[i]:+k[i]];x[k[k.length-1]]=v}
 const connCode=()=>btoa(JSON.stringify({u:CFG.url,k:CFG.anonKey}));
 /* links and a ready welcome message for a new team member */
-const appLinks=()=>{const web=location.origin+location.pathname.replace(/[^/]*$/,'');return {web,apk:web+'download/dialbook.apk'}};
+const SITE='https://dialpro.globalgoldfoundation.com/';
+const appLinks=()=>{const here=location.origin+location.pathname.replace(/[^/]*$/,''),web=/^https:\/\/(dialpro\.globalgoldfoundation\.com|ggfacademy\.github\.io\/dialbook)\//.test(here)?SITE:here;return {web,apk:web+'download/dialbook.apk'}};
 const appShareMsg=()=>{const {web,apk}=appLinks();return `Welcome to Dialpro, the ${S.cfg.company||'Global Gold Foundation'} calling app.\n\n1. Open ${web} on your computer or phone and tap "Create account" with your email. We will approve you.\n2. Android phone: install the app from ${apk} and sign in with the same email.\n3. When the phone app asks for a connection code, paste this:\n${connCode()}`};
 function shareCard(){const {web,apk}=appLinks(),msg=appShareMsg();
   return `<div class="card share-app"><h2>Share the app with a new user</h2><p class="small muted" style="margin-top:-6px">Send these to a new team member. After they create an account, approve them on the Team page.</p>

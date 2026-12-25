@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The full CRM website. */
-const val WEB_URL = "https://ggfacademy.github.io/dialbook/"
+const val WEB_URL = "https://dialpro.globalgoldfoundation.com/"
 
 /** Set after the first update check, so the app asks at most once per start. */
 private var updateChecked = false
