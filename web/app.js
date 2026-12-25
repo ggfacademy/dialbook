@@ -361,7 +361,7 @@ V.home={mount(){
   const [st,ls,fu,tp]=await Promise.all([
     rpc('dashboard_stats',{p_from:iso(from),p_to:iso(to),p_agent:agent,p_campaign:null,p_tz:TZ}),
     rpc('lead_summary',{p_agent:agent,p_campaign:null,p_tz:TZ}),
-    (()=>{let q=sb.from('leads').select('*').not('stage','in','(won,lost)').not('next_follow_up_at','is',null).lt('next_follow_up_at',iso(now()+7*DAY)).order('next_follow_up_at').limit(6);if(agent)q=q.eq('assigned_to',agent);return R(q)})(),
+    (()=>{let q=sb.from('leads').select('*').not('stage','in','(won,lost)').eq('dnd',false).not('next_follow_up_at','is',null).lt('next_follow_up_at',iso(now()+7*DAY)).order('next_follow_up_at').limit(6);if(agent)q=q.eq('assigned_to',agent);return R(q)})(),
     sb.rpc('today_progress',{p_tz:TZ,p_all:isMgr()}).then(r=>r.data||[],()=>[])]);
   if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;
   const t=st.totals||{};heroRings(tp,agent,ls);let html='';
@@ -397,12 +397,12 @@ function kpiTile(icon,col,lbl,n,sub,txt,cls,nav){const tag=nav?'button':'div';  
 function pipeArrows(rows){return `<div class="stage-arrows big">${rows.map(r=>`<button type="button" class="sa ${r.id==='won'?'won':r.id==='lost'?'lost':'done'}" data-act="dashStage" data-v="${esc(r.id)}" title="Open ${esc(r.label)} leads"><b class="num" data-count="${r.v}">${r.v.toLocaleString('en-IN')}</b><small>${esc(r.label)}</small></button>`).join('')}</div>`}
 function pipeTiles(rows,total){return `<div class="pipe-tiles">${rows.map(r=>`<button type="button" class="pipe-tile" style="--c:${r.color}" data-act="dashStage" data-v="${esc(r.id)}" title="Open ${esc(r.label)} leads"><span class="small">${esc(r.label)}</span><b class="num" data-count="${r.v}">${r.v.toLocaleString('en-IN')}</b><span class="pipe-pct"><i style="width:${total?Math.max(2,r.v/total*100):0}%"></i></span><span class="small muted">${total?Math.round(r.v/total*100):0}%</span></button>`).join('')}</div>`}
 function fuMini(list){if(!list||!list.length)return '<p class="muted small">Nothing scheduled.</p>';
-  return `<div class="fu-mini">${list.map(l=>{const f=ts(l.next_follow_up_at),late=f<now();return `<div class="fu-mini-row${late?' late':''}"><button type="button" class="fu-mini-main" data-act="lead" data-id="${l.id}">${avatar(l.name)}<span class="grow" style="min-width:0"><span class="lead-name">${esc(l.name||'Unnamed')} ${prioLabel(l.priority)}</span><span class="small muted fu-prog">${esc(camp(l.campaign_id)?.name||'No program yet')}</span><span class="small fu-when-sm ${late?'prio-hot':'muted'}">${late?'Overdue · ':''}${esc(fmtDT(f))}</span></span><span class="small fu-when ${late?'prio-hot':'muted'}">${late?'Overdue · ':''}${esc(fmtDT(f))}</span></button><a class="btn sm go" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}<span class="hide-sm">Call</span></a></div>`}).join('')}</div>`}
+  return `<div class="fu-mini">${list.map(l=>{const f=ts(l.next_follow_up_at),late=f<now();return `<div class="fu-mini-row${late?' late':''}"><button type="button" class="fu-mini-main" data-act="lead" data-id="${l.id}">${avatar(l.name)}<span class="grow" style="min-width:0"><span class="lead-name">${esc(l.name||'Unnamed')} ${prioLabel(l.priority)}</span><span class="small muted fu-prog">${esc(camp(l.campaign_id)?.name||'No program yet')}</span><span class="small fu-when-sm ${late?'prio-hot':'muted'}">${late?'Overdue · ':''}${esc(fmtDT(f))}</span></span><span class="small fu-when ${late?'prio-hot':'muted'}">${late?'Overdue · ':''}${esc(fmtDT(f))}</span></button>${l.dnd?'':`<a class="btn sm go" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}<span class="hide-sm">Call</span></a>`}</div>`}).join('')}</div>`}
 function fuList(list,compact){
   if(!list||!list.length)return '<p class="muted small">Nothing scheduled.</p>';
   return `<div class="list">${list.map(l=>{const f=ts(l.next_follow_up_at),late=f<now();return `<div class="li">${avatar(l.name)}<div class="grow"><div class="lead-name">${esc(l.name||'Unnamed')} ${prioLabel(l.priority)}</div><div class="lead-phone">${esc(l.phone)}${!compact&&isMgr()?' · '+esc(nameOf(l.assigned_to)):''}</div>${!compact&&l.last_outcome?`<div class="small muted">Last: ${esc(dispo(l.last_outcome)?.name||l.last_outcome)}</div>`:''}</div>
     <span class="small ${late?'prio-hot':'muted'}">${late?'Overdue ':''}${esc(fmtDT(f))}</span>
-    <a class="btn sm call" href="tel:${esc(normPhone(l.phone))}">${ic('phone')}Call</a><button class="btn sm" data-act="lead" data-id="${l.id}">Open</button></div>`}).join('')}</div>`;
+    ${l.dnd?'':`<a class="btn sm call" href="tel:${esc(normPhone(l.phone))}">${ic('phone')}Call</a>`}<button class="btn sm" data-act="lead" data-id="${l.id}">Open</button></div>`}).join('')}</div>`;
 }
 
 /* LEADS */
@@ -582,7 +582,7 @@ V.followups={mount(){
   const rv=S.rv;const agent=isMgr()?S.fuAgent:S.me.id;
   const b0=sod(now()),e=endToday(),tm=e+DAY,w=e+7*DAY;
   const R5=[['over','Overdue',null,now()],['today','Later today',now(),e],['tom','Tomorrow',e,tm],['week','Next 7 days',tm,w]];
-  const base=(cnt)=>{let q=sb.from('leads').select('*',cnt?{count:'exact'}:undefined).not('stage','in','(won,lost)').not('next_follow_up_at','is',null);if(agent)q=q.eq('assigned_to',agent);if(S.fuCamp)q=q.eq('campaign_id',S.fuCamp);return q};
+  const base=(cnt)=>{let q=sb.from('leads').select('*',cnt?{count:'exact'}:undefined).not('stage','in','(won,lost)').eq('dnd',false).not('next_follow_up_at','is',null);if(agent)q=q.eq('assigned_to',agent);if(S.fuCamp)q=q.eq('campaign_id',S.fuCamp);return q};
   const rng=(q,a,b)=>{if(a!=null)q=q.gte('next_follow_up_at',iso(a));return q.lt('next_follow_up_at',iso(b))};
   const counts=await Promise.all(R5.map(([,,a,b])=>rng(base(true),a,b).limit(1).then(r=>r.count||0,()=>0)));
   if(rv!==S.rv)return;
@@ -1475,11 +1475,12 @@ async function loadAds(){
   const from=adsWk(),to=from+7*DAY;
   const d=await rpc('ads_week_counts',{p_from:iso(from),p_to:iso(to)});const b=$('#rAds');if(!b||from!==adsWk())return;
   const rows=d?.rows||[],F=rows.filter(x=>x.kind==='form'),W=rows.filter(x=>x.kind==='wa').map(x=>({...x,name:shortProg(x.name)})),
-    O=sumAds(rows.filter(x=>x.kind==='other')),all=sumAds([...F,...W]);
+    G=['YouTube','Google Search','No ad details'].map(n=>rows.find(x=>x.kind==='web'&&x.name===n)).filter(Boolean),
+    O=sumAds(rows.filter(x=>x.kind==='other')),all=sumAds([...F,...W,...G]);
   const tbl=(title,first,list)=>`<div class="card"><h2>${title}</h2>${list.length?`<div class="tbl-wrap"><table style="table-layout:fixed"><colgroup><col style="width:34%"><col span="5"></colgroup><thead><tr><th>${first}</th><th class="r">New leads</th><th class="r">Contacted</th><th class="r">Qualified</th><th class="r">Paid</th><th class="r">Lost</th></tr></thead><tbody>
     ${list.map(x=>`<tr><td><b>${esc(x.name)}</b></td>${ADS_COLS.map(k=>`<td class="r num">${x[k]||'<span class="muted">0</span>'}</td>`).join('')}</tr>`).join('')}
     ${list.length>1?`<tr class="tot"><td><b>Total</b></td>${ADS_COLS.map(k=>`<td class="r num"><b>${sumAds(list)[k]}</b></td>`).join('')}</tr>`:''}</tbody></table></div>`:'<p class="muted small">None this week.</p>'}</div>`;
-  S.adsText=adsText(from,d?.at,F,W,all);
+  S.adsText=adsText(from,d?.at,F,W,G,all);
   b.innerHTML=`<div style="display:flex;flex-direction:column;gap:16px">
   <div class="card"><div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
     <div><h2 style="margin:0">${esc(wkLabel(from))}</h2><p class="small muted" style="margin:4px 0 0">As of ${esc(fmtDT(d?.at||now()))}. This tab has its own week; the dates, caller and program above don't apply.</p></div>
@@ -1487,12 +1488,13 @@ async function loadAds(){
     <p class="small muted" style="margin:12px 0 0">New leads: everyone who enquired that week, including ${all.repeat} who had enquired before. The other columns show where those leads stand now. Contacted: spoken to on an answered call. Qualified: an answered call confirmed the dates and the fee, or they paid. Paid: converted. Lost: marked lost.</p></div>
   ${tbl('Meta lead forms','Form',F)}
   ${tbl('WhatsApp, by program','Program',W)}
-  ${O.n?`<p class="small muted" style="margin:0">Not included: ${O.n} lead${O.n===1?'':'s'} from other sources that week (website, phone calls, Google ads, newspaper).</p>`:''}</div>`}
-function adsText(from,at,F,W,all){
+  ${tbl('Website enquiry form','Ad',G)}
+  ${O.n?`<p class="small muted" style="margin:0">Not included: ${O.n} lead${O.n===1?'':'s'} from other sources that week (phone calls, other website enquiries, walk-ins, newspaper).</p>`:''}</div>`}
+function adsText(from,at,F,W,G,all){
   const line=x=>`${x.name}: ${ADS_COLS.map(k=>x[k]||0).join(' / ')}`;
   const sec=(t,l)=>l.length?[t,...l.map(line),...(l.length>1?[line({...sumAds(l),name:'Total'})]:[])].join('\n'):'';
   return [`Dialpro weekly counts, ${wkLabel(from)} (as of ${fmtDT(at||now())})`,'New leads / Contacted / Qualified / Paid / Lost',
-    sec('Meta lead forms',F),sec('WhatsApp, by program',W),
+    sec('Meta lead forms',F),sec('WhatsApp, by program',W),sec('Website enquiry form',G),
     `New leads: everyone who enquired that week, including ${all.repeat} who had enquired before. The other numbers show where those leads stand now. Counts only.`]
     .filter(Boolean).join('\n\n')}
 /* Leads received: every lead that came in during the period (new, or an older lead who enquired again), by executive.
@@ -1968,7 +1970,7 @@ async function loadDrawer(){
   const fuAt=l.next_follow_up_at?ts(l.next_follow_up_at):0,fuLate=fuAt&&fuAt<now()&&!['won','lost'].includes(l.stage);
   const pf=(k,v)=>`<div class="pf"><span class="l">${k}</span><span class="v">${v}</span></div>`;
   $('#dwProf').innerHTML=`<div class="card prof"><div class="prof-top">${avatar(l.name,'lg')}<div style="min-width:0"><h2>${esc(l.name||'Unnamed')}</h2><div class="small muted">Enquired ${esc(fmtDT(enq))}</div><div class="small muted">${esc(titleCase(srcLabel(l))||'Source not set')}</div></div></div>
-    <div class="prof-acts"><a class="pa pa-call" href="tel:${esc(normPhone(l.phone))}" data-act="dial" data-p="dw">${ic('phone')}<span>Call</span></a><button class="pa pa-wa" data-act="wa">${ic('msg')}<span>WhatsApp</span></button><button class="pa pa-edit" data-act="editLead">${ic('edit')}<span>Edit</span></button>${aiOk?`<button class="pa pa-ai" data-act="aiOne">${ic('spark')}<span>AI call</span></button>`:`<button class="pa pa-form" data-act="sendForm">${ic('up')}<span>Form</span></button>`}</div>
+    <div class="prof-acts">${l.dnd?`<button class="pa pa-call" type="button" disabled title="The customer asked not to be contacted">${ic('phone')}<span>Do not call</span></button>`:`<a class="pa pa-call" href="tel:${esc(normPhone(l.phone))}" data-act="dial" data-p="dw">${ic('phone')}<span>Call</span></a>`}<button class="pa pa-wa" data-act="wa">${ic('msg')}<span>WhatsApp</span></button><button class="pa pa-edit" data-act="editLead">${ic('edit')}<span>Edit</span></button>${aiOk?`<button class="pa pa-ai" data-act="aiOne">${ic('spark')}<span>AI call</span></button>`:`<button class="pa pa-form" data-act="sendForm">${ic('up')}<span>Form</span></button>`}</div>
     ${pf('Phone',`<span class="num dial-phone">${esc(l.phone)}</span><button class="btn sm ghost" data-act="copy" data-v="${esc(l.phone)}" aria-label="Copy the number">${ic('copy')}</button>`)}
     ${l.alt_phone?pf('Alternate phone',`<span class="num">${esc(l.alt_phone)}</span>`):''}
     ${pf('City · Language',esc([[l.city,l.state&&l.state!==l.city?l.state:''].filter(Boolean).join(', '),l.language].filter(Boolean).join(' · '))||'<span class="muted">Not set</span>')}
@@ -2755,7 +2757,7 @@ async function waThread(rv,keepComposer){
   const adTxt=ar?.data?.[0]?.text||'',adBody=((adTxt.match(/ body: (.*?)(?: · (?:headline|media_type|image_url|video_url):|$)/s)||[])[1]||(adTxt.match(/ headline: (.*?)(?: · |$)/s)||[])[1]||'').split('\n').map(x=>x.trim()).filter(Boolean)[0]||'';
   const adNote=adTxt?`<div class="wa-adnote">Came from a Facebook/Instagram ad${adBody?`: “${esc(adBody.slice(0,140))}”`:''}${camp(l.campaign_id)?`<br>Program: <b>${esc(camp(l.campaign_id).name)}</b>`:'<br><b>Program not known: ask which training and which city.</b>'}</div>`:'';
   if(!keepComposer||!$('#waMsgs')){
-    th.innerHTML=`<div class="wa-head"><button class="btn sm ghost wa-back" data-act="waBack" aria-label="Back to chats">‹</button>${avatar(l.name||l.phone)}<div class="grow" style="min-width:0"><div class="wa-hname"><b>${esc(l.name||'Unnamed')}</b>${stagePill(l.stage)}<span id="waWin"></span></div><div class="small muted wa-hsub">${esc(l.phone)}${camp(l.campaign_id)?' · '+esc(camp(l.campaign_id).name):' · <b class="wa-noprog">Program not known: ask which training and city</b>'}${isMgr()&&l.assigned_to?' · '+esc(nameOf(l.assigned_to)):''}</div></div><button class="btn sm" data-act="lead" data-id="${l.id}">${ic('leads')}<span class="hide-sm">Open lead</span></button><a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a></div>
+    th.innerHTML=`<div class="wa-head"><button class="btn sm ghost wa-back" data-act="waBack" aria-label="Back to chats">‹</button>${avatar(l.name||l.phone)}<div class="grow" style="min-width:0"><div class="wa-hname"><b>${esc(l.name||'Unnamed')}</b>${stagePill(l.stage)}<span id="waWin"></span></div><div class="small muted wa-hsub">${esc(l.phone)}${camp(l.campaign_id)?' · '+esc(camp(l.campaign_id).name):' · <b class="wa-noprog">Program not known: ask which training and city</b>'}${isMgr()&&l.assigned_to?' · '+esc(nameOf(l.assigned_to)):''}</div></div><button class="btn sm" data-act="lead" data-id="${l.id}">${ic('leads')}<span class="hide-sm">Open lead</span></button>${l.dnd?'':`<a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a>`}</div>
       <div class="wa-msgs" id="waMsgs"></div>
       <div class="wa-comp" id="waComp"></div>`;
   }
@@ -3454,11 +3456,17 @@ async function boot(){
   afterLogin().catch(e=>{fail(e);showAuth()});
 }
 /* A newer website build is out (version.json): offer a refresh. Checked every 5 minutes and when the tab is opened again. */
-async function checkUpdate(){if(!BUILD||$('#updBar'))return;try{const r=await fetch('version.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)return;const v=String((await r.json()).v||'');
-  if(v&&v!==BUILD){const b=document.createElement('div');b.id='updBar';b.setAttribute('role','status');b.style.cssText='position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:70;background:var(--navy,#0f1f4b);color:#fff;padding:10px 12px 10px 16px;border-radius:10px;display:flex;gap:12px;align-items:center;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:calc(100% - 32px);font-weight:500';
+// Nothing open (no lead, form, ticked rows, unsaved settings, call timer or typing): safe to load the new version by itself.
+const updIdle=()=>!S.openLead&&!$('#md')?.innerHTML&&!$('#dw')?.innerHTML&&S.view!=='dialer'&&!S.sdirty&&!(S.sel&&S.sel.size)&&!Object.values(S.tm||{}).some(t=>t&&t.iv)&&!document.activeElement?.matches?.('input,textarea,select')&&![...document.querySelectorAll('textarea')].some(x=>x.value.trim());
+// a fresh address, so a phone that cached the old page still fetches the new one; tried once per version (no reload loop)
+function updLoad(v){try{sessionStorage.setItem('updTo',v)}catch(e){}location.replace(location.pathname+'?u='+encodeURIComponent(v)+location.hash)}
+async function checkUpdate(){if(!BUILD)return;try{const r=await fetch('version.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)return;const v=String((await r.json()).v||'');
+  let tried='';try{tried=sessionStorage.getItem('updTo')||''}catch(e){}
+  if(v&&v!==BUILD&&tried!==v&&S.me&&updIdle())return updLoad(v);
+  if(v&&v!==BUILD&&!$('#updBar')){const b=document.createElement('div');b.id='updBar';b.setAttribute('role','status');b.style.cssText='position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:70;background:var(--navy,#0f1f4b);color:#fff;padding:10px 12px 10px 16px;border-radius:10px;display:flex;gap:12px;align-items:center;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:calc(100% - 32px);font-weight:500';
     b.innerHTML='<span>A new version of Dialbook is ready.</span><button class="btn sm primary" type="button">Refresh</button><button class="btn sm ghost" type="button" aria-label="Later" style="color:#fff">Later</button>';
-    const [ok,later]=b.querySelectorAll('button');ok.onclick=()=>location.reload();later.onclick=()=>b.remove();document.body.appendChild(b)}}catch(e){/* offline */}}
-setInterval(checkUpdate,5*60e3);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
+    const [ok,later]=b.querySelectorAll('button');ok.onclick=()=>updLoad(v);later.onclick=()=>b.remove();document.body.appendChild(b)}}catch(e){/* offline */}}
+setInterval(checkUpdate,5*60e3);setTimeout(checkUpdate,15e3);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
 document.addEventListener('input',e=>{if(e.target.id==='sfChild'||e.target.name==='sfRel')sfUpdate()});
 boot();
 })();
