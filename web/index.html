@@ -1636,7 +1636,7 @@ html[data-look="ws"] .dash-top .sub{margin-top:8px}
   html[data-look="ws"] .brand{padding:0 0 14px;justify-content:center}
   html[data-look="ws"] .brand #brandName{display:none}
   /* only the round emblem (left part of the logo picture), no lettering */
-  html[data-look="ws"] .brand img{width:57px;max-width:57px;height:56px;object-fit:cover;object-position:0 50%;border-radius:50%;background:#fff;padding:0;box-shadow:0 0 0 1px rgba(0,0,0,.06)}
+  html[data-look="ws"] .brand img{width:56px;max-width:56px;height:56px;object-fit:contain;object-position:center;border-radius:50%;background:#fff;padding:0;box-shadow:0 0 0 1px rgba(0,0,0,.06)}
   html[data-look="ws"] #sideNav{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%}
   html[data-look="ws"] .side .nav-group{font-size:0;height:1px;width:40px;background:var(--l-line-strong);margin:8px auto;padding:0;overflow:hidden}
   html[data-look="ws"] .side .nav-btn{position:relative;flex-direction:column;gap:3px;justify-content:center;width:84px;padding:4px 2px 6px;margin:0;background:none;box-shadow:none;border-radius:16px;color:var(--l-fg2);font-size:9.5px;line-height:1.15;text-align:center;font-weight:400}
@@ -1658,7 +1658,7 @@ html[data-look="ws"] .dash-top .sub{margin-top:8px}
 @media (min-width:761px){
   html[data-look="ws"] .side{--ri:clamp(24px,calc((100vh - 400px) / 15),44px);padding:10px 6px;gap:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
   html[data-look="ws"] .brand{padding:0 0 6px}
-  html[data-look="ws"] .brand img{height:calc(var(--ri) + 8px);width:calc((var(--ri) + 8px) * 1.02);max-width:none}
+  html[data-look="ws"] .brand img{height:calc(var(--ri) + 8px);width:calc(var(--ri) + 8px);max-width:none}
   html[data-look="ws"] .side .nav-group{margin:5px auto}
   html[data-look="ws"] .side .nav-btn{gap:2px;padding:1px 2px 2px;width:84px;max-width:84px;font-size:9px;line-height:10px}
   html[data-look="ws"] .side .nav-btn svg{width:var(--ri);height:var(--ri);padding:calc(var(--ri) * .29)}
@@ -2093,13 +2093,53 @@ html[data-look="ws"] .nl-f .chip-toggle[aria-pressed="true"].nlf-lost i{backgrou
 .prio-chip.hot:not(.dnd-chip)::before,.pill-s.p-hot::before,.nlc-dots.p-hot::before{content:"";display:inline-block;width:11px;height:11px;margin-right:3px;vertical-align:-1px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23f2552c' d='M12 2c.5 3-1.2 4.9-2.6 6.5C7.9 10.2 6 12.2 6 15.2 6 19 8.7 22 12 22s6-3 6-6.6c0-2.7-1.5-4.9-3-6.6-.2 1.5-.9 2.6-2 3.1.5-3.6-.3-7.6-1-9.9z'/%3E%3Cpath fill='%23ffc23d' d='M12 22c-1.9 0-3.2-1.5-3.2-3.3 0-1.6 1-2.7 2-3.7.6-.6 1.1-1.3 1.2-2.3 1.4 1.1 3.2 3 3.2 5.6 0 2.1-1.4 3.7-3.2 3.7z'/%3E%3C/svg%3E") center/contain no-repeat}
 .nlc-dots.p-hot{align-items:center}
 .nlc-dots.p-hot::before{width:13px;height:13px;margin-right:1px}
+
+/* team photos */
+.av.av-ph{padding:0;overflow:hidden;background:var(--l-surface2,#eee)}
+.av.av-ph img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
+#meName[data-act]{cursor:pointer}
+.tm-who{display:flex;align-items:center;gap:10px;min-width:0}
+.ph-edit{display:flex;align-items:center;gap:14px}
+.ph-edit .av.lg{width:64px;height:64px;font-size:20px;flex:none}
+.ph-edit label.btn{cursor:pointer}
+.hb-row{display:flex;align-items:center;gap:14px;margin:0 0 18px}
+.hb-row>.hb{flex:1 1 auto;min-width:0;margin:0}
+.hb-row>.hb:empty,.hb-row>.hb[hidden]{display:none}
+.hb-me{flex:none;margin-left:auto;padding:0;border:0;background:none;border-radius:50%;cursor:pointer;line-height:0}
+.hb-me .av{width:52px;height:52px;font-size:15px;box-shadow:0 0 0 3px var(--l-bg,#fff),0 4px 14px rgba(0,0,0,.12)}
+.hb-me:focus-visible{outline:2px solid var(--l-fg,#121315);outline-offset:3px}
+@media (max-width:760px){.hb-me{display:none}}
+.b-who .who-c{display:flex;align-items:center;gap:7px}
+.b-who .who-c .av{width:22px;height:22px;font-size:9px;flex:none}
+.b-who .who-c>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* round Global Gold Foundation logo */
+.brand-logo{width:72px;height:72px;max-width:none;border-radius:50%;object-fit:contain}
+:root[data-theme="dark"] .brand-logo{padding:0}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .brand-logo{padding:0}}
+.auth .brand img.auth-logo{width:64px;height:64px;max-width:none;border-radius:50%;flex:none}
+@media (min-width:761px){html[data-look="ws"] .side .brand img{width:clamp(40px,calc(var(--rb) + 12px),56px);height:clamp(40px,calc(var(--rb) + 12px),56px)}}
+
+/* Settings: share the app */
+.share-rows{display:flex;flex-direction:column;gap:8px}
+.share-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface2,transparent)}
+.share-k{flex:none;width:96px;font-size:12px;color:var(--muted)}
+.share-v{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums;color:inherit;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+@media (max-width:560px){.share-row{flex-wrap:wrap}.share-k{width:auto}.share-v{flex-basis:100%;order:3}}
+
+/* Workspace: the selected tab is lime, like Add lead */
+html[data-look="ws"] .chip-toggle[aria-pressed="true"],html[data-look="ws"] .ltab.on,html[data-look="ws"] .nl-f .chip-toggle[aria-pressed="true"]{background:var(--w-lime);border-color:var(--w-lime);color:#121315}
+html[data-look="ws"] .ltab.on .num{background:#121315;color:var(--w-lime)}
+html[data-look="ws"] .nl-f .chip-toggle[aria-pressed="true"].nlf-lost i{background:#3a3d43}
 </style>
+<link rel="icon" type="image/png" href="media/ggf-emblem-64.png">
+<link rel="apple-touch-icon" href="media/ggf-emblem-180.png">
 </head>
 <body>
 <div id="auth" class="auth-wrap" hidden></div>
 <div id="app" hidden>
   <aside class="side" aria-label="Main navigation">
-    <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></span><span id="brandName">Dialbook</span><img id="brandLogo" class="brand-logo" src="media/ggf-logo.jpg" alt="Global Gold Foundation" hidden></div>
+    <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></span><span id="brandName">Dialbook</span><img id="brandLogo" class="brand-logo" src="media/ggf-emblem.png" alt="Global Gold Foundation" hidden></div>
     <nav id="sideNav"></nav>
     <div class="side-foot"><span class="who" id="meName"></span><span class="small" id="meRole"></span><button class="btn sm look-btn tint-btn" id="tintBtn" data-act="tintPick" hidden>Colour</button><button class="btn sm look-btn" id="lookBtn" data-act="lookTog">Look</button><button class="btn sm" data-act="logout">Sign out</button></div>
   </aside>
