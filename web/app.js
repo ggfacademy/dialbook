@@ -3,6 +3,13 @@
 'use strict';
 /* The website build this page was loaded from (set by .github/workflows/build.yml as app.js?v=N) */
 const BUILD=((document.currentScript&&document.currentScript.src||'').match(/[?&]v=(\d+)/)||[])[1]||'';
+/* Two looks (owner's choice, 25 Dec 2026): Workspace (grey, black and lime) and Soft (light blue-grey, blue). Saved on each
+   device; the menu's "Look" button switches. Only the colours and shapes change: every page, button and rule stays the same. */
+const LOOKS={ws:'Workspace',soft:'Soft'};
+const lookGet=()=>{try{const v=localStorage.getItem('dbLook');return LOOKS[v]?v:'ws'}catch(e){return 'ws'}};
+function lookApply(v){document.documentElement.dataset.look=v;const tc={ws:['#e9e9e6','#0f1012'],soft:['#eef2f7','#11161f']}[v];
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m,i)=>m.setAttribute('content',tc[/dark/.test(m.media||'')?1:0]))}
+lookApply(lookGet());
 /* ---------- helpers ---------- */
 const $=(s,r=document)=>r.querySelector(s);
 const $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
@@ -280,7 +287,7 @@ function heroRings(rows,agent,ls){const b=$('#hRings');if(!b)return;
   const pick=agent?rows.filter(r=>r.agent===agent):rows;const sum=k=>pick.reduce((a,r)=>a+(+r[k]||0),0),goal=k=>pick.reduce((a,r)=>a+(+(r.target||{})[k]||0),0);
   const due=(ls.overdue||0)+(ls.today||0),c=sum('calls'),cg=goal('calls'),k=sum('connected'),kg=goal('connected'),v=sum('converted'),vg=goal('converted');
   const of=(n,g)=>`of ${g.toLocaleString('en-IN')} target · ${Math.round(n/g*100)}%`;
-  const tile=(cls,lbl,n,sub,act)=>{const tag=act?'button':'div';return `<${tag} class="tile ${cls}"${act?` type="button" ${act}`:''}><span class="l">${lbl}</span><b class="v num" data-count="${n}">${(+n).toLocaleString('en-IN')}</b><span class="s">${sub}</span></${tag}>`};
+  const TI={'t-blue':'phone','t-blue2':'chart','t-green':'flag','t-orange':'clock','t-maroon':'leads'};const tile=(cls,lbl,n,sub,act)=>{const tag=act?'button':'div';return `<${tag} class="tile ${cls}"${act?` type="button" ${act}`:''}><span class="ti">${ic(TI[cls]||'chart')}</span><span class="l">${lbl}</span><b class="v num" data-count="${n}">${(+n).toLocaleString('en-IN')}</b><span class="s">${sub}</span></${tag}>`};
   b.innerHTML=tile('t-blue','Calls today',c,cg?of(c,cg):'no target set')+tile('t-blue2','Connected today',k,kg?of(k,kg):`${c?Math.round(k/c*100):0}% of calls`)+tile('t-green','Converted today',v,vg?of(v,vg):`${v===1?'lead':'leads'} won today`)+
     tile('t-orange','Follow-ups due',due,`${(ls.overdue||0).toLocaleString('en-IN')} overdue`,'data-act="nav" data-v="followups"')+tile('t-maroon','Never called',ls.fresh||0,'new leads waiting','data-act="dashFresh"');countUp(b)}
 /* Line chart: calls and connected calls per day (or per hour for Today) */
@@ -347,49 +354,148 @@ function lrShow(d){const c=$('#lrCard');if(!c)return;S.lr.data=d;const L=S.lr,ca
     ${rows.length?`<div class="lr-list">${rows.map(r=>{const tag=r.act?'button':'div';return `<${tag} class="lr-row"${r.act?` type="button" data-act="lrOpen" data-v="${esc(r.key)}" title="Show these ${r.v} leads"`:''}><span class="lr-ic" style="background:${r.ico[0]}">${r.ico[1]}</span><span class="lr-mid"><span class="lr-name">${esc(show(r.label))}</span><span class="lr-bar"><i style="width:${Math.max(2,r.v/mx*100)}%;background:${r.ico[0]}"></i></span></span><b class="num">${r.v.toLocaleString('en-IN')}</b><span class="small muted num">${r.share}%</span></${tag}>`}).join('')}</div>
       <button class="btn sm" data-act="lrOpen" data-v="" style="margin-top:10px" title="Open these leads in Leads">Open these leads</button>`:'<p class="muted small">No new leads in this period.</p>'}`;countUp(c)}
 
-/* HOME */
+/* HOME. Two looks share this page (Workspace and Soft, switched in the menu): a bar with today's follow-ups by hour,
+   today's figures, the newest leads, the next follow-ups as cards, the next lead to call with its history, calls and outcomes,
+   the pipeline, upcoming batches, targets, the leaderboard and leads received. The figures come from the same queries as before.
+   The cards only open a lead, call it or open its WhatsApp chat: stage changes still happen on the lead, so every rule still applies. */
+const ARW='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>';
+const hourLbl=h=>`${h%12||12} ${h<12?'am':'pm'}`;
+const tmLbl=t=>new Date(t).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'});
+const dayLbl=t=>{const d=sod(t),t0=sod(now());return d===t0?'Today':d===t0-DAY?'Yesterday':fmtD(t)};
+const agoLbl=ms=>{const m=Math.max(1,Math.round(ms/60000));return m<60?`${m} min`:m<1440?`${Math.round(m/60)} h`:`${Math.round(m/1440)} d`};
+const capW=x=>x?String(x)[0].toUpperCase()+String(x).slice(1):'';
 V.home={mount(){
   const chips=[['0','Today'],['7','7 days'],['30','30 days']].map(([v,l])=>`<button class="chip-toggle" data-act="range" data-v="${v}" aria-pressed="${S.range===v}">${l}</button>`).join('');
   const who=isMgr()?(S.hAgent?nameOf(S.hAgent):'Whole team'):(S.me.name||'');
-  return `<div class="dash-top"><div class="grow" style="min-width:0"><h1>Dashboard</h1><div class="sub">${esc(new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'}))} · ${esc(who)}</div></div>
+  return `<div class="hb" id="hBar"></div><div class="dash-top"><div class="grow" style="min-width:0"><h1 class="dash-word" aria-label="Dashboard">Dashb<span class="ring-o">o</span>ard</h1><div class="sub">${esc(new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'}))} · ${esc(who)}</div></div>
     <div class="dash-ctl">${chips}${isMgr()?`<select class="input" id="hAgent" aria-label="Caller">${agentOpts(S.hAgent,'Whole team')}</select>`:''}<button class="btn hide-sm" data-act="nav" data-v="leads">${ic('leads')}Leads</button><button class="btn" data-act="nav" data-v="followups">${ic('clock')}Follow-ups</button><button class="btn go" data-act="nav" data-v="dialer">${ic('phone')}Start calling</button></div></div>
     <div id="hRings" class="tiles5"></div><div id="vb">${loadingHTML}</div>`;
 },async load(){
   const rv=S.rv;const to=endToday(),from=S.range==='0'?sod(now()):sod(now())-(+S.range-1)*DAY;
   const agent=isMgr()?(S.hAgent||null):S.me.id;
   const lrP=lrFetch(agent);   // the Leads received card has its own period
-  const [st,ls,fu,tp]=await Promise.all([
+  const dcol=S.hasEnq?'last_enquiry_at':'created_at',t0=sod(now());
+  const own=q=>agent?q.eq('assigned_to',agent):q,list=q=>S.hasContacts?q.eq('contact_only',false):q;
+  const [st,ls,fu,tp,tf,nl,nc]=await Promise.all([
     rpc('dashboard_stats',{p_from:iso(from),p_to:iso(to),p_agent:agent,p_campaign:null,p_tz:TZ}),
     rpc('lead_summary',{p_agent:agent,p_campaign:null,p_tz:TZ}),
-    (()=>{let q=sb.from('leads').select('*').not('stage','in','(won,lost)').eq('dnd',false).not('next_follow_up_at','is',null).lt('next_follow_up_at',iso(now()+7*DAY)).order('next_follow_up_at').limit(6);if(agent)q=q.eq('assigned_to',agent);return R(q)})(),
-    sb.rpc('today_progress',{p_tz:TZ,p_all:isMgr()}).then(r=>r.data||[],()=>[])]);
+    R(own(sb.from('leads').select('*').not('stage','in','(won,lost)').eq('dnd',false).not('next_follow_up_at','is',null).lt('next_follow_up_at',iso(now()+7*DAY)).order('next_follow_up_at').limit(6))),
+    sb.rpc('today_progress',{p_tz:TZ,p_all:isMgr()}).then(r=>r.data||[],()=>[]),
+    // today's follow-ups, for the bar at the top: only the time and the caller
+    own(sb.from('leads').select('next_follow_up_at,assigned_to').not('stage','in','(won,lost)').eq('dnd',false).gte('next_follow_up_at',iso(t0)).lt('next_follow_up_at',iso(t0+DAY)).limit(5000)).then(r=>r.data||[],()=>[]),
+    // the newest leads (the same date as the Leads page: added, or enquired again); "Do not contact" leads stay off the dashboard
+    list(own(sb.from('leads').select('id,name,phone,city,state,source,source_detail,campaign_id,assigned_to,priority,stage,call_count,created_at,last_enquiry_at,language,dnd').eq('dnd',false).order(dcol,{ascending:false}).limit(8))).then(r=>r.data||[],()=>[]),
+    list(own(sb.from('leads').select('id',{count:'exact',head:true}).gte(dcol,iso(t0)))).then(r=>r.count||0,()=>0)]);
   if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;
-  const t=st.totals||{};heroRings(tp,agent,ls);let html='';
+  const t=st.totals||{};heroRings(tp,agent,ls);hBar(tf,agent);let html='';
   if(!ls.total&&isMgr())html+=`<div class="card" style="margin-bottom:16px"><h2>Get your calling team started</h2><div class="grid3">
     <div><b>1. Invite your team</b><p class="muted small">Send them this website's link. They create an account and you approve them in Team.</p><button class="btn" data-act="nav" data-v="team">${ic('team')}Open Team</button></div>
     <div><b>2. Import leads</b><p class="muted small">Upload an Excel or CSV file and share the leads out to callers automatically.</p><button class="btn primary" data-act="import">${ic('up')}Import leads</button></div>
     <div><b>3. Install the phone app</b><p class="muted small">It logs every call and uploads recordings on its own. Get the connection code in Settings.</p><button class="btn" data-act="nav" data-v="settings">${ic('phone')}Phone app setup</button></div></div></div>`;
   const per=S.range==='0'?'Today':S.range==='7'?'Last 7 days':'Last 30 days';
   const ss=(l,n,sub,txt)=>`<div class="ss"><span class="l">${l}</span><b class="num"${n!=null?` data-count="${n}"`:''}>${n!=null?(+n).toLocaleString('en-IN'):esc(txt)}</b><span class="s">${sub}</span></div>`;
-  html+=`<div class="card stat-strip"><div class="ss-h"><b>${per}</b><span class="small muted">${agent?esc(nameOf(agent)):'Whole team'}</span></div>
-    ${ss('Calls',t.n||0,`${t.auto||0} by phone app · ${t.ai||0} by AI`)}${ss('Connected',t.conn||0,`${pct(t.n?t.conn/t.n:0)} of calls`)}${ss('Talk time',null,`avg ${dur(t.conn?t.talk/t.conn:0)} a call`,dur(t.talk).replace(/ \d+s$/,''))}${ss('Interested',t.intr||0,`${t.conn?pct(t.intr/t.conn):'0%'} of connected`)}${ss('Converted',t.conv||0,`${t.conn?pct(t.conv/t.conn):'0%'} of connected`)}</div>`;
-  const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--c-green)':'var(--c-orange)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--c-grey)'}].filter(r=>r.v).sort((a,b)=>b.v-a.v);
+  const good=d=>['converted','interested'].includes(d.id)||/payment|next batch/i.test(d.name||'');
+  const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:good(d)?'var(--c-good)':d.connected?'var(--c-green)':'var(--c-orange)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--c-grey)'}].filter(r=>r.v).sort((a,b)=>b.v-a.v);
   const srows=S.cfg.stages.map(s=>({id:s.id,label:s.name,v:ls.stages?.[s.id]?.n||0}));
+  const bk=buckets(st,from,to),cur=S.range==='0'?Math.max(0,Math.min(bk.length-1,new Date().getHours()-8)):bk.length-1;
+  const next=(fu.data||[]).find(l=>!l.dnd);
+  html+=`<div class="dash-main"><div class="dm-l">
+    <section class="ds"><div class="ds-h"><h2>New leads</h2><span class="ds-c"><b class="num">${nc.toLocaleString('en-IN')}</b> today</span><span class="spacer"></span><button class="btn sm" data-act="nav" data-v="leads">See all</button></div>${nlCards(nl,dcol)}</section>
+    <section class="ds"><div class="ds-h"><h2>Next follow-ups</h2><span class="ds-c">Overdue first</span><span class="spacer"></span><button class="btn sm" data-act="nav" data-v="followups">See all</button></div>${taskCards(fu.data)}</section>
+    <div class="dash-grid dm-charts"><div class="card dash-card ch-card">${cardH('chart',S.range==='0'?'Calls by hour':'Calls per day',`${per} · ${agent?esc(nameOf(agent)):'Whole team'}`)}
+      <div class="ch-stats">${ss('Calls',t.n||0,`${t.auto||0} by phone app · ${t.ai||0} by AI`)}${ss('Connected',t.conn||0,`${pct(t.n?t.conn/t.n:0)} of calls`)}${ss('Talk time',null,`avg ${dur(t.conn?t.talk/t.conn:0)} a call`,dur(t.talk).replace(/ \d+s$/,''))}${ss('Interested',t.intr||0,`${t.conn?pct(t.intr/t.conn):'0%'} of connected`)}${ss('Converted',t.conv||0,`${t.conn?pct(t.conv/t.conn):'0%'} of connected`)}</div>${barChart(bk,cur)}</div>
+      <div class="card dash-card">${cardH('phone','Call outcomes',per)}${hbars(drows)}</div></div>
+  </div><aside class="dm-r"><div id="hNext" class="np">${loadingHTML}</div><div class="card dash-card" id="lrCard">${loadingHTML}</div></aside></div>`;
   html+=`<div class="card dash-card" style="margin-bottom:16px">${cardH('cols','Lead pipeline',`${(ls.total||0).toLocaleString('en-IN')} leads · ${inr(ls.stages?.won?.value)} won · ${(ls.fresh||0).toLocaleString('en-IN')} never called`,`<button class="btn sm" data-act="nav" data-v="pipeline">Open pipeline</button>`)}${pipeArrows(srows)}</div>
-  <div class="dash-grid"><div class="card dash-card">${cardH('chart',S.range==='0'?'Calls by hour':'Calls per day',per)}${lineChart(buckets(st,from,to))}</div><div class="card dash-card">${cardH('phone','Call outcomes',per)}${hbars(drows)}</div></div>`;
+    <div class="card dash-card hbatch" id="hBatch" hidden></div>`;
   if(!agent)html+=targetsCard(tp,null);
-  const fuCard=`<div class="card dash-card">${cardH('clock','Next follow-ups','Overdue first',`<button class="btn sm" data-act="nav" data-v="followups">See all</button>`)}${fuMini(fu.data)}</div>`;
-  html+=`<div class="dash-grid">${fuCard}<div class="card dash-card" id="lrCard">${loadingHTML}</div></div>`;
-  let lbHtml='';
   if(isMgr()&&!S.hAgent){
     const rows=[...agents().map(m=>({name:m.name,sub:m.role,s:st.by_agent?.[m.id]||{}})),...(st.by_agent?.ai?[{name:'AI agent',sub:'voice AI',s:st.by_agent.ai}]:[])].sort((a,b)=>(b.s.n||0)-(a.s.n||0));
     const top=Math.max(1,...rows.map(r=>r.s.n||0));
-    lbHtml=`<div class="card dash-card" style="margin-top:16px">${cardH('team','Team leaderboard','Ranked by calls in this period')}<div class="lb">${rows.map(({name,sub,s:x},i)=>`<div class="lb-row"><span class="lb-rank r${i+1}">${i+1}</span>${avatar(name)}<div class="grow" style="min-width:0"><div class="lb-name"><b>${esc(name)}</b> <span class="small muted">${esc(sub)}</span></div><div class="lb-bar"><span style="width:${(x.n||0)/top*100}%"></span></div></div>
+    html+=`<div class="card dash-card" style="margin-top:16px">${cardH('team','Team leaderboard','Ranked by calls in this period')}<div class="lb">${rows.map(({name,sub,s:x},i)=>`<div class="lb-row"><span class="lb-rank r${i+1}">${i+1}</span>${avatar(name)}<div class="grow" style="min-width:0"><div class="lb-name"><b>${esc(name)}</b> <span class="small muted">${esc(sub)}</span></div><div class="lb-bar"><span style="width:${(x.n||0)/top*100}%"></span></div></div>
       <div class="lb-stats"><span><b>${x.n||0}</b>calls</span><span><b>${pct(x.n?x.conn/x.n:0)}</b>connect</span><span class="hide-sm"><b>${dur(x.talk).replace(/ \d+s$/,'')}</b>talk</span><span class="hide-sm"><b>${x.intr||0}</b>interested</span><span><b style="color:var(--call)">${x.conv||0}</b>converted</span></div></div>`).join('')||'<p class="muted small">No calls yet.</p>'}</div></div>`;
   }
-  html+=lbHtml;
   vb.innerHTML=html;countUp(vb);lrP.then(d=>{if(rv===S.rv)lrShow(d)}).catch(()=>{const c=$('#lrCard');if(c)c.innerHTML='<p class="muted small">Could not load the leads received.</p>'});
+  npLoad(next,rv).catch(()=>{const b=$('#hNext');if(b)b.innerHTML='<p class="muted small">Could not load the next lead.</p>'});
+  hBatches(rv,agent).catch(()=>{});
 }};
+/* the black bar at the top of the dashboard: today's follow-ups by hour, done hours first, then now, then the hours still to come */
+function hBar(list,agent){const b=$('#hBar');if(!b)return;
+  const n=now(),by={};for(const l of list){const h=new Date(ts(l.next_follow_up_at)).getHours();const x=by[h]=by[h]||{n:0,o:{}};x.n++;if(l.assigned_to)x.o[l.assigned_to]=(x.o[l.assigned_to]||0)+1}
+  const hrs=Object.keys(by).map(Number).sort((a,b)=>a-b),nowH=new Date(n).getHours();
+  const chip=h=>{const x=by[h],own=agent?[]:Object.entries(x.o).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([id])=>nameOf(id));
+    return `<span class="hb-cl${h<nowH?' past':h===nowH?' cur':''}" title="${hourLbl(h)}: ${x.n} follow-up${x.n===1?'':'s'}${own.length?' · '+esc(own.join(', ')):''}"><small>${hourLbl(h)}</small>${own.map(o=>avatar(o,'xs')).join('')}<b class="num">${x.n.toLocaleString('en-IN')}</b></span>`};
+  const past=hrs.filter(h=>h<nowH),fut=hrs.filter(h=>h>=nowH),left=list.filter(l=>ts(l.next_follow_up_at)>=n).length;
+  b.innerHTML=`<button type="button" class="hb-in" data-act="nav" data-v="followups" title="Open Follow-ups"><span class="hb-t">Today's follow-ups</span><span class="hb-d">${ic('cal')}${esc(new Date(n).toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}))}</span>
+    <span class="hb-track">${past.map(chip).join('')}<span class="hb-now"><i></i>${esc(tmLbl(n))}</span>${fut.map(chip).join('')}${!hrs.length?'<span class="hb-empty">No follow-ups booked for today</span>':!left?`<span class="hb-empty">Nothing booked after ${esc(tmLbl(n))}</span>`:''}</span>
+    <span class="hb-sum"><b class="num">${list.length.toLocaleString('en-IN')}</b> today${list.length?` · <b class="num">${left.toLocaleString('en-IN')}</b> to come`:''}</span><span class="hb-go">${ARW}</span></button>`}
+/* the newest leads as cards: program, when they came in, source, city and how warm they are */
+function nlCards(list,dcol){if(!list||!list.length)return '<p class="muted small">No leads yet.</p>';
+  const pd={hot:5,warm:3,cold:1};
+  return `<div class="nl-row">${list.map(l=>{const c=camp(l.campaign_id),t=ts(l[dcol]||l.created_at),src0=String(l.source||'').trim(),src=/INTERAKT|WHATSAPP/i.test(src0)?'WhatsApp':titleCase(src0)||'Source not set',dots=pd[l.priority]||0,d=dayLbl(t);
+    return `<button type="button" class="nlc" data-act="lead" data-id="${l.id}" title="Open ${esc(l.name||'this lead')}"><span class="nlc-go">${ARW}</span>${avatar(l.name)}
+      <b class="nlc-name">${esc(l.name||'Unnamed')}</b><span class="nlc-sub">${esc(c?shortProg(c.name):'No program yet')} · ${esc(d==='Today'?'came in '+tmLbl(t):d)}</span>
+      <span class="nlc-k"><span>Source</span><span>${l.call_count?`${l.call_count} call${l.call_count===1?'':'s'}`:'Not called yet'}</span></span>
+      <span class="nlc-v"><span class="pill-s">${esc(src)}</span><span class="nlc-dots p-${esc(l.priority||'none')}" title="${esc(capW(l.priority)||'Priority not set')}">${[0,1,2,3,4].map(i=>`<i${i<dots?' class="on"':''}></i>`).join('')}</span></span>
+      <span class="nlc-v">${l.city||l.state?`<span class="pill-s">${esc(l.city||l.state)}</span>`:'<span></span>'}${isMgr()&&l.assigned_to?`<span class="nlc-own">${esc(nameOf(l.assigned_to))}</span>`:''}</span></button>`}).join('')}</div>`}
+/* what the next follow-up is about, from the stage and the last call's outcome */
+function taskOf(l){const o=l.last_outcome,dn=dispo(o)?.name||'',s=l.stage;
+  if(s==='negotiation'||/payment/i.test(dn))return ['Collect the fee','<b class="rs">₹</b>'];
+  if(/next batch/i.test(dn))return ['Offer the next batch',ic('cal')];
+  if(o==='callback')return ['Call back',ic('phone')];
+  if(o==='info_shared')return ['Follow up on details',ic('msg')];
+  if(s==='interested'||o==='interested')return ['Confirm the batch',ic('cal')];
+  if(['no_answer','busy','unreachable'].includes(o))return ['Try again',ic('phone')];
+  if(!l.call_count)return ['First call',ic('phone')];
+  return ['Follow up',ic('clock')]}
+function taskCards(list){if(!list||!list.length)return '<p class="muted small">Nothing scheduled.</p>';
+  return `<div class="tc-row">${list.map((l,i)=>{const f=ts(l.next_follow_up_at),late=f<now(),[t,icn]=taskOf(l),c=camp(l.campaign_id),st=stage(l.stage);
+    const tags=(l.priority?`<span class="pill-s p-${esc(l.priority)}">${esc(capW(l.priority))}</span>`:'')+(l.call_count?`<span class="pill-s">${l.call_count} call${l.call_count===1?'':'s'}</span>`:'')+scrChips(l);
+    return `<div class="tc${i===0?' first':''}${late?' late':''}"><button type="button" class="tc-open" data-act="lead" data-id="${l.id}" title="Open ${esc(l.name||'this lead')}"><span class="tc-go">${ARW}</span>${avatar(l.name)}<span class="tc-who"><b>${esc(l.name||'Unnamed')}</b><span>${esc(c?shortProg(c.name):'No program yet')}${isMgr()?' · '+esc(nameOf(l.assigned_to)):''}</span></span></button>
+      <div class="tc-main"><span class="tc-ic">${icn}</span><div style="min-width:0"><b class="tc-title">${esc(t)}</b><div class="tc-due">Due ${esc(dayLbl(f)==='Today'?tmLbl(f):fmtDT(f))}${late?` · <span class="tc-late">${esc(agoLbl(now()-f))} overdue</span>`:''}</div>${tags?`<div class="tc-tags">${tags}</div>`:''}</div></div>
+      <div class="tc-foot"><span class="tc-st"><small>Stage</small><span>${esc(st?.name||l.stage||'')}</span></span>${l.dnd?'<span class="small muted">Do not contact</span>':`<button type="button" class="tc-b" data-act="waOpen" data-id="${l.id}" title="Company WhatsApp" aria-label="WhatsApp ${esc(l.name||'')}">${ic('msg')}</button><a class="tc-b tc-call" href="tel:${esc(normPhone(l.phone))}" title="Call ${esc(l.name||'')}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a>`}</div></div>`}).join('')}</div>`}
+/* the next lead to call (the first follow-up), with its latest calls, notes and messages */
+async function npLoad(l,rv){const b=$('#hNext');if(!b)return;
+  if(!l){b.innerHTML=`<div class="np-card"><span class="np-k">Next call</span><h2 class="np-name">Nothing waiting</h2><p class="np-none">No follow-ups are due in the next 7 days. New leads show on the left as they come in.</p><div class="np-acts"><button class="np-b" data-act="nav" data-v="dialer"><i>${ic('phone')}</i><span>Start calling</span></button></div></div>`;return}
+  const [cr,ar]=await Promise.all([sb.from('calls').select('started_at,duration,connected,outcome,note,agent_id').eq('lead_id',l.id).order('started_at',{ascending:false}).limit(6),
+    sb.from('activities').select('kind,text,data,created_at').eq('lead_id',l.id).in('kind',['note','enquiry','created','assign','msg','stage']).order('created_at',{ascending:false}).limit(8)]);
+  if(rv!==S.rv||!$('#hNext'))return;
+  const KN={note:'Note',enquiry:'Enquiry',created:'Lead added',assign:'Assigned',msg:'WhatsApp'};
+  const ev=[...(cr.data||[]).map(c=>({t:ts(c.started_at),k:'call',h:`Call · ${esc(dispo(c.outcome)?.name||(c.connected?'Connected':'Outcome not logged'))}`,s:[c.duration?dur(c.duration):'',c.agent_id?'by '+esc(nameOf(c.agent_id)):'',c.note?esc(c.note):''].filter(Boolean).join(' · ')})),
+    ...(ar.data||[]).map(a=>{if(a.kind==='stage'){const to=a.data&&(a.data.to||a.data.stage);return to?{t:ts(a.created_at),k:'stage',h:`Moved to ${esc(stage(to)?.name||to)}`,s:''}:null}
+      return a.text?{t:ts(a.created_at),k:a.kind,h:esc(KN[a.kind]||'Activity'),s:esc(a.text)}:null})].filter(Boolean).sort((x,y)=>y.t-x.t).slice(0,7);
+  const f=ts(l.next_follow_up_at),c=camp(l.campaign_id),late=f<now(),place=[l.city,l.state&&l.state!==l.city?l.state:''].filter(Boolean).join(', ');
+  const tags=[capW(l.priority),l.language,c?shortProg(c.name):'',stage(l.stage)?.name||'',l.call_count?`${l.call_count} call${l.call_count===1?'':'s'}`:'',isMgr()?nameOf(l.assigned_to):''].filter(Boolean);
+  b.innerHTML=`<div class="np-card"><div class="np-top"><span class="np-k">Next call</span>${late?`<span class="np-late">${esc(agoLbl(now()-f))} overdue</span>`:`<span class="np-due">Due ${esc(dayLbl(f)==='Today'?tmLbl(f):fmtDT(f))}</span>`}</div>
+    ${avatar(l.name,'lg')}<h2 class="np-name">${esc(l.name||'Unnamed')}</h2><div class="np-sub"><span class="num">${esc(l.phone||'')}</span>${place?' · '+esc(place):''}</div>
+    <div class="np-tags">${tags.map(x=>`<span>${esc(x)}</span>`).join('')}</div>
+    <div class="np-acts">${l.dnd?'':`<a class="np-b np-call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}"><i>${ic('phone')}</i><span>Call</span></a><button type="button" class="np-b" data-act="waOpen" data-id="${l.id}"><i>${ic('msg')}</i><span>WhatsApp</span></button>`}<button type="button" class="np-b" data-act="lead" data-id="${l.id}"><i>${ic('edit')}</i><span>Open lead</span></button></div></div>
+    <div class="np-hist"><div class="np-hh"><h3>History</h3><button type="button" class="np-x" data-act="lead" data-id="${l.id}" title="Open the full history" aria-label="Open the full history">${ARW}</button></div>
+    ${ev.length?`<ol class="np-tl">${ev.map(e=>`<li class="k-${e.k}"><span class="np-when">${esc(dayLbl(e.t))}<br>${esc(tmLbl(e.t))}</span><div class="np-ev"><b>${e.h}</b>${e.s?`<span>${e.s}</span>`:''}</div></li>`).join('')}</ol>`:'<p class="np-none">No calls or notes yet.</p>'}</div>`}
+/* upcoming batches from the Training calendar: course, city, dates, days to go, and how many leads are interested or still open */
+async function hBatches(rv,agent){const b=$('#hBatch');if(!b)return;const t0=sod(now());
+  const tb=(await tbLoad()).filter(x=>x.starts&&tbDay(x.ends||x.starts)>=t0).slice(0,4);
+  if(rv!==S.rv||!$('#hBatch'))return;if(!tb.length){b.hidden=true;return}
+  const ids=[...new Set(tb.map(x=>tbInfo(x).camp?.id).filter(Boolean))],key=ids.join(',')+'|'+(agent||'');
+  if(!S.hbc||S.hbc.key!==key||now()-S.hbc.at>10*60e3){const cnt={};
+    await Promise.all(ids.map(async id=>{const q=st=>{let x=sb.from('leads').select('id',{count:'exact',head:true}).eq('campaign_id',id);if(S.hasContacts)x=x.eq('contact_only',false);if(agent)x=x.eq('assigned_to',agent);return st?x.eq('stage',st):x.not('stage','in','(won,lost)')};
+      const [a,o]=await Promise.all([q('interested'),q(null)]);cnt[id]={i:a.count||0,o:o.count||0}}));S.hbc={key,at:now(),cnt}}
+  if(rv!==S.rv||!$('#hBatch'))return;
+  b.innerHTML=`${cardH('cal','Upcoming batches','From the Training calendar',`<button class="btn sm" data-act="nav" data-v="training">Open Training</button>`)}<div class="bt-row">${tb.map(x=>{const i=tbInfo(x),k=i.camp&&S.hbc.cnt[i.camp.id],d=Math.round((tbDay(x.starts)-t0)/DAY);
+    return `<button type="button" class="btc k-${esc(i.kind)}" data-act="nav" data-v="training" title="Open the Training calendar"><span class="btc-top"><span class="btc-when">${d>0?`in ${d} day${d===1?'':'s'}`:d===0?'Starts today':'Running now'}</span><span class="btc-kind">${esc(i.kind==='spi'?'Solar':i.kind.toUpperCase())}</span></span>
+      <b class="btc-city">${esc(i.city||x.location||x.title||'')}</b><span class="btc-course">${esc(i.course)}</span><span class="btc-dates num">${esc(tbFmt(x.starts,x.ends||x.starts))}</span>
+      ${k?`<span class="btc-n"><span><b class="num">${k.i.toLocaleString('en-IN')}</b>interested</span><span><b class="num">${k.o.toLocaleString('en-IN')}</b>open leads</span></span>`:'<span class="btc-n"><span class="muted small">No program linked yet</span></span>'}</button>`}).join('')}</div>`;b.hidden=false}
+/* calls per hour or day as bars: connected at the bottom (ink), not connected above (quiet); the current hour or today in the accent */
+function barChart(b,cur){const W=560,H=230,L=38,B=26,T=20,R_=6;const mx=niceMax(Math.max(1,...b.map(x=>x.a+x.b)));
+  const iw=W-L-R_,ih=H-T-B,n=b.length,slot=iw/n,bw=Math.max(6,Math.min(30,slot*.56)),tk=mx%4===0?4:5,y0=T+ih,every=Math.ceil(n/12);
+  let g='';for(let k=0;k<=tk;k++){const y=T+ih-ih*k/tk;g+=`<line x1="${L}" x2="${W-R_}" y1="${y}" y2="${y}" class="gl"/><text x="${L-6}" y="${y+3}" text-anchor="end">${Math.round(mx*k/tk)}</text>`}
+  b.forEach((x,i)=>{const cx=L+slot*(i+.5),tot=x.a+x.b,ht=ih*tot/mx,hc=ih*x.a/mx,c=i===cur;
+    g+=`<g class="bg${c?' cur':''}"><title>${esc(x.label)}: ${tot} calls, ${x.a} connected</title><rect x="${(cx-slot/2).toFixed(1)}" y="${T}" width="${slot.toFixed(1)}" height="${ih}" fill="transparent"/>`;
+    if(x.b){const h=Math.max(1,ht-hc-(x.a?2:0));g+=`<rect class="b-nc" x="${(cx-bw/2).toFixed(1)}" y="${(y0-ht).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3"/>`}
+    if(x.a)g+=`<rect class="b-c" x="${(cx-bw/2).toFixed(1)}" y="${(y0-hc).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1,hc).toFixed(1)}" rx="3"/>`;
+    if(tot&&n<=16)g+=`<text class="bv" x="${cx.toFixed(1)}" y="${(y0-ht-5).toFixed(1)}" text-anchor="middle">${tot}</text>`;
+    if(i%every===0||c)g+=`<text class="bx${c?' on':''}" x="${cx.toFixed(1)}" y="${H-6}" text-anchor="middle">${esc(x.label)}</text>`;g+='</g>'});
+  return `<div class="chart bchart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Calls and connected calls">${g}</svg><div class="legend"><span><i class="lg-c"></i>Connected</span><span><i class="lg-nc"></i>Not connected</span></div></div>`}
 /* Dashboard pieces: card header with icon, KPI tile, pipeline stage tiles, compact follow-up rows */
 function cardH(icon,title,sub,right){return `<div class="dash-h"><span class="dash-ico">${ic(icon)}</span><div class="grow" style="min-width:0"><h2>${esc(title)}</h2>${sub?`<div class="small muted">${sub}</div>`:''}</div>${right||''}</div>`}
 function kpiTile(icon,col,lbl,n,sub,txt,cls,nav){const tag=nav?'button':'div';   // nav: a page, or "@action"
@@ -2348,7 +2454,7 @@ function renderNav(){
   const btn=([v,l,i])=>`<button class="nav-btn" data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${l}</span>${badge(v)}</button>`;
   $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(btn).join('')}<div class="nav-group">Manage</div>${NAV.filter(n=>!DAILY.includes(n[0])&&(n[0]!=='designs'||isAdmin())).map(btn).join('')}`;
   $('#tabNav').innerHTML=TABS.map(v=>{const[,l,i]=NAV.find(n=>n[0]===v);return `<button data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${v==='dialer'?'Call':v==='followups'?'Follow-ups':l}</span>${badge(v)}</button>`}).join('')+`<button data-act="moreNav"${TABS.includes(S.view)?'':' aria-current="page"'}>${ic('more')}<span>More</span>${S.tcUnread?`<span class="badge" style="background:var(--s2)">${S.tcUnread>99?'99+':S.tcUnread}</span>`:''}</button>`;
-  $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm')}<span>${esc(S.me.name||'')}</span>`:'';$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);
+  $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm')}<span>${esc(S.me.name||'')}</span>`:'';$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);{const lb=$('#lookBtn');if(lb){lb.innerHTML=`${ic('image')}<span>Look: ${LOOKS[lookGet()]}</span>`;lb.title=`Switch to the ${LOOKS[lookGet()==='ws'?'soft':'ws']} look`}}
 }
 let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();if(v.load)v.load().catch(fail)}
 function go(v,o={}){if(v!=='leads'&&S.openLead&&!$('#dw')?.innerHTML){tStop('dw');S.openLead=null;S.lead=null}if(v!=='settings'){S.sd=null;S.sdirty=false}if(v!=='leads')S.sel.clear();S.view=v;render();window.scrollTo(0,0);
@@ -2478,12 +2584,13 @@ document.addEventListener('click',async e=>{
     case'tcUnfile':{if(S.tc.file?.prev)URL.revokeObjectURL(S.tc.file.prev);S.tc.file=null;tcShareBar();break}
     case'fltTog':{S.fltOpen=!S.fltOpen;const tb=t.closest('.toolbar');tb.classList.toggle('open',S.fltOpen);t.setAttribute('aria-expanded',String(S.fltOpen));break}
     case'setTab':{S.setTab=v;const b=$('.set-body');if(b)b.dataset.cur=v;$$('.set-tabs button').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));window.scrollTo(0,0);break}
-    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&(k!=='designs'||isAdmin())).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
+    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&(k!=='designs'||isAdmin())).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}<button class="li btn" style="justify-content:flex-start" data-act="lookTog">${ic('image')}Look: ${LOOKS[lookGet()]} (tap to switch to ${LOOKS[lookGet()==='ws'?'soft':'ws']})</button><button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
     case'authMode':S.authMode=v;showAuth();break;
     case'authForgot':{const email=($('#aEmail')?.value||'').trim(),m=$('#aMsg');if(!email){m.className='small prio-hot';m.textContent='Type your email above, then press Forgot password.';break}
       m.className='small muted';m.textContent='Please wait…';const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
       if(error){m.className='small prio-hot';m.textContent=error.message}else{m.className='small';m.textContent='If this email has an account, a reset link is on its way. Open it on this device to set a new password.'}break}
     case'recheck':afterLogin();break;
+    case'lookTog':{const nx=lookGet()==='ws'?'soft':'ws';try{localStorage.setItem('dbLook',nx)}catch(e){}lookApply(nx);closeModal();render();toast(`${LOOKS[nx]} look`);break}
     case'logout':closeModal();closeDrawer();await sb.auth.signOut();S.me=null;showAuth();break;
     case'range':S.range=v;render();break;
     case'lrBy':S.lr.by=v;if(S.lr.data)lrShow(S.lr.data);break;
