@@ -2076,7 +2076,7 @@ html[data-look="ws"] .nl-f .chip-toggle[aria-pressed="true"].nlf-lost i{backgrou
 #fan{position:fixed;inset:0;z-index:300;pointer-events:none}
 #fan::before{content:"";position:fixed;inset:0;background:rgba(233,233,230,.62);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);opacity:0;transition:opacity .18s}
 #fan.open::before{opacity:1}
-#fan .fan-bg{position:fixed;width:calc(var(--fr) * 1.35);height:calc(var(--fr) * 1.35);border-radius:50%;transform:translate(-50%,-50%) scale(.2);opacity:0;border:1.5px dashed rgba(18,19,21,.14);transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .18s}
+#fan .fan-bg{position:fixed;width:calc(var(--fr) * 1.35);height:calc(var(--fr) * 1.35);border-radius:50%;transform:translate(-50%,-50%) scale(.2);opacity:0;border:0;transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .18s}
 #fan.open .fan-bg{transform:translate(-50%,-50%) scale(1);opacity:1}
 #fan .fan-it{position:fixed;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:0 12px 0 0;border:0;background:none;font:inherit;color:#1d1e21;cursor:pointer;
   transform:translate(calc(-22px + var(--fx)),calc(-50% + var(--fy))) scale(.3);opacity:0;transition:transform .24s cubic-bezier(.2,.8,.2,1) var(--fd),opacity .18s var(--fd)}
