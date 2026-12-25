@@ -486,14 +486,17 @@ async function npLoad(l,rv){const b=$('#hNext');if(!b)return;
     ${ev.length?`<ol class="np-tl">${ev.map(e=>`<li class="k-${e.k}"><span class="np-when">${esc(dayLbl(e.t))}<br>${esc(tmLbl(e.t))}</span><div class="np-ev"><b>${e.h}</b>${e.s?`<span>${e.s}</span>`:''}</div></li>`).join('')}</ol>`:'<p class="np-none">No calls or notes yet.</p>'}</div>`}
 /* upcoming batches from the Training calendar: course, city, dates, days to go, and how many leads are interested or still open */
 async function hBatches(rv,agent){const b=$('#hBatch');if(!b)return;const t0=sod(now());
-  const tb=(await tbLoad()).filter(x=>x.starts&&tbDay(x.ends||x.starts)>=t0).slice(0,4);
+  const up=(await tbLoad()).filter(x=>x.starts&&tbDay(x.ends||x.starts)>=t0);
+  // every batch that is running or starts before the end of next month (at least the next 4)
+  const lim=(()=>{const d=new Date(t0);return new Date(d.getFullYear(),d.getMonth()+2,1).getTime()})();
+  const tb=up.filter((x,i)=>i<4||tbDay(x.starts)<lim),later=up.length-tb.length;
   if(rv!==S.rv||!$('#hBatch'))return;if(!tb.length){b.hidden=true;return}
   const ids=[...new Set(tb.map(x=>tbInfo(x).camp?.id).filter(Boolean))],key=ids.join(',')+'|'+(agent||'');
   if(!S.hbc||S.hbc.key!==key||now()-S.hbc.at>10*60e3){const cnt={};
     await Promise.all(ids.map(async id=>{const q=st=>{let x=sb.from('leads').select('id',{count:'exact',head:true}).eq('campaign_id',id);if(S.hasContacts)x=x.eq('contact_only',false);if(agent)x=x.eq('assigned_to',agent);return st?x.eq('stage',st):x.not('stage','in','(won,lost)')};
       const [a,o]=await Promise.all([q('interested'),q(null)]);cnt[id]={i:a.count||0,o:o.count||0}}));S.hbc={key,at:now(),cnt}}
   if(rv!==S.rv||!$('#hBatch'))return;
-  b.innerHTML=`${cardH('cal','Upcoming batches','From the Training calendar',`<button class="btn sm" data-act="nav" data-v="training">Open Training</button>`)}<div class="bt-row">${tb.map(x=>{const i=tbInfo(x),k=i.camp&&S.hbc.cnt[i.camp.id],d=Math.round((tbDay(x.starts)-t0)/DAY);
+  b.innerHTML=`${cardH('cal','Upcoming batches','From the Training calendar',`${later?`<span class="small muted hide-sm">${later} more later</span>`:''}<button class="btn sm" data-act="nav" data-v="training">Open Training</button>`)}<div class="bt-row">${tb.map(x=>{const i=tbInfo(x),k=i.camp&&S.hbc.cnt[i.camp.id],d=Math.round((tbDay(x.starts)-t0)/DAY);
     return `<button type="button" class="btc k-${esc(i.kind)}" data-act="nav" data-v="training" title="Open the Training calendar"><span class="btc-top"><span class="btc-when">${d>0?`in ${d} day${d===1?'':'s'}`:d===0?'Starts today':'Running now'}</span><span class="btc-kind">${esc(i.kind==='spi'?'Solar':i.kind.toUpperCase())}</span></span>
       <b class="btc-city">${esc(i.city||x.location||x.title||'')}</b><span class="btc-course">${esc(i.course)}</span><span class="btc-dates num">${esc(tbFmt(x.starts,x.ends||x.starts))}</span>
       ${k?`<span class="btc-n"><span><b class="num">${k.i.toLocaleString('en-IN')}</b>interested</span><span><b class="num">${k.o.toLocaleString('en-IN')}</b>open leads</span></span>`:'<span class="btc-n"><span class="muted small">No program linked yet</span></span>'}</button>`}).join('')}</div>`;b.hidden=false}
