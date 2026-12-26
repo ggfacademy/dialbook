@@ -961,6 +961,40 @@ async function sendCourseVideos(late: () => boolean): Promise<number> {
   return sent;
 }
 
+/* ------------------------------------------------------------------ */
+/* The poster for people who write first: whoever writes to us before their first welcome message went out (many  */
+/* open the chat from an ad: "Can I get more info on this?") gets that message as a normal chat message, the      */
+/* poster with the dates, the venue and the fee. The rest of the flow stops, as after every reply.                */
+/* Automations → "Poster for people who write first" (settings.data.nurture.poster, on unless it is false).       */
+/* ------------------------------------------------------------------ */
+/** A template's words as a normal message: it has no button, so "Tap *Reserve my seat* or reply *YES*" becomes "Reply *YES*". */
+export function chatText(body: string, params: string[]): string {
+  const p = params.map((x) => String(x ?? "").replace(/\s+/g, " ").trim() || "-");
+  return renderTemplate(body, p).replace(/\btap\s+\*[^*\n]+\*\s+or\s+reply\b/gi, "Reply").replace(/^[ \t]+|[ \t]+$/gm, "").trim().slice(0, 1024);   // WhatsApp's limit for the text under a picture
+}
+/** Only once, while the chat is open, and not when the team already answered there or a picture is in the chat or on its way. */
+async function posterFits(e: Obj): Promise<boolean> {
+  if (!e.seq.auto_enroll || e.step > 0 || e.last_sent_at) return false;
+  const { data: l } = await admin.from("leads").select("stage,dnd").eq("id", e.lead.id).maybeSingle();   // as it is now: this run may have read it a minute ago
+  if (!l || l.dnd || !["new", "contacted", "followup", "interested"].includes(l.stage)) return false;
+  const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true })
+    .eq("lead_id", e.lead.id).eq("account_id", e.seq.account_id).eq("direction", "in").gt("created_at", new Date(Date.now() - 23 * 3600e3).toISOString());   // normal messages are allowed for 24 hours
+  if (!count) return false;
+  const { data, error } = await admin.from("wa_messages").select("sender_id,media_type,template_name,status,error")
+    .eq("lead_id", e.lead.id).eq("direction", "out").gt("created_at", new Date(new Date(e.enrolled_at).getTime() - 864e5).toISOString());
+  if (error) { console.error("poster:", error.message); return false; }
+  // a template the provider gave no answer for: they wrote after it, so it arrived all the same
+  const out = (data || []).filter((m: Obj) => m.status !== "failed" || (m.template_name && /did not answer within|answered 504/i.test(m.error || "")));
+  if (out.some((m: Obj) => m.sender_id || m.media_type === "image")) return false;
+  // messages with a picture that were sent, or that go out to them right now (the payment QR, an announcement of the batch)
+  const { data: also } = await admin.from("nurture_enrollments").select("step,seq:nurture_sequences(active,steps)")
+    .eq("lead_id", e.lead.id).eq("status", "active").neq("id", e.id).lte("next_at", new Date().toISOString());
+  const names = [...new Set(out.map((m: Obj) => m.template_name).filter(Boolean))];
+  const ids = (also || []).map((x: Obj) => x.seq?.active && x.seq.steps?.[x.step]?.template_id).filter(Boolean);
+  const pics = async (col: string, vals: unknown[]) => vals.length ? (await admin.from("wa_templates").select("id", { count: "exact", head: true }).in(col, vals).eq("header_type", "image")).count || 0 : 0;
+  return !(await pics("name", names)) && !(await pics("id", ids));
+}
+
 async function runNurture(): Promise<Obj> {
   const late = runClock();
   const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
@@ -980,7 +1014,7 @@ async function runNurture(): Promise<Obj> {
     .select("*, seq:nurture_sequences(*), lead:leads(id,name,phone,city,stage,dnd,campaign_id,assigned_to)")
     .eq("status", "active").in("sequence_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]).lte("next_at", nowIso).order("next_at").limit(100);
   if (error) throw new Error(error.message);
-  const out = { sent: 0, failed: 0, stopped: 0, done: 0, waiting: 0, paused: 0, videos };
+  const out = { sent: 0, failed: 0, stopped: 0, done: 0, waiting: 0, paused: 0, posters: 0, videos };
   const names: Obj = {};
   const accounts: Obj = {};
   for (const e of due || []) {
@@ -994,10 +1028,14 @@ async function runNurture(): Promise<Obj> {
     // Converted leads only get sequences made for paid students ("Paid students – day-before reminder"); Lost leads only
     // get batch announcements sent to them on purpose (include_lost)
     if ((lead.stage === "won" && !seq.include_won) || (lead.stage === "lost" && !seq.include_lost)) { await stop(lead.stage === "won" ? "Converted" : "Lost"); continue; }
+    let inChat = false;   // they wrote before their first message went out: it goes into the open chat (below)
     if (seq.stop_on_reply) {
       const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true })
         .eq("lead_id", lead.id).eq("direction", "in").eq("auto_answer", false).gt("created_at", e.enrolled_at);   // answers to the dates/fee questions don't count
-      if (count) { await stop("Replied on WhatsApp"); continue; }
+      if (count) {
+        inChat = nu.poster !== false && await posterFits(e);
+        if (!inChat) { await stop("Replied on WhatsApp"); continue; }
+      }
     }
     const steps: Obj[] = Array.isArray(seq.steps) ? seq.steps : [];
     const step = steps[e.step];
@@ -1015,6 +1053,8 @@ async function runNurture(): Promise<Obj> {
     }
     const a = accounts[seq.account_id];
     if (!a) { await stop("WhatsApp number not found"); continue; }
+    const picture = String(step.header_url || tpl.header_url || "").trim();
+    if (inChat && !(tpl.header_type === "image" && /^https:\/\//i.test(picture))) { await stop("Replied on WhatsApp"); continue; }   // no poster to send
     // On to the next step (or finish), but only if nothing changed since this run read the person: another run, or an admin who
     // saved the flow meanwhile, must not make a message go twice. minWait keeps two steps at least an hour apart after a real
     // send. Someone who gets this one later than a night explains (the closed hours and one hour more: the flow was off) gets the
@@ -1042,7 +1082,7 @@ async function runNurture(): Promise<Obj> {
     }
     // WhatsApp blocked this person's last marketing message: the next one is blocked half the time too, so marketing
     // pauses for a week (supabase/wa-marketing-pause.sql). If the check itself fails, the message goes as usual.
-    if (tpl.category === "MARKETING") {
+    if (tpl.category === "MARKETING" && !inChat) {   // a normal message in an open chat is not a marketing message
       const { data: pz, error: pe } = await admin.rpc("nurture_pause_check", { p_enrollment: e.id });
       if (pe) console.error("nurture_pause_check:", pe.message);
       if (pz?.do) {
@@ -1074,22 +1114,33 @@ async function runNurture(): Promise<Obj> {
       company: cfg.company || "", agent: names[lead.assigned_to] || "", phone: lead.phone || "", address: line(seq.address || det.venue) };  // template values may not contain line breaks
     const params = String(step.params ?? "").split("|").map((x) => fillLeadVars(x.trim(), vars)).slice(0, Number(tpl.params) || 0);
     while (params.length < (Number(tpl.params) || 0)) params.push("");
+    // After a failed try: again an hour later, three times at most. `put` gives the person back, unless the team stopped them meanwhile
+    const tryLater = async (error: unknown, put: (patch: Obj) => PromiseLike<unknown>) => {
+      out.failed++;
+      // these never work on a second try: opted out, wrong number, template gone, chat closed. No answer from the provider: the
+      // message may have arrived all the same, so one more try, not two
+      const why = String(error || "");
+      const attempts = /WhatsApp Opted|Phone Number & Country Code|No approved template|not messaged within/i.test(why) ? 3 : (e.attempts || 0) + (/did not answer within|answered 504/i.test(why) ? 2 : 1);
+      if (attempts >= 3) await put({ status: "stopped", stop_reason: `Could not send: ${why.slice(0, 200)}`, attempts, last_error: error });
+      else await put({ attempts, last_error: error, next_at: new Date(Date.now() + 3600e3).toISOString() });
+    };
+    if (inChat) {
+      const { data: mine } = await admin.from("nurture_enrollments").update({ status: "stopped", stop_reason: "Replied on WhatsApp", last_sent_at: nowIso, last_error: null })
+        .eq("id", e.id).eq("step", 0).eq("status", "active").lte("next_at", nowIso).select("id");
+      if (!mine?.length) continue;   // changed meanwhile
+      let r: Obj;
+      try { r = await deliver(a.acc, a.sec, lead, { text: chatText(tpl.body, params), media: { type: "image", url: picture, name: `Poster.${/\.png(\?|$)/i.test(picture) ? "png" : "jpg"}` }, params: [], senderId: null, note: "Poster sent (they wrote first)", data: { poster: seq.id } }); }
+      catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
+      if (r.status === "sent") { out.posters++; out.stopped++; }
+      else await tryLater(r.error, (patch) => admin.from("nurture_enrollments").update({ status: "active", stop_reason: null, last_sent_at: null, ...patch }).eq("id", e.id).eq("step", 0).eq("status", "stopped").eq("stop_reason", "Replied on WhatsApp"));
+      continue;
+    }
     if (!(await advance({ last_sent_at: nowIso }, 3600e3))) continue;   // changed meanwhile: the next run takes this person
-    // Put the person back after a failed try, unless the team stopped them meanwhile
     const back = (patch: Obj) => admin.from("nurture_enrollments").update({ step: e.step, status: "active", last_sent_at: e.last_sent_at || null, ignore_pause: !!e.ignore_pause, ...patch }).eq("id", e.id).eq("step", e.step + 1).eq("status", next ? "active" : "done");
     let r: Obj;
     try { r = await deliver(a.acc, a.sec, lead, { template: tpl, params, headerUrl: step.header_url || "", senderId: null, note: `Nurture: ${seq.name} · step ${e.step + 1} (${tpl.name})`, data: { seq: seq.id, tpl: tpl.id } }); }
     catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
-    if (r.status !== "sent") {
-      out.failed++;
-      // these never work on a second try: opted out, wrong number, template gone. No answer from the provider: the message may
-      // have arrived all the same, so one more try, not two
-      const why = String(r.error || "");
-      const attempts = /WhatsApp Opted|Phone Number & Country Code|No approved template/i.test(why) ? 3 : (e.attempts || 0) + (/did not answer within|answered 504/i.test(why) ? 2 : 1);
-      if (attempts >= 3) await back({ status: "stopped", stop_reason: `Could not send: ${String(r.error || "").slice(0, 200)}`, attempts, last_error: r.error });
-      else await back({ attempts, last_error: r.error, next_at: new Date(Date.now() + 3600e3).toISOString() });
-      continue;
-    }
+    if (r.status !== "sent") { await tryLater(r.error, back); continue; }
     out.sent++;
     await finish();
   }
