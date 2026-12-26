@@ -88,7 +88,7 @@ language sql stable security definer set search_path = public as $$
                              where e.lead_id = l.id), l.created_at)) > now() - interval '48 hours'
      -- the first welcome message (poster, dates, venue) goes first
      and not exists (select 1 from public.nurture_enrollments e join public.nurture_sequences s on s.id = e.sequence_id and s.auto_enroll and s.active
-                      where e.lead_id = l.id and e.status = 'active' and e.step = 0 and e.next_at < now() + interval '15 minutes')
+                      where e.lead_id = l.id and e.status = 'active' and e.step = 0 and (e.next_at < now() + interval '15 minutes' or e.attempts > 0))   -- or is tried again
      -- once in 30 days, whoever sent the link (this, a caller, the assistant); a failed try waits 12 hours
      and not exists (select 1 from public.wa_messages o where o.lead_id = l.id and o.direction = 'out'
                        and position(coalesce(substring(c.details->>'video' from '(?:youtu\.be/|[?&]v=|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{6,})'), btrim(c.details->>'video')) in o.body) > 0
