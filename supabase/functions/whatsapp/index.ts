@@ -970,6 +970,7 @@ async function runNurture(): Promise<Obj> {
   if (h < from || h >= to) return { skipped: `Outside sending hours (${from}:00–${to}:00 IST)` };
   // First, so that a long run of other messages can't overlap with the next run and send it twice
   const videos = await sendCourseVideos(late).catch((e) => { console.error("training video:", e); return 0; });
+  late();   // a slow video must not take the turn of the messages as well
   const nowIso = new Date().toISOString();
   // Only flows that are on: people of a flow that is switched off wait outside the queue, or 100 of them would block everyone else
   const { data: on, error: onErr } = await admin.from("nurture_sequences").select("id").eq("active", true);
@@ -1016,10 +1017,10 @@ async function runNurture(): Promise<Obj> {
     if (!a) { await stop("WhatsApp number not found"); continue; }
     // On to the next step (or finish), but only if nothing changed since this run read the person: another run, or an admin who
     // saved the flow meanwhile, must not make a message go twice. minWait keeps two steps at least an hour apart after a real
-    // send. Someone who gets this one more than 17 hours late (the flow was off; a night makes 14 hours at most) gets the
-    // next day's message a day later, never two on one day. Messages for the same day, such as the payment QR, still follow.
+    // send. Someone who gets this one later than a night explains (the closed hours and one hour more: the flow was off) gets the
+    // next day's message a day later, not the same day. Messages for the same day, such as the payment QR, still follow.
     const next = steps[e.step + 1];
-    const behind = !!next && Number(next.day || 0) > Number(step.day || 0) && Date.now() - new Date(e.enrolled_at).getTime() - Number(step.day || 0) * 864e5 > 17 * 3600e3;
+    const behind = !!next && Number(next.day || 0) > Number(step.day || 0) && Date.now() - new Date(e.enrolled_at).getTime() - Number(step.day || 0) * 864e5 > (25.5 - to + from) * 3600e3;
     const advance = async (extra: Obj, minWait: number): Promise<boolean> => {
       const plan = next ? new Date(e.enrolled_at).getTime() + Number(next.day || 0) * 864e5 : 0;
       const at = next ? Math.max(plan, Date.now() + (minWait && behind ? 864e5 : minWait)) : 0;
@@ -1081,8 +1082,10 @@ async function runNurture(): Promise<Obj> {
     catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
     if (r.status !== "sent") {
       out.failed++;
-      // these never work on a second try: opted out, wrong number, template gone
-      const attempts = /WhatsApp Opted|Phone Number & Country Code|No approved template/i.test(String(r.error || "")) ? 3 : (e.attempts || 0) + 1;
+      // these never work on a second try: opted out, wrong number, template gone. No answer from the provider: the message may
+      // have arrived all the same, so one more try, not two
+      const why = String(r.error || "");
+      const attempts = /WhatsApp Opted|Phone Number & Country Code|No approved template/i.test(why) ? 3 : (e.attempts || 0) + (/did not answer within|answered 504/i.test(why) ? 2 : 1);
       if (attempts >= 3) await back({ status: "stopped", stop_reason: `Could not send: ${String(r.error || "").slice(0, 200)}`, attempts, last_error: r.error });
       else await back({ attempts, last_error: r.error, next_at: new Date(Date.now() + 3600e3).toISOString() });
       continue;

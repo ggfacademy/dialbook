@@ -2514,7 +2514,7 @@ window.addEventListener('popstate',e=>{if(!S.me)return;const st=e.state||{};
   const h=(location.hash||'').slice(1),v=V[h]?h:h.startsWith('wa:')?'wa':'home';
   if(v==='automations'&&st.tab&&st.tab!==S.au.tab){S.au.tab=st.tab;if(v===S.view)auRender()}
   if(v===S.view)return;
-  if(S.view==='settings'&&S.sdirty&&!S.sdSave&&!confirm('Leave Settings without saving your changes?')){try{history.pushState({v:'settings'},'','#settings')}catch(_){}return}
+  if(S.view==='settings'&&S.sdirty&&S.sdSave!==JSON.stringify(S.sd)&&!confirm('Leave Settings without saving your changes?')){try{history.pushState({v:'settings'},'','#settings')}catch(_){}return}
   go(v,{back:true})});
 let liveT;
 document.addEventListener('focusout',e=>{if(S.dwStale&&e.target.closest&&e.target.closest('#dwInfo')){S.dwStale=false;setTimeout(()=>{const ae=document.activeElement;if(S.openLead&&!(ae&&ae.closest&&ae.closest('#dwInfo')&&ae.matches('input:not([type=checkbox]),textarea')))loadDrawer().catch(()=>{})},400)}});
@@ -2588,7 +2588,7 @@ document.addEventListener('click',async e=>{
   if(a==='lead'&&e.target.closest('input,select,textarea,a,label.li-sel,button:not([data-act="lead"])'))return;
   try{switch(a){
     case'fanTog':{if(document.getElementById('fan'))fanClose();else{fanOpen(t);setTimeout(()=>$('#fan .fan-it')?.focus({preventScroll:true}),60)}break}
-    case'nav':fanClose();if(S.view==='settings'&&v!=='settings'&&S.sdirty&&!S.sdSave&&!confirm('Leave Settings without saving your changes?'))break;closeModal();go(v);break;
+    case'nav':fanClose();if(S.view==='settings'&&v!=='settings'&&S.sdirty&&S.sdSave!==JSON.stringify(S.sd)&&!confirm('Leave Settings without saving your changes?'))break;closeModal();go(v);break;
     case'waOpen':openChat(id);break;
     case'sendForm':{const l=S.lead;if(!l)break;if(cDet(camp(l.campaign_id)).form==='none'){toast('This course has no application form (Campaigns → Edit → Application form).');break}
       modal(`<h2>Send the ${formName(l)} application form</h2><p class="small muted" style="margin-top:-6px">The candidate fills it on the phone, taps <b>Print / Save as PDF</b>, signs it and brings it on the first day. Names and number are filled in from here.</p>
@@ -2781,14 +2781,15 @@ case'campQr':qrModal(id);break;case'qrUse':qrUse(id,t);break;case'qrDl':qrDl(v);
     case'dStart':{t.disabled=true;const d=S.dialSetup;let q=queueQuery('id');q=d.order==='new'?q.order('created_at',{ascending:false}):d.order==='hot'?(d.queue==='fresh'?q.order('priority_rank').order('created_at',{ascending:false}):q.order('priority_rank').order('next_follow_up_at',{nullsFirst:false})):d.queue==='due'?q.order('next_follow_up_at'):q.order('created_at');const {data}=await R(q.limit(500));startDialer(data.map(x=>x.id));break}
     case'dSkip':tStop('dc');S.dialer.skipped++;S.dialer.i++;S.pick.dc=null;render();break;
     case'dEnd':tStop('dc');S.dialer=null;render();break;
-    case'saveSet':{S.sdSave=1;try{const ch=new Set(Object.keys(S.sd).filter(k=>JSON.stringify(S.sd[k])!==JSON.stringify(S.sd0?.[k]))),d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
+    case'saveSet':{S.sdSave=JSON.stringify(S.sd);try{const ch=new Set(Object.keys(S.sd).filter(k=>JSON.stringify(S.sd[k])!==JSON.stringify(S.sd0?.[k]))),d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
 
       if(d.targets){const num=x=>{const n=Math.round(+x);return n>0?n:''};const T=d.targets;['calls','connected','converted'].forEach(k=>T[k]=num(T[k]));for(const [uid,o] of Object.entries(T.agents||{})){['calls','connected','converted'].forEach(k=>{o[k]=num(o[k]);if(o[k]==='')delete o[k]});if(!Object.keys(o).length)delete T.agents[uid]}}
       d.scripts=(d.scripts||[]).filter(x=>(x.body||'').trim());d.sources=d.sources.filter(Boolean);d.languages=(d.languages||[]).filter(Boolean);(d.assignment?.rules||[]).forEach(r=>{if(r.mode!=='people')r.agents=[]});['startHour','endHour','maxBatch'].forEach(k=>d.ai[k]=+d.ai[k]||DEF.ai[k]);
       // Write only what was changed on this page. Everything else keeps its newest value: other admins, the Automations page and the look are saved at once
       const cur=(await R(sb.from('settings').select('data').eq('id',1).maybeSingle())).data?.data||{},own=['look','tint','autoMsg','away','askProgram','askPlace','nurture','speedToLead','notNow','dailySummary'];
       new Set([...Object.keys(d),...Object.keys(cur),...own]).forEach(k=>{if(!own.includes(k)&&ch.has(k))return;if(k in cur)d[k]=cur[k];else if(own.includes(k))delete d[k]});if(cur.ai?.backup)d.ai.backup=cur.ai.backup;
-      await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.sdirty=false;S.sd=null;await loadBase();toast('Settings saved');render()}finally{S.sdSave=0}break}
+      await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));if(JSON.stringify(S.sd)===S.sdSave){S.sdirty=false;S.sd=null}await loadBase();toast('Settings saved');if(S.view==='settings'&&!S.sdirty)render()}
+      catch(e){throw S.view==='settings'?e:new Error('Your changes in Settings may not be saved. Please open Settings and check them.')}finally{S.sdSave=0}break}
     case'setAdd':{const d=S.sd;if(v==='dispositions')d.dispositions.push({id:gid('d'),name:'New outcome',connected:true,stage:'',fu:false});if(v==='stages')d.stages.splice(d.stages.length-2,0,{id:gid('s'),name:'New stage'});if(v==='templates')d.templates.push({id:gid('t'),name:'New template',channel:'whatsapp',body:'Hi {name}, '});if(v==='scripts')d.scripts.push({id:gid('sc'),name:'',campaign_id:'',language:'',body:''});S.sdirty=true;render();break}
     case'setDel':{const[k,i]=v.split('.');if(k==='stages'){const sid=S.sd.stages[+i].id;const {count}=await R(sb.from('leads').select('id',{count:'exact',head:true}).eq('stage',sid));if(count)return toast(`${count} leads are in this stage. Move them first.`)}S.sd[k].splice(+i,1);S.sdirty=true;render();break}
     case'setUp':{const i=+v;const s=S.sd.stages;if(i>1&&!['won','lost'].includes(s[i-1].id)){[s[i-1],s[i]]=[s[i],s[i-1]];S.sdirty=true;render()}break}
@@ -2883,8 +2884,8 @@ function waErrHTML(err){const e=String(err||'');let why='The provider did not ac
   else if(/experiment|130472/i.test(e))why='WhatsApp is testing “no marketing messages” on this number. Please call them. Dialpro pauses automatic marketing messages to that person for 30 days.';
   else if(/undeliverable|user not found|not available for the organization|131026/i.test(e))why='This number does not seem to be on WhatsApp, or cannot receive messages.';
   else if(/stop receiving marketing|opted.?out|131050/i.test(e))why='This person has turned off marketing messages from us on WhatsApp.';
-  else if(/did not answer within/i.test(e))why='The WhatsApp provider did not answer in time. The message may still have arrived, so please check with the customer before you send it again.';
-  else if(/something went wrong|answered 5\d\d|503|upstream|time-?out/i.test(e))why='WhatsApp or the provider had a problem at that moment. Send it again.';
+  else if(/did not answer within|answered (504|524)|time-?out|timed out/i.test(e))why='The WhatsApp provider did not answer in time. The message may still have arrived, so please check with the customer before you send it again.';
+  else if(/something went wrong|answered 5\d\d|503|upstream/i.test(e))why='WhatsApp or the provider had a problem at that moment. Send it again.';
   return `<div class="wa-err"><b>Not delivered</b><span>${esc(why)}</span><details><summary>Details</summary>${esc(e)}</details></div>`}
 // A message's text, or for a picture / video sent as a file ("📎 name, caption, link") the picture itself
 function waBodyHTML(m){const b=String(m.body||''),url=(m.media_type==='image'||m.media_type==='video')?(b.match(/https:\/\/\S+/g)||[]).pop():'';
@@ -3743,7 +3744,8 @@ async function nuMsgSave1(del){
   if(!L.length&&q.active&&q.auto_enroll)return toast('A flow that is on needs a message. Switch the flow off first.');
   L=L.map((x,k)=>({...x,k})).sort((a,b)=>(+a.s.day||0)-(+b.s.day||0)||a.k-b.k);
   const moved=await rpc('nurture_steps_save',{p_seq:E.id,p_steps:L.map(x=>x.s),p_from:L.map(x=>x.o)}),nq=nuSeq(E.id);S.au.sv++;if(nq)nq.steps=L.map(x=>x.s);   // on the page at once: the next box opens with them
-  if(L.length>1)S.nu.sel=E.id;if(!q.auto_enroll&&L.length>1&&cur.length<2)window.scrollTo(0,0);shut();delete S.nu.rep[E.id];delete S.nu.repAt[E.id];toast(`${del?'Message removed':'Saved'}${+moved?`. ${moved} people in this flow keep their place`:''}`);return true;
+  if(L.length>1)S.nu.sel=E.id;if(!q.auto_enroll&&L.length>1&&cur.length<2)window.scrollTo(0,0);shut();delete S.nu.rep[E.id];delete S.nu.repAt[E.id];{const f=S.au.ov?.flows?.[E.id];if(f?.wait)f.wait=Object.fromEntries(L.map((x,k)=>[k,f.wait[x.o]||0]))}   // the people who wait stay with their message
+  toast(`${del?'Message removed':'Saved'}${+moved?`. ${moved} people in this flow keep their place`:''}`);return true;
 }
 
 /* ---------- flow settings, more actions, sending hours ---------- */
@@ -3773,8 +3775,8 @@ async function nuFlowSave(){
   if(!row.name)return err('Give it a name.');if(!row.account_id)return err('Connect a company WhatsApp number first (Settings → WhatsApp & messages).');
   if(q){const far=(q.steps||[]).filter(x=>nuTpl(x)?.account_id!==row.account_id).length;if(q.active&&row.account_id!==q.account_id&&far)return err(`${far} of its messages belong to another WhatsApp number. Switch it off, change the number, then choose each message again.`);
     const tw=q.active&&nuTwin({...q,...row});if(tw)return err(`“${nuLabel(tw)}” already sends messages to these leads. Switch one of the two off first.`);
-    await R(sb.from('nurture_sequences').update(row).eq('id',q.id));auShut(win);toast('Saved');await nuLoad();return auRender()}
-  const {data}=await R(sb.from('nurture_sequences').insert({...row,active:false,steps:[]}).select().maybeSingle());await nuLoad();if(row.auto_enroll&&data)S.nu.sel=data.id;S.au.tab='flow';auRender();
+    await R(sb.from('nurture_sequences').update(row).eq('id',q.id));S.au.sv++;auShut(win);toast('Saved');await nuLoad();return auRender()}
+  const {data}=await R(sb.from('nurture_sequences').insert({...row,active:false,steps:[]}).select().maybeSingle());S.au.sv++;await nuLoad();if(row.auto_enroll&&data)S.nu.sel=data.id;S.au.tab='flow';auRender();
   if(same()){if(data)nuMsgOpen(data.id,-1,0);else auShut(win)}toast(row.auto_enroll?'Flow made. Add its messages, then switch it on.':'Saved. Now choose the message, then switch it on.');
 }
 async function nuFlowSet(id,on){
@@ -3830,7 +3832,7 @@ async function nuLeadBox(l){
     ${can&&!act&&startable.length?`<div class="row" style="margin-top:10px"><select class="input" id="nuPick" style="width:auto">${startable.map(q=>opt(q.id,q.name)).join('')}</select><button class="btn sm" data-act="nuStartLead">Start</button></div>`:''}</div>`;
 }
 /* what each button does */
-const nuBack=async()=>{if(S.view==='automations'){await auLoad();auRender()}};
+const nuBack=async()=>{S.au.sv++;if(S.view==='automations'){await auLoad();auRender()}};
 document.addEventListener('focusin',e=>{if(e.target.classList?.contains('muP'))S.nu.fld=e.target});
 document.addEventListener('submit',e=>{if(e.target.id==='muForm')e.preventDefault()});   // its Save button does the saving, also for Enter
 document.addEventListener('input',e=>{if(e.target.closest?.('#muForm')&&e.target.id!=='muTpl')nuMsgPrev()});
@@ -3873,7 +3875,7 @@ document.addEventListener('click',async e=>{
     case'nuRun':{t.disabled=true;const m=$('#nuMsg');if(m)m.textContent='Sending…';try{const r=await waFn({action:'nurture_run'})||{};toast(r.skipped||`${r.sent||0} sent, ${r.failed||0} failed, ${r.stopped||0} stopped, ${r.done||0} finished`)}finally{t.disabled=false}await nuBack();break}
     case'nuStopLead':await R(sb.from('nurture_enrollments').update({status:'stopped',stop_reason:`Stopped by ${S.me.name}`}).eq('id',id));toast('Stopped');if(S.lead)nuLeadBox(S.lead);break;
     case'nuStartLead':{const q=S.nu.seqs.find(x=>x.id===$('#nuPick').value);if(!q||!S.lead)break;const first=+(q.steps?.[0]?.day||0);
-      await R(sb.from('nurture_enrollments').upsert({sequence_id:q.id,lead_id:S.lead.id,step:0,status:'active',stop_reason:null,attempts:0,last_error:null,enrolled_at:iso(now()),next_at:iso(now()+first*DAY)},{onConflict:'sequence_id,lead_id'}));toast('Sequence started');nuLeadBox(S.lead);break}
+      await R(sb.from('nurture_enrollments').upsert({sequence_id:q.id,lead_id:S.lead.id,step:0,status:'active',stop_reason:null,attempts:0,last_error:null,last_sent_at:null,enrolled_at:iso(now()),next_at:iso(now()+first*DAY)},{onConflict:'sequence_id,lead_id'}));toast('Sequence started');nuLeadBox(S.lead);break}
   }}catch(err){fail(err)}
 });
 
