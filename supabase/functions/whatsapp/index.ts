@@ -932,7 +932,12 @@ async function askPlace(b: Obj): Promise<Obj> {
 /* enquired and wrote to us in the last 24 hours gets it as its own message; others get it inside the first     */
 /* welcome message ({video_note}, below).                                                                       */
 /* ------------------------------------------------------------------ */
-const VIDEO_LINE: Obj = { Tamil: "பயிற்சி, சான்றிதழ், கட்டணம் பற்றிய முழு விவரங்கள் இந்த வீடியோவில் உள்ளன." };
+const VIDEO_LINE: Obj = {
+  Tamil: "பயிற்சி, சான்றிதழ், கட்டணம் பற்றிய முழு விவரங்கள் இந்த வீடியோவில் உள்ளன.",
+  Telugu: "శిక్షణ, సర్టిఫికేట్, ఫీజు గురించిన పూర్తి వివరాలు ఈ వీడియోలో ఉన్నాయి.",
+  Kannada: "ತರಬೇತಿ, ಪ್ರಮಾಣಪತ್ರ ಮತ್ತು ಶುಲ್ಕದ ಸಂಪೂರ್ಣ ವಿವರಗಳು ಈ ವೀಡಿಯೊದಲ್ಲಿವೆ.",
+  Hindi: "ट्रेनिंग, सर्टिफिकेट और फीस की पूरी जानकारी इस वीडियो में है।",
+};
 export function videoText(o: { course: string; video: string; language?: string }): string {
   return [`🎥 *${o.course || "Our"} training – full details*`, `This video explains the complete training, the certificate and the fees:\n${o.video}`,
     VIDEO_LINE[String(o.language || "").trim()] || "", "Any questions? Just reply here."].filter(Boolean).join("\n\n");
