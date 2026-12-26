@@ -962,16 +962,19 @@ async function sendCourseVideos(late: () => boolean): Promise<number> {
 }
 
 /* ------------------------------------------------------------------ */
-/* The poster for people who write first: whoever writes to us before their first welcome message went out (many  */
-/* open the chat from an ad: "Can I get more info on this?") gets that message as a normal chat message, the      */
-/* poster with the dates, the venue and the fee. The rest of the flow stops, as after every reply.                */
+/* The poster for people who write first: a new lead who writes to us before the first welcome message went out   */
+/* (right after a form, with a second message in the chat, or at night) gets that message as a normal chat        */
+/* message, the poster with the dates, the venue and the fee. The rest of the flow stops, as after every reply.   */
+/* (The one message that opens a chat is stored before its program is known, so it does not count as a reply.)    */
 /* Automations → "Poster for people who write first" (settings.data.nurture.poster, on unless it is false).       */
 /* ------------------------------------------------------------------ */
-/** A template's words as a normal message: it has no button, so "Tap *Reserve my seat* or reply *YES*" becomes "Reply *YES*". */
+/** A template's words as a normal message: it has no button, so "Tap *Reserve my seat* or reply *YES*" becomes "Reply *YES*"
+ *  (also "Tap below …" and the Telugu "press the button below or"). The page shows the same words: chatWords in web/app.js. */
 export function chatText(body: string, params: string[]): string {
   const p = params.map((x) => String(x ?? "").replace(/\s+/g, " ").trim() || "-");
-  return renderTemplate(body, p).replace(/\btap\s+\*[^*\n]+\*\s+or\s+reply\b/gi, "Reply").replace(/^[ \t]+|[ \t]+$/gm, "").trim().slice(0, 1024);   // WhatsApp's limit for the text under a picture
+  return renderTemplate(body, p).replace(/\btap\s+\*[^*\n]+\*\s+or\s+reply\b/gi, "Reply").replace(/\btap\s+below\b[^\n]*/gi, "").replace(/క్రింది బటన్ నొక్కండి లేదా\s*/g, "").replace(/^[ \t]+|[ \t]+$/gm, "").trim().slice(0, 1024);   // WhatsApp's limit for the text under a picture
 }
+const NO_ANSWER = /did not answer within|answered 504/i;
 /** Only once, while the chat is open, and not when the team already answered there or a picture is in the chat or on its way. */
 async function posterFits(e: Obj): Promise<boolean> {
   if (!e.seq.auto_enroll || e.step > 0 || e.last_sent_at) return false;
@@ -980,16 +983,15 @@ async function posterFits(e: Obj): Promise<boolean> {
   const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true })
     .eq("lead_id", e.lead.id).eq("account_id", e.seq.account_id).eq("direction", "in").gt("created_at", new Date(Date.now() - 23 * 3600e3).toISOString());   // normal messages are allowed for 24 hours
   if (!count) return false;
-  const { data, error } = await admin.from("wa_messages").select("sender_id,media_type,template_name,status,error")
-    .eq("lead_id", e.lead.id).eq("direction", "out").gt("created_at", new Date(new Date(e.enrolled_at).getTime() - 864e5).toISOString());
+  const { data, error } = await admin.from("wa_messages").select("sender_id,media_type,template_name,status,error,body")
+    .eq("lead_id", e.lead.id).eq("direction", "out");
   if (error) { console.error("poster:", error.message); return false; }
-  // a template the provider gave no answer for: they wrote after it, so it arrived all the same
-  const out = (data || []).filter((m: Obj) => m.status !== "failed" || (m.template_name && /did not answer within|answered 504/i.test(m.error || "")));
+  const out = (data || []).filter((m: Obj) => m.status !== "failed" || NO_ANSWER.test(m.error || ""));   // without an answer it may have arrived all the same: nobody gets it twice
   if (out.some((m: Obj) => m.sender_id || m.media_type === "image")) return false;
   // messages with a picture that were sent, or that go out to them right now (the payment QR, an announcement of the batch)
   const { data: also } = await admin.from("nurture_enrollments").select("step,seq:nurture_sequences(active,steps)")
     .eq("lead_id", e.lead.id).eq("status", "active").neq("id", e.id).lte("next_at", new Date().toISOString());
-  const names = [...new Set(out.map((m: Obj) => m.template_name).filter(Boolean))];
+  const names = [...new Set(out.map((m: Obj) => m.template_name || String(m.body || "").match(/^Template: (\S+)/)?.[1]).filter(Boolean))];   // "Template: …" = sent from Interakt's own campaign page
   const ids = (also || []).map((x: Obj) => x.seq?.active && x.seq.steps?.[x.step]?.template_id).filter(Boolean);
   const pics = async (col: string, vals: unknown[]) => vals.length ? (await admin.from("wa_templates").select("id", { count: "exact", head: true }).in(col, vals).eq("header_type", "image")).count || 0 : 0;
   return !(await pics("name", names)) && !(await pics("id", ids));
@@ -1112,6 +1114,7 @@ async function runNurture(): Promise<Obj> {
     const vars = { video, video_note: videoNote, first_name: String(lead.name || "").split(" ")[0] || "there", name: lead.name || "", city: lead.city || "", program,
       course: det.course || program, fee: line(det.fee), duration: line(det.duration), timing: line(det.timing), dates: line(det.dates), venue: line(det.venue), certificate: line(det.cert), payment: line(det.payment),
       company: cfg.company || "", agent: names[lead.assigned_to] || "", phone: lead.phone || "", address: line(seq.address || det.venue) };  // template values may not contain line breaks
+    if (inChat) vars.first_name = firstNameOf(lead.name) || "there";   // chats often carry a profile name such as "." or "WhatsApp 4321"
     const params = String(step.params ?? "").split("|").map((x) => fillLeadVars(x.trim(), vars)).slice(0, Number(tpl.params) || 0);
     while (params.length < (Number(tpl.params) || 0)) params.push("");
     // After a failed try: again an hour later, three times at most. `put` gives the person back, unless the team stopped them meanwhile
@@ -1120,7 +1123,7 @@ async function runNurture(): Promise<Obj> {
       // these never work on a second try: opted out, wrong number, template gone, chat closed. No answer from the provider: the
       // message may have arrived all the same, so one more try, not two
       const why = String(error || "");
-      const attempts = /WhatsApp Opted|Phone Number & Country Code|No approved template|not messaged within/i.test(why) ? 3 : (e.attempts || 0) + (/did not answer within|answered 504/i.test(why) ? 2 : 1);
+      const attempts = /WhatsApp Opted|Phone Number & Country Code|No approved template|not messaged within/i.test(why) ? 3 : (e.attempts || 0) + (NO_ANSWER.test(why) ? 2 : 1);
       if (attempts >= 3) await put({ status: "stopped", stop_reason: `Could not send: ${why.slice(0, 200)}`, attempts, last_error: error });
       else await put({ attempts, last_error: error, next_at: new Date(Date.now() + 3600e3).toISOString() });
     };
@@ -1132,6 +1135,7 @@ async function runNurture(): Promise<Obj> {
       try { r = await deliver(a.acc, a.sec, lead, { text: chatText(tpl.body, params), media: { type: "image", url: picture, name: `Poster.${/\.png(\?|$)/i.test(picture) ? "png" : "jpg"}` }, params: [], senderId: null, note: "Poster sent (they wrote first)", data: { poster: seq.id } }); }
       catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
       if (r.status === "sent") { out.posters++; out.stopped++; }
+      else if (NO_ANSWER.test(String(r.error || ""))) out.failed++;   // it may have arrived all the same: not again
       else await tryLater(r.error, (patch) => admin.from("nurture_enrollments").update({ status: "active", stop_reason: null, last_sent_at: null, ...patch }).eq("id", e.id).eq("step", 0).eq("status", "stopped").eq("stop_reason", "Replied on WhatsApp"));
       continue;
     }
