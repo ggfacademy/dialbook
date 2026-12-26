@@ -8,6 +8,8 @@
 --                                                     (course_video_due(), sent by nurture_run in the "whatsapp" function)
 --      form, phone or hand-added enquiry            → inside the first welcome message, after the venue ({video_note})
 --    If they write to us later and never got the link (the welcome message was blocked), the message goes then.
+--    {video_note} in a later message of the welcome flow brings the link only to people nobody sent it to yet: on 26 Dec 2026
+--    added to "Only a few seats are left" (gac_seats) of GAC VJW and GAC HYD, for leads who enquired before they had a video.
 -- 2. program_sync() and the batch reminders match calendar titles with batch_campaign(): "MSME CHN" is the same as
 --    "MSME GAC CHN". Before, Chennai kept telling people about the finished 21–24 Dec batch.
 

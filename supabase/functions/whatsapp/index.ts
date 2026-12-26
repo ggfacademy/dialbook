@@ -1112,8 +1112,13 @@ async function runNurture(): Promise<Obj> {
     const line = (x: unknown) => String(x || "").replace(/\s*\n\s*/g, ", ");
     const video = /^https:\/\/\S+$/i.test(String(det.video || "").trim()) ? String(det.video).trim() : "";
     let videoNote = "";
-    if (video && String(step.params ?? "").includes("{video_note}")) {   // they can't get a normal message (sendCourseVideos): the link goes in this one
-      const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "in").gt("created_at", new Date(Date.now() - 23 * 3600e3).toISOString());
+    if (video && String(step.params ?? "").includes("{video_note}")) {
+      const id = video.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([\w-]{6,})/)?.[1] || video;
+      const { count } = e.step > 0
+        // a later message brings the link only to people nobody sent it to yet (they enquired before the program had a video, or the first message was blocked)
+        ? await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "out").neq("status", "failed").like("body", `%${id}%`)
+        // the first one only when they can't get a normal message (sendCourseVideos)
+        : await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "in").gt("created_at", new Date(Date.now() - 23 * 3600e3).toISOString());
       if (!count) videoNote = ` 🎥 Full training video: ${video}`;
     }
     const vars = { video, video_note: videoNote, first_name: String(lead.name || "").split(" ")[0] || "there", name: lead.name || "", city: lead.city || "", program,
