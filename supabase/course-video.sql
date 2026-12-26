@@ -103,6 +103,7 @@ grant execute on function public.course_video_due(int) to service_role;
 -- The video for Gold Appraisal in Chennai and Trichy (Tamil), asked for by the owner on 25 Dec 2026
 -- ---------------------------------------------------------------------
 -- Set once on 25 Dec 2026: details.video = https://youtu.be/PRwY8aJlVZ0 for Gold Appraisal Training - Chennai and - Trichy.
+-- Set once on 26 Dec 2026: details.video = https://youtu.be/NMWuO83MTOc for - Vijayawada and - Hyderabad (asked for by the owner).
 -- Not repeated here, so that running this file again never brings back a link that was emptied on the Automations page or in Campaigns.
 select public.program_sync();
 
@@ -121,6 +122,18 @@ do $$ begin
            '- When someone asks about Gold Appraisal in Chennai or Trichy, share this link once, unless it is already in the chat. Don''t share it for other courses or cities.',
            updated_at = now()
      where key = 'faq' and position('PRwY8aJlVZ0' in value) = 0;
+  end if;
+end $$;
+
+-- 26 Dec 2026: Vijayawada and Hyderabad have their own video
+do $$ begin
+  if to_regclass('public.support_agent_config') is not null then
+    update public.support_agent_config
+       set value = replace(value, '- When someone asks about Gold Appraisal in Chennai or Trichy, share this link once, unless it is already in the chat. Don''t share it for other courses or cities.',
+             '- Gold Appraisal in Vijayawada or Hyderabad has its own video that explains the complete training, the certificate and the fees: https://youtu.be/NMWuO83MTOc' || E'\n' ||
+             '- When someone asks about Gold Appraisal in one of these four cities, share the link for that city once, unless it is already in the chat. Don''t share a video for other courses or cities.'),
+           updated_at = now()
+     where key = 'faq' and position('NMWuO83MTOc' in value) = 0;
   end if;
 end $$;
 
