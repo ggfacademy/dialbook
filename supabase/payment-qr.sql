@@ -53,3 +53,8 @@ grant execute on function public.set_program_payment(uuid, text, text) to authen
 -- update nurture_sequences s set steps = (select jsonb_agg(st || jsonb_build_object('header_url', 'https://ggfacademy.github.io/dialbook/media/' ||
 --   case s.name when 'Payment - MYS' then 'qr-mysuru-payment.png' else 'qr-mumbai-payment.png' end) order by o)
 --   from jsonb_array_elements(s.steps) with ordinality x(st, o)) where s.name in ('Payment - MYS', 'Payment - MUM');
+
+-- 26 Dec 2026, asked for by the owner: the payment code always goes out, also when the customer writes something just before
+-- it (5 leads had not got theirs in 30 days). Done once; the tick "Stop when they reply on WhatsApp" is in each message's
+-- settings on the Automations page. STOP, Lost and Converted still hold it back.
+-- update nurture_sequences set stop_on_reply = false where name like 'Payment - %' and not auto_enroll;
