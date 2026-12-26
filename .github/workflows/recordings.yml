@@ -1,0 +1,36 @@
+# Moves the call recordings from Supabase to Dropbox (CRM/recordings) every night, or when you press "Run workflow".
+# Uses the same secrets as "Daily backup to Dropbox" (README, "Backups"). Nothing is kept on GitHub; the log shows only numbers.
+name: Call recordings to Dropbox
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "How many recordings at most (0 = all)"
+        default: "0"
+      clear:
+        description: "Delete the copied recordings from Supabase"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recordings
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Copy, check, clear
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
+          RECORDINGS_LIMIT: ${{ inputs.limit }}
+          RECORDINGS_CLEAR: ${{ inputs.clear }}
+        run: python3 -I .github/recordings.py

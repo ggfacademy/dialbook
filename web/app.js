@@ -2723,7 +2723,12 @@ document.addEventListener('click',async e=>{
     case'scrSave':{const l=S.scrLead,sd=$('#asSD')?.value||'',sf=$('#asSF')?.value||'';if(!l)break;if(!sd||!sf)return toast('Pick both answers');
       t.disabled=true;try{await rpc('set_lead_screening',{p_lead:l.id,p_dates:sd,p_fee:sf});l.screen_dates=sd;l.screen_fee=sf}catch(er){t.disabled=false;return fail(er)}
       const f=S.scrRes;S.scrRes=null;closeModal();if(f)f(true);break}
-    case'playRec':{const {data,error}=await sb.storage.from('recordings').createSignedUrl(v,3600);if(error)throw error;const box=t.parentElement;box.innerHTML=`<audio controls autoplay src="${esc(data.signedUrl)}"></audio>`;break}
+    case'playRec':{const box=t.parentElement;t.disabled=true;
+      try{const url=await recUrl(v);if(!box.isConnected)break;
+        /* the kind of file is named for iPhones; when it does not play, the button comes back */
+        box.innerHTML=`<audio controls autoplay><source src="${esc(url)}"${/\.(m4a|mp4)$/i.test(v)?' type="audio/mp4"':''}></audio>`;
+        const no=()=>{if(!box.isConnected||t.isConnected)return;box.replaceChildren(t);t.disabled=false;toast('This recording could not be played. Please try again.')};
+        box.querySelector('source').onerror=no;box.querySelector('audio').onerror=no}catch(e){t.disabled=false;throw e}break}
     case'addNote':{const tx=$('#dwNoteAdd').value.trim();if(!tx||!S.openLead)return;await addActivity(S.openLead,'note',tx);$('#dwNoteAdd').value='';loadDrawer();break}
     case'expTransfers':saveCSV(`lead-transfers-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.csv`,[['Date & time','Lead','Phone','From','To','By','Reason'],...(S.repTransfers||[]).map(a=>[new Date(a.created_at).toLocaleString('en-IN'),a.lead?.name||'',a.lead?.phone||'',nameOf(a.data.from),nameOf(a.data.to),nameOf(a.actor_id),a.data.note||''])]);break;
     case'leadTransfer':{const l=S.lead;if(!l)break;const others=agents().filter(m=>m.id!==l.assigned_to);
@@ -3273,6 +3278,8 @@ const cfgPut=(d,p,v)=>{const k=p.split('.');let o=d;k.slice(0,-1).forEach(x=>{o=
 const nuSeq=id=>S.nu.seqs.find(q=>q.id===id);
 const nuTpl=st=>S.wa.templates.find(t=>t.id===st?.template_id);
 const nuAccounts=()=>S.wa.accounts.filter(a=>a.provider!=='qr');
+/* one line in the program's language, the same as VIDEO_LINE in supabase/functions/whatsapp/index.ts */
+const VID_LINE={Tamil:'பயிற்சி, சான்றிதழ், கட்டணம் பற்றிய முழு விவரங்கள் இந்த வீடியோவில் உள்ளன.',Telugu:'శిక్షణ, సర్టిఫికేట్, ఫీజు గురించిన పూర్తి వివరాలు ఈ వీడియోలో ఉన్నాయి.',Kannada:'ತರಬೇತಿ, ಪ್ರಮಾಣಪತ್ರ ಮತ್ತು ಶುಲ್ಕದ ಸಂಪೂರ್ಣ ವಿವರಗಳು ಈ ವೀಡಿಯೊದಲ್ಲಿವೆ.',Hindi:'ट्रेनिंग, सर्टिफिकेट और फीस की पूरी जानकारी इस वीडियो में है।'};
 const vidOf=c=>/^https:\/\/\S+$/i.test(String(cDet(c).video||'').trim())?String(cDet(c).video).trim():'';
 const LANGN={en:'English',ta:'Tamil',te:'Telugu',hi:'Hindi',kn:'Kannada',ml:'Malayalam',mr:'Marathi'};
 const TPL_NICE=[[/^ga[ac]_batch_announce/,'Batch details and poster'],[/^ga[ac]_new_batch/,'New batch dates'],[/^payment/,'Payment QR code'],
@@ -3487,10 +3494,12 @@ function auMore(id){
     case'oldc':return {how:'Old numbers are kept out of the calling lists until the person shows interest again. Anyone who asked not to be contacted stays blocked.'};
     case'unreach':return {how:'The lead gets the tag “Unreachable”. The tag goes away as soon as a call connects.'};
     case'assign':return {how:'Dialpro reads your rules from top to bottom and uses the first one that fits. It goes by the program’s language. Paused callers are left out, and the lead is due for a call now. If the program becomes clear only later, the lead moves to a caller who speaks that language, unless someone has already spoken to them.',go:['src','Open the rules in Settings']};
-    case'video':{const ps=auProgs(),p=ps.find(vidOf),course=p?cDet(p).course||'Gold Appraisal':'Gold Appraisal';
-      return {how:'Every new lead of these programs gets it, however they came in. If they wrote on WhatsApp in the last day, the video is its own message. If not, its link is in the first welcome message. Leads you already had get it only when they enquire again and write on WhatsApp, at most once in 30 days.',form:adm,save:'video',
+    case'video':{const ps=auProgs();
+      const once=progSort(nuLive(nuFlows()).filter(q=>(q.steps||[]).slice(1).some(x=>String(x.params||'').includes('{video_note}'))).map(q=>camp(q.campaign_id)).filter(c=>c&&vidOf(c)).map(c=>c.name)).map(shortProg),
+        sets=[...new Set(ps.map(vidOf).filter(Boolean))].map(u=>ps.filter(x=>vidOf(x)===u));
+      return {how:`Every new lead of these programs gets it, however they came in. If they wrote on WhatsApp in the last day, the video is its own message. If not, its link is in the first welcome message.${once.length?` Leads who never got the link get it with a later welcome message (“Only a few seats are left”: ${esc(listAnd(once))}).`:''} Other leads you already had get it when they enquire again and write on WhatsApp, at most once in 30 days.`,form:adm,save:'video',
         html:`<h3>Video link for each program</h3>${adm?'<p class="small muted">Paste a YouTube link to start sending it for a program. Empty the box to stop.</p>':''}<div class="au-ps">${ps.map(x=>`<label class="au-p1"><b>${esc(shortProg(x.name))}</b>${adm?`<input class="input" data-vid="${x.id}" value="${esc(cDet(x).video||'')}" placeholder="https://youtu.be/…">`:`<span>${esc(cDet(x).video||'No video')}</span>`}</label>`).join('')}</div>
-          ${p?`<h3>The message</h3>${auBub(`🎥 *${course} training – full details*\n\nThis video explains the complete training, the certificate and the fees:\n${vidOf(p)}${p.language==='Tamil'?'\n\nபயிற்சி, சான்றிதழ், கட்டணம் பற்றிய முழு விவரங்கள் இந்த வீடியோவில் உள்ளன.':''}\n\nAny questions? Just reply here.`)}${AU_FIXED}`:''}`}}
+          ${sets.length?`<h3>The message</h3>${sets.map(g=>`${sets.length>1?`<p class="small muted" style="margin:10px 0 4px">${esc(listAnd(g.map(x=>shortProg(x.name))))}</p>`:''}${auBub(`🎥 *${cDet(g[0]).course||'Our'} training – full details*\n\nThis video explains the complete training, the certificate and the fees:\n${vidOf(g[0])}${VID_LINE[g[0].language]?'\n\n'+VID_LINE[g[0].language]:''}\n\nAny questions? Just reply here.`)}`).join('')}${AU_FIXED}`:''}`}}
     case'poster':{const qs=nuLive(nuFlows()).filter(nuPoster),q=qs[0];
       return {how:`Some new leads write to you before their first welcome message went out: right after they filled in a form, with a second message in the chat, or at night. That counts as a reply, so their welcome messages stop before the first one. They still get its poster, as a normal chat message: within 2 minutes, or from ${hr12(cfgGet('nurture.startHour',9))} if they write at night. Nothing is sent when your team has already answered, or when a picture is already in the chat. The training video still follows, if the program has one. WhatsApp’s marketing limit does not apply here.`,
         html:q?`<h3>The message${qs.length>1?`, for example for ${esc(nuLabel(q))}`:''}</h3>${auBub(chatWords(nuSample(q,q.steps[0],nuTpl(q.steps[0]))),{type:'image',url:nuPoster(q)})}<p class="small muted" style="margin:8px 0 0">It is always the same as the first welcome message of the program. Dates and poster come from the Training calendar.</p>`:'<p class="small muted">No welcome flow that is on starts with a poster.</p>'}}
@@ -3963,6 +3972,12 @@ document.addEventListener('keydown',e=>{if(e.target.id==='waText'&&e.key==='Ente
 /* Lead sources (Facebook pages, Google Ads, websites) + assignment      */
 /* =================================================================== */
 S.ls={sources:[],fb:null,base:''};S.lsNames=[];
+/* A call recording: today's are still in Supabase, all others were moved to the owner's Dropbox at night (function "recordings") */
+async function recUrl(path){
+  const s=await sb.storage.from('recordings').createSignedUrl(path,3600);if(s.data?.signedUrl)return s.data.signedUrl;
+  const{data,error}=await sb.functions.invoke('recordings',{body:{action:'play',path}});
+  if(error){let m=error.message;try{const j=await error.context.json();if(j&&j.error)m=j.error}catch(_){}throw new Error(m)}
+  if(!data?.url)throw new Error(data?.error||'This recording could not be opened.');return data.url}
 async function lsFn(body){const{data,error}=await sb.functions.invoke('leadsources',{body});if(error){let m=error.message;try{const j=await error.context.json();if(j&&j.error)m=j.error}catch(_){}throw new Error(m)}if(data&&data.error)throw new Error(data.error);return data}
 async function loadSourceNames(){if(!isMgr())return;try{const{data}=await R(sb.from('lead_sources').select('id,name,kind').order('created_at'));S.lsNames=data.map(x=>x.name)}catch(e){S.lsNames=[]}}
 const ruleWt=(r,id)=>{const w=parseInt((r.weights||{})[id],10);return w>1?Math.min(w,9):1};

@@ -6,7 +6,8 @@
 - Some steps can't be done from GitHub and must be handed to the owner with exact clicks: SQL in the Supabase SQL editor, redeploying Supabase Edge Functions (`supabase/functions/*`, pasted by hand in the dashboard), and anything in Meta, Interakt or Bolna. Say which of these a change needs.
 
 ## Live setup
-- Supabase project: `yyrovakknsuanlolrlth`. Edge functions: ai, ai-webhook, whatsapp, whatsapp-webhook, leadsources, leads-webhook, kumud-webhook (Kumud Gemstones only, separate Meta app, forwards to the Kumud Order Desk, stores no leads; `/interakt` path forwards Kumud's Interakt webhooks) ("Verify JWT" off for all; each checks auth itself).
-- Deployed `whatsapp` and `whatsapp-webhook` are a one-line `import` of the file at a pinned commit on raw.githubusercontent.com (the repo is public), so the live code is exactly the repo's. To update: commit, then deploy the same one-liner with the new commit hash (or paste the whole file in the dashboard).
+- Supabase project: `yyrovakknsuanlolrlth`. Edge functions: ai, ai-webhook, whatsapp, whatsapp-webhook, leadsources, leads-webhook, kumud-webhook (Kumud Gemstones only, separate Meta app, forwards to the Kumud Order Desk, stores no leads; `/interakt` path forwards Kumud's Interakt webhooks), recordings (plays call recordings from the owner's Dropbox) ("Verify JWT" off for all; each checks auth itself).
+- Deployed `whatsapp`, `whatsapp-webhook` and `recordings` are a one-line `import` of the file at a pinned commit on raw.githubusercontent.com (the repo is public), so the live code is exactly the repo's. To update: commit, then deploy the same one-liner with the new commit hash (or paste the whole file in the dashboard).
+- Call recordings live in the owner's Dropbox (`/CRM/recordings`, register `recording_archive`), not in Supabase Storage: the free plan allows 1 GB of files. `.github/workflows/recordings.yml` moves new ones every night. Its log is public: print numbers only.
 - WhatsApp goes through Interakt, configured as the "Other WhatsApp API" provider.
 - Facebook lead ads: Pages Gold Appraisal Training and Skilldevelopmenttraining.
