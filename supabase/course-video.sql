@@ -9,7 +9,8 @@
 --      form, phone or hand-added enquiry            → inside the first welcome message, after the venue ({video_note})
 --    If they write to us later and never got the link (the welcome message was blocked), the message goes then.
 --    {video_note} in a later message of the welcome flow brings the link only to people nobody sent it to yet: on 26 Dec 2026
---    added to "Only a few seats are left" (gac_seats) of GAC VJW and GAC HYD, for leads who enquired before they had a video.
+--    added to "Only a few seats are left" (gac_seats) of GAC VJW, HYD, CHN and TRY, for leads who enquired before they had a video.
+--    (CHN and TRY also got the dates in gac_seats and gac_last_call. The later messages of the two Gold Audit flows have no place for it.)
 -- 2. program_sync() and the batch reminders match calendar titles with batch_campaign(): "MSME CHN" is the same as
 --    "MSME GAC CHN". Before, Chennai kept telling people about the finished 21–24 Dec batch.
 
@@ -105,7 +106,8 @@ grant execute on function public.course_video_due(int) to service_role;
 -- The video for Gold Appraisal in Chennai and Trichy (Tamil), asked for by the owner on 25 Dec 2026
 -- ---------------------------------------------------------------------
 -- Set once on 25 Dec 2026: details.video = https://youtu.be/PRwY8aJlVZ0 for Gold Appraisal Training - Chennai and - Trichy.
--- Set once on 26 Dec 2026: details.video = https://youtu.be/NMWuO83MTOc for - Vijayawada and - Hyderabad (asked for by the owner).
+-- Set once on 26 Dec 2026 (asked for by the owner): details.video = https://youtu.be/NMWuO83MTOc for - Vijayawada and - Hyderabad,
+-- https://youtu.be/_kOiHLQg4-0 (Kannada) for Gold Audit and Appraisal – Mysuru, https://youtu.be/qgjMlrmDLMc (Hindi) for – Mumbai.
 -- Not repeated here, so that running this file again never brings back a link that was emptied on the Automations page or in Campaigns.
 select public.program_sync();
 
@@ -136,6 +138,14 @@ do $$ begin
              '- When someone asks about Gold Appraisal in one of these four cities, share the link for that city once, unless it is already in the chat. Don''t share a video for other courses or cities.'),
            updated_at = now()
      where key = 'faq' and position('NMWuO83MTOc' in value) = 0;
+    -- Mysuru (Kannada) and Mumbai (Hindi)
+    update public.support_agent_config
+       set value = replace(value, '- When someone asks about Gold Appraisal in one of these four cities, share the link for that city once, unless it is already in the chat. Don''t share a video for other courses or cities.',
+             '- Gold Audit and Appraisal in Mysuru has its own video in Kannada that explains the complete training, the certificate and the fees: https://youtu.be/_kOiHLQg4-0' || E'\n' ||
+             '- Gold Audit and Appraisal in Mumbai has its own video in Hindi that explains the complete training, the certificate and the fees: https://youtu.be/qgjMlrmDLMc' || E'\n' ||
+             '- When someone asks about one of these trainings, share the link for that training and city once, unless it is already in the chat. Don''t share a video for other courses or cities.'),
+           updated_at = now()
+     where key = 'faq' and position('kOiHLQg4-0' in value) = 0;
   end if;
 end $$;
 

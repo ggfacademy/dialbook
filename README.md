@@ -6,7 +6,7 @@ Dialbook Pro has three parts that work together:
 |---|---|---|
 | **CRM website** | Leads, calling mode, follow-ups, pipeline, campaigns, team, reports, AI calling, settings | Free on GitHub Pages |
 | **Android app** | Logs every call with a lead on its own (real duration), uploads the phone's call recording, asks the caller for the outcome | Each telecaller's Android phone |
-| **Cloud database** | Stores leads, calls, recordings. No lead limit. | Supabase (free to start) |
+| **Cloud database** | Stores leads and calls. No lead limit. Call recordings go to your Dropbox every night. | Supabase (free to start) |
 
 The **AI calling agent** uses Bolna (bolna.ai), an Indian voice-AI service that speaks Hindi, English and other Indian languages and works with Exotel and Plivo numbers.
 
@@ -18,7 +18,7 @@ Plan about 1–2 hours for the whole setup. You do not need to write code. If yo
 
 | Service | Free plan | When you would pay |
 |---|---|---|
-| Supabase | 500 MB database (roughly 200,000–500,000 leads with their call history) and 1 GB of recordings | Pro plan, about US$25/month: 8 GB database and 100 GB storage. Needed once you keep many call recordings. |
+| Supabase | 500 MB database (roughly 200,000–500,000 leads with their call history), 1 GB of files and 5 GB of downloads a month | Pro plan, about US$25/month: 8 GB database, 100 GB storage and 250 GB of downloads. |
 | GitHub | Free for a public repository | Not needed |
 | Bolna (AI calls) | Trial credit | Per minute of AI calling, plus your phone number provider's charges. Check bolna.ai for current prices. |
 | Anthropic API (optional) | – | Small cost per AI summary. Only needed for "Suggest next step" and smarter AI call outcomes. |
@@ -258,6 +258,7 @@ Settings → **My WhatsApp** → **Link my WhatsApp**. On the phone, open WhatsA
 
 **Rejecting or removing team members, and resetting passwords.** Run `supabase/team.sql` once (run it again if you ran an older copy). Admins can set a new password for anyone in **Team → Edit → Set a new password**. After that, **Reject** / **Remove** in Team deletes the person's login too, so their email can sign up again, and anyone signed in without a team row shows up again under **Waiting for approval**.
 .github/workflows/backup.yml         nightly backup to Dropbox (.github/backup.sh; setup page web/backup-setup.html)
+.github/workflows/recordings.yml     moves call recordings to Dropbox every night (.github/recordings.py, supabase/recordings-dropbox.sql, edge function recordings)
 
 **Contact list (old data for messages).** Run `supabase/contacts.sql` once in the SQL Editor. Then **Leads → Import → Assign to: “Don’t assign: contact list for messages only”**. These contacts are not given to telecallers and are left out of calling lists, share-outs, AI calling lists and automatic nurture. Find them with **Leads → status filter → Contact list**. Message them with a nurture sequence (**Add existing leads**) or export the filtered list for an Interakt campaign. When a contact enquires again through Facebook/Instagram/a form, or replies on WhatsApp, they become a normal new lead and are assigned by your rules. Giving one to a telecaller by hand does the same.
 
@@ -330,13 +331,23 @@ timing, dates, venue), fills them in for the existing Gold Appraisal (GAC) campa
 
 ## Backups (daily, to Dropbox)
 
-Every night at 2:00 am India time, GitHub copies the CRM data into your Dropbox folder `/CRM` (on the PC: `F:\Dropbox\CRM`) as `dialbook-YYYY-MM-DD.zip`. (If the Dropbox app was created with **App folder** access, they are in `F:\Dropbox\Apps\<app name>\CRM` instead.) Each zip has the main tables as CSV files for Excel (`csv/leads.csv`…), a full copy for restoring (`database.sql`, `logins.sql`) and a README. The last 30 days are kept. Call recordings are not included.
+Every night at 2:00 am India time, GitHub copies the CRM data into your Dropbox folder `/CRM` (on the PC: `F:\Dropbox\CRM`) as `dialbook-YYYY-MM-DD.zip`. (If the Dropbox app was created with **App folder** access, they are in `F:\Dropbox\Apps\<app name>\CRM` instead.) Each zip has the main tables as CSV files for Excel (`csv/leads.csv`…), a full copy for restoring (`database.sql`, `logins.sql`) and a README. The last 30 days are kept. Call recordings are not in the zip: they have their own folder, see [Call recordings](#call-recordings-in-dropbox).
 
 Set it up once:
 1. Open `https://dialpro.globalgoldfoundation.com/backup-setup.html` and follow it. At the end it gives two values, `DROPBOX_APP_KEY` and `DROPBOX_REFRESH_TOKEN`.
 2. Supabase → **Connect** (top of the project) → **Session pooler** → copy the URI. Replace `[YOUR-PASSWORD]` with your database password (reset it in **Project Settings → Database** if needed; use only letters and numbers).
 3. GitHub → this repository → **Settings → Secrets and variables → Actions → New repository secret**, three times: `SUPABASE_DB_URL` (the URI), `DROPBOX_APP_KEY`, `DROPBOX_REFRESH_TOKEN`.
 4. **Actions → Daily backup to Dropbox → Run workflow** to test. A green tick means the zip is in Dropbox.
+
+## Call recordings (in Dropbox)
+
+The phone app uploads a call recording to Supabase. Every night the GitHub action **Call recordings to Dropbox** moves the new ones to `/CRM/recordings/<year-month>/` in your Dropbox (on the PC: `F:\Dropbox\CRM\recordings`), with the time, the lead's name and number and the caller in the file name. So Supabase never fills up (the free plan allows 1 GB of files). **Play recording** in Dialpro plays the file from Dropbox, for the same people as before: admins and managers, the lead's caller, and the caller who made the call.
+
+A recording is deleted from Supabase only after its copy was checked: same size and checksum when it is uploaded, looked up in Dropbox once more by the `recordings` function, and one file of each batch is played from Dropbox as a test. If anything is wrong (Dropbox full, key expired), the recordings stay in Supabase, the action turns red and GitHub sends you an e-mail.
+
+- You may rename or move files inside Dropbox, they still play. If you delete one there, it is gone from Dialpro too (Dropbox keeps it under **Deleted files** for 30 days).
+- GitHub switches off nightly actions when nothing in the project was changed for 60 days. If that happens to this one or to **Daily backup to Dropbox**, open **Actions**, choose it on the left and press **Enable workflow**.
+- Set it up once: run `supabase/recordings-dropbox.sql`, deploy the edge function `recordings` ("Verify JWT" off), then **Actions → Call recordings to Dropbox → Run workflow**. It uses the three secrets of the backup above, and the Dropbox app needs the permissions `files.content.write`, `files.content.read` and `files.metadata.read`.
 
 ## Everyday use
 

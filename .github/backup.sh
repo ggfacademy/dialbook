@@ -7,7 +7,7 @@ set -euo pipefail
 
 die() { echo "::error title=Backup failed::$1"; exit 1; }
 # never show anything that could be part of the connection address or password
-first_line() { tr -d '\r' | grep -v '^\s*$' | sed -E 's/"[^"]*@/"…@/g; s#postgres(ql)?://[^ ]*#(address hidden)#g' | head -c 300 | head -n 2 | tr '\n' ' '; }
+first_line() { tr -d '\r' | grep -v '^\s*$' | sed -E 's/"[^"]*"/(hidden)/g; s#postgres(ql)?://[^ ]*#(address hidden)#g' | head -c 300 | head -n 2 | tr '\n' ' '; }
 
 missing=""
 for v in SUPABASE_DB_URL DROPBOX_APP_KEY DROPBOX_REFRESH_TOKEN; do
@@ -58,7 +58,7 @@ Dialbook CRM backup, $DAY (India time).
 csv/          the main tables, open them in Excel (leads.csv = all leads).
 database.sql  full copy of the CRM data, to restore into Supabase.
 logins.sql    team logins (restore before database.sql).
-Call recordings in Supabase Storage are not included.
+Call recordings are not in this file: they are in the folder recordings next to it.
 EOF
 
 (cd "$WORK" && zip -qr9 "dialbook-$DAY.zip" "dialbook-$DAY")
@@ -74,7 +74,7 @@ if [ -z "$TOKEN" ]; then
   die "Dropbox did not accept the key ($why). Open https://ggfacademy.github.io/dialbook/backup-setup.html again, get a new key and save DROPBOX_APP_KEY and DROPBOX_REFRESH_TOKEN again."
 fi
 echo "::add-mask::$TOKEN"
-UP=$(curl -sS -w '\n%{http_code}' https://content.dropboxapi.com/2/files/upload \
+UP=$(curl -sS --retry 5 --retry-delay 10 -w '\n%{http_code}' https://content.dropboxapi.com/2/files/upload \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
   -H "Dropbox-API-Arg: {\"path\":\"$FOLDER/dialbook-$DAY.zip\",\"mode\":\"overwrite\",\"mute\":true}" \
   --data-binary @"$ZIP" || true)
