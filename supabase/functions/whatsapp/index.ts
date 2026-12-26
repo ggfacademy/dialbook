@@ -970,23 +970,29 @@ async function sendCourseVideos(late: () => boolean): Promise<number> {
 /** A template's words as a normal message: it has no button, so "Tap *Reserve my seat* or reply *YES*" becomes "Reply *YES*". */
 export function chatText(body: string, params: string[]): string {
   const p = params.map((x) => String(x ?? "").replace(/\s+/g, " ").trim() || "-");
-  return renderTemplate(body, p).replace(/\btap\s+\*[^*\n]+\*\s+or\s+reply\b/gi, "Reply").replace(/[ \t]+$/gm, "").trim().slice(0, 1024);   // WhatsApp's limit for the text under a picture
+  return renderTemplate(body, p).replace(/\btap\s+\*[^*\n]+\*\s+or\s+reply\b/gi, "Reply").replace(/^[ \t]+|[ \t]+$/gm, "").trim().slice(0, 1024);   // WhatsApp's limit for the text under a picture
 }
-/** Only once, while the chat is open, and not when the team already answered there or a picture was already sent. */
+/** Only once, while the chat is open, and not when the team already answered there or a picture is in the chat or on its way. */
 async function posterFits(e: Obj): Promise<boolean> {
-  if (!e.seq.auto_enroll || e.step > 0 || e.last_sent_at || !["new", "contacted", "followup", "interested"].includes(e.lead.stage)) return false;
+  if (!e.seq.auto_enroll || e.step > 0 || e.last_sent_at) return false;
+  const { data: l } = await admin.from("leads").select("stage,dnd").eq("id", e.lead.id).maybeSingle();   // as it is now: this run may have read it a minute ago
+  if (!l || l.dnd || !["new", "contacted", "followup", "interested"].includes(l.stage)) return false;
   const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true })
     .eq("lead_id", e.lead.id).eq("account_id", e.seq.account_id).eq("direction", "in").gt("created_at", new Date(Date.now() - 23 * 3600e3).toISOString());   // normal messages are allowed for 24 hours
   if (!count) return false;
-  const { data, error } = await admin.from("wa_messages").select("sender_id,media_type,template_name,status")
+  const { data, error } = await admin.from("wa_messages").select("sender_id,media_type,template_name,status,error")
     .eq("lead_id", e.lead.id).eq("direction", "out").gt("created_at", new Date(new Date(e.enrolled_at).getTime() - 864e5).toISOString());
   if (error) { console.error("poster:", error.message); return false; }
-  const out = (data || []).filter((m: Obj) => m.status !== "failed");
+  // a template the provider gave no answer for: they wrote after it, so it arrived all the same
+  const out = (data || []).filter((m: Obj) => m.status !== "failed" || (m.template_name && /did not answer within|answered 504/i.test(m.error || "")));
   if (out.some((m: Obj) => m.sender_id || m.media_type === "image")) return false;
+  // messages with a picture that were sent, or that go out to them right now (the payment QR, an announcement of the batch)
+  const { data: also } = await admin.from("nurture_enrollments").select("step,seq:nurture_sequences(active,steps)")
+    .eq("lead_id", e.lead.id).eq("status", "active").neq("id", e.id).lte("next_at", new Date().toISOString());
   const names = [...new Set(out.map((m: Obj) => m.template_name).filter(Boolean))];
-  if (!names.length) return true;
-  const { count: pics } = await admin.from("wa_templates").select("id", { count: "exact", head: true }).in("name", names).eq("header_type", "image");
-  return !pics;
+  const ids = (also || []).map((x: Obj) => x.seq?.active && x.seq.steps?.[x.step]?.template_id).filter(Boolean);
+  const pics = async (col: string, vals: unknown[]) => vals.length ? (await admin.from("wa_templates").select("id", { count: "exact", head: true }).in(col, vals).eq("header_type", "image")).count || 0 : 0;
+  return !(await pics("name", names)) && !(await pics("id", ids));
 }
 
 async function runNurture(): Promise<Obj> {
