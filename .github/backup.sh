@@ -7,7 +7,7 @@ set -euo pipefail
 
 die() { echo "::error title=Backup failed::$1"; exit 1; }
 # never show anything that could be part of the connection address or password
-first_line() { tr -d '\r' | grep -v '^\s*$' | sed -E 's/"[^"]*"/(hidden)/g; s#postgres(ql)?://[^ ]*#(address hidden)#g' | head -c 300 | head -n 2 | tr '\n' ' '; }
+first_line() { tr -d '\r' | grep -v '^\s*$' | sed -E '/connection to server at/!s/".*/(hidden)/; s/"[^"]*"/(hidden)/g; s#postgres(ql)?://[^ ]*#(address hidden)#g' | head -c 300 | head -n 2 | tr '\n' ' '; }
 
 missing=""
 for v in SUPABASE_DB_URL DROPBOX_APP_KEY DROPBOX_REFRESH_TOKEN; do
@@ -52,7 +52,7 @@ if ! python3 -I "$(dirname "$0")/dump_csv.py" "$OUT/database.sql" "$OUT/csv" $TA
   echo "::warning::The lists for Excel could not be made from the database copy. They are downloaded instead."
   rm -f "$OUT"/csv/*.csv
   for t in $TABLES; do
-    if psql "$SUPABASE_DB_URL" -Atqc "select to_regclass('public.$t') is not null" | grep -q t; then
+    if psql "$SUPABASE_DB_URL" -Atqc "select to_regclass('public.$t') is not null" 2>/dev/null | grep -q t; then
       psql "$SUPABASE_DB_URL" -qc "\copy (select * from public.$t) to '$OUT/csv/$t.csv' with (format csv, header)" 2>"$WORK/err" \
         || die "Export of $t failed: $(first_line < "$WORK/err")"
     fi
@@ -64,6 +64,7 @@ Dialbook CRM backup, $DAY (India time).
 csv/          the main tables, open them in Excel (leads.csv = all leads).
 database.sql  full copy of the CRM data, to restore into Supabase.
 logins.sql    team logins (restore before database.sql).
+After restoring, set the access rights again before anybody uses it: the revoke and grant lines of the files in supabase/.
 Call recordings are not in this file: they are in the folder recordings next to it.
 EOF
 

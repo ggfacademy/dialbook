@@ -25,13 +25,14 @@ create policy ra_select on public.recording_archive for select to authenticated 
     (select public.is_mgr())
     or split_part(path, '/', 1) = (select auth.uid())::text
     or exists (select 1 from public.calls c join public.leads l on l.id = c.lead_id
-                where c.recording_path = recording_archive.path and l.assigned_to = (select auth.uid()))));
+                where c.recording_path = recording_archive.path and l.assigned_to = (select auth.uid())
+                  and (c.agent_id is null or c.agent_id::text = split_part(recording_archive.path, '/', 1)))));   -- the call it really belongs to
 revoke all on public.recording_archive from anon, authenticated;
 grant select (path, dropbox_id) on public.recording_archive to authenticated;   -- not dropbox_path: it holds the lead's name and number
 grant all on public.recording_archive to service_role;
 create index if not exists calls_recording on public.calls(recording_path) where recording_path is not null;
 
--- 2. For the GitHub job (it connects as the database owner) ---------------------------------------------------------------
+-- 2. For the GitHub job (it connects as the database owner, so these run with the caller's own rights: useless for anybody else) ----
 -- a name that Windows and Dropbox accept: no \ / : * ? " < > | , control characters, emojis
 create or replace function public.recording_clean(p text, p_max int) returns text
 language sql immutable set search_path = public as $$
@@ -42,10 +43,10 @@ $$;
 -- recordings that have no copy in Dropbox yet (or were uploaded again since), oldest first. The phone app names a file <caller>/<call id>.m4a
 -- and may still replace it in the first half hour, so the last hour waits for the next run.
 create or replace function public.recordings_todo(p_limit int default 100000) returns jsonb
-language sql stable security definer set search_path = public as $$
+language sql stable security invoker set search_path = public as $$
   with o as (
     select s.name, s.created_at, (s.metadata->>'size')::bigint as bytes, btrim(s.metadata->>'eTag', '"') as etag,
-           split_part(split_part(s.name, '/', 2), '.', 1) as stem, lower(coalesce(substring(s.name from '\.([A-Za-z0-9]{1,5})$'), 'm4a')) as ext
+           split_part(split_part(s.name, '/', 2), '.', 1) as stem, coalesce(substring(lower(s.name) from '\.(m4a|mp4|mp3|aac|amr|awb|3gpp?|3ga|ogg|oga|opus|wav|flac|wma|qcp)$'), 'm4a') as ext   -- never a program
       from storage.objects s
      where s.bucket_id = 'recordings' and coalesce(s.updated_at, s.created_at) < now() - interval '1 hour'
        and (s.metadata->>'size')::bigint > 0 and coalesce(s.metadata->>'eTag', '') <> ''
@@ -69,7 +70,7 @@ $$;
 
 -- the job reports each checked copy: [{ path, dropbox_id, dropbox_path, bytes, etag, content_hash }]
 create or replace function public.recordings_copied(p jsonb) returns int
-language sql security definer set search_path = public as $$
+language sql security invoker set search_path = public as $$
   with i as (
     insert into public.recording_archive(path, dropbox_id, dropbox_path, bytes, etag, content_hash)
     select x->>'path', x->>'dropbox_id', x->>'dropbox_path', (x->>'bytes')::bigint, x->>'etag', x->>'content_hash' from jsonb_array_elements(p) x
@@ -83,7 +84,7 @@ $$;
 -- part of the backup. A new key in GitHub reaches Dialpro by itself: the job asks here every night ('same' | 'saved' | 'other'), and
 -- replaces another key (p_replace) only after it has read a moved recording with the new one.
 create or replace function public.dropbox_key_save(p_app_key text, p_refresh text, p_replace boolean) returns text
-language plpgsql security definer set search_path = public as $$
+language plpgsql security invoker set search_path = public as $$
 declare v text; old text; sid uuid;
 begin
   if length(coalesce(p_app_key, '')) < 5 or length(coalesce(p_refresh, '')) < 10 then raise exception 'the Dropbox key is empty'; end if;
@@ -100,7 +101,8 @@ end $$;
 -- 3. For the edge function "recordings" (service role) ---------------------------------------------------------------------
 create or replace function public.dropbox_key() returns jsonb
 language sql stable security definer set search_path = public as $$
-  select decrypted_secret::jsonb from vault.decrypted_secrets where name = 'dropbox_backup' limit 1
+  -- checked here too: the REVOKE below is lost when schema.sql is run again or a backup is restored
+  select decrypted_secret::jsonb from vault.decrypted_secrets where name = 'dropbox_backup' and current_setting('role', true) = 'service_role' limit 1
 $$;
 
 -- files that are still in Supabase although exactly this version is in Dropbox
@@ -110,6 +112,7 @@ language sql stable security definer set search_path = public as $$
     select a.path, a.dropbox_id, a.dropbox_path, a.bytes, a.content_hash
       from public.recording_archive a join storage.objects o on o.bucket_id = 'recordings' and o.name = a.path
      where btrim(o.metadata->>'eTag', '"') = a.etag and (o.metadata->>'size')::bigint = a.bytes
+       and current_setting('role', true) = 'service_role'   -- it shows names and numbers
      order by a.copied_at, a.path limit least(greatest(coalesce(p_limit, 0), 0), 500)) x
 $$;
 

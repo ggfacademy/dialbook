@@ -49,6 +49,7 @@ async function dropboxToken(): Promise<string> {
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: k.refresh_token, client_id: k.app_key, scope: "files.content.read files.metadata.read" }),
   });
   const j: Obj = await r.json().catch(() => ({}));
+  if (r.status === 429 || r.status >= 500) throw new Error(`Dropbox is busy (${r.status}). Please try again.`);
   if (!r.ok || !j.access_token) throw new UserError(`Dropbox did not accept Dialpro's key (${String(j.error_description || j.error || r.status).slice(0, 150)}).`);
   key = { token: j.access_token, until: Date.now() + Math.max(60, Number(j.expires_in || 14400) - 600) * 1000 };
   return key.token;
@@ -76,7 +77,8 @@ async function linkTo(row: Obj): Promise<string> {
     if (j.metadata?.id === row.dropbox_id || j.metadata?.content_hash === row.content_hash) return j.link;
   } catch (e) { if (!gone(e)) throw e; }
   const now = await dropbox("files/get_metadata", { path: row.dropbox_id });
-  return (await dropbox("files/get_temporary_link", { path: now.path_lower || row.dropbox_id })).link;
+  const j = await dropbox("files/get_temporary_link", { path: now.path_lower || row.dropbox_id }).catch((e): Obj => { if (gone(e)) return {}; throw e; });
+  return j.metadata?.id === row.dropbox_id ? j.link : (await dropbox("files/get_temporary_link", { path: row.dropbox_id })).link;   // renamed again just now
 }
 
 /* ---------------------------------------------------------------- play */
@@ -100,7 +102,8 @@ async function play(req: Request, b: Obj): Promise<Response> {
 async function jobAllowed(req: Request): Promise<boolean> {
   const t = req.headers.get("x-cron-token") || "";
   if (t.length < 20) return false;
-  const { data } = await admin.from("integration_secrets").select("value").eq("key", "recordings_job").maybeSingle();
+  const { data, error } = await admin.from("integration_secrets").select("value").eq("key", "recordings_job").maybeSingle();
+  if (error) throw new Error(error.message);   // a hiccup, not a wrong token: the job asks again
   return !!data?.value?.token && data.value.token === t;
 }
 async function links(b: Obj): Promise<Response> {
@@ -176,8 +179,8 @@ async function clear(b: Obj): Promise<Response> {
     if (e5) throw new Error(e5.message);
     forgotten = Number(n || 0);
   }
-  const { data: rest } = await admin.rpc("recordings_to_clear", { p_limit: 500 });
-  return json({ cleared, forgotten, left: (rest || []).length, type });
+  const { data: rest, error: e6 } = await admin.rpc("recordings_to_clear", { p_limit: 500 });
+  return json({ cleared, forgotten, left: e6 ? 1 : (rest || []).length, type });   // not known: the job looks once more
 }
 
 Deno.serve(async (req) => {

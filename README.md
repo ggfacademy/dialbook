@@ -339,6 +339,8 @@ Set it up once:
 3. GitHub → this repository → **Settings → Secrets and variables → Actions → New repository secret**, three times: `SUPABASE_DB_URL` (the URI), `DROPBOX_APP_KEY`, `DROPBOX_REFRESH_TOKEN`.
 4. **Actions → Daily backup to Dropbox → Run workflow** to test. A green tick means the zip is in Dropbox.
 
+Restoring is work for a developer (or Claude): the zip holds all data, but not the access rights. The `revoke` and `grant` lines of the files in `supabase/` must be run again before the restored project is opened to anybody.
+
 ## Call recordings (in Dropbox)
 
 The phone app uploads a call recording to Supabase. Every night the GitHub action **Call recordings to Dropbox** moves the new ones to `/CRM/recordings/<year-month>/` in your Dropbox (on the PC: `F:\Dropbox\CRM\recordings`), with the time, the lead's name and number and the caller in the file name. So Supabase never fills up (the free plan allows 1 GB of files). **Play recording** in Dialpro plays the file from Dropbox, for the same people as before: admins and managers, the lead's caller, and the caller who made the call.
