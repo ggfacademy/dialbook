@@ -3,6 +3,8 @@
 name: Call recordings to Dropbox
 
 on:
+  schedule:
+    - cron: "10 19 * * *"   # 19:10 UTC = 0:40 am IST
   workflow_dispatch:
     inputs:
       limit:

@@ -47,7 +47,9 @@ def sql(text, env=None):
                        capture_output=True, env={**ENV, "PGCONNECT_TIMEOUT": "30", **(env or {})}, timeout=300)
     if p.returncode:
         line = next((x for x in p.stderr.splitlines() if x.strip()), "no answer")
-        line = re.sub(r'".*?"(?=[\s,:)]|$)|postgres(ql)?://\S+', "(hidden)", line)   # psql quotes parts of a wrong address, the password too
+        if "connection to server at" not in line:   # psql could not read the address: it quotes parts of it, the password too
+            line = re.sub('".*', "(hidden)", line)
+        line = re.sub(r'"[^"]*"|postgres(ql)?://\S+', "(hidden)", line)
         raise Stop("The database did not accept a request: " + line[:200])
     return p.stdout.strip()
 

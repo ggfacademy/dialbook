@@ -7,7 +7,7 @@ set -euo pipefail
 
 die() { echo "::error title=Backup failed::$1"; exit 1; }
 # never show anything that could be part of the connection address or password
-first_line() { tr -d '\r' | grep -v '^\s*$' | sed -E 's/"[^"]*"/(hidden)/g; s#postgres(ql)?://[^ ]*#(address hidden)#g' | head -c 300 | head -n 2 | tr '\n' ' '; }
+first_line() { tr -d '\r' | grep -v '^\s*$' | sed -E '/connection to server at/!s/".*/(hidden)/; s/"[^"]*"/(hidden)/g; s#postgres(ql)?://[^ ]*#(address hidden)#g' | head -c 300 | head -n 2 | tr '\n' ' '; }
 
 missing=""
 for v in SUPABASE_DB_URL DROPBOX_APP_KEY DROPBOX_REFRESH_TOKEN; do
@@ -45,19 +45,26 @@ pg_dump "$SUPABASE_DB_URL" --schema=public --no-owner --no-privileges -f "$OUT/d
 pg_dump "$SUPABASE_DB_URL" --table=auth.users --data-only --no-owner --no-privileges -f "$OUT/logins.sql" 2>"$WORK/err" \
   || die "Copy of the logins failed: $(first_line < "$WORK/err")"
 
-# 2. The main tables as CSV, to open in Excel
-for t in leads calls activities profiles campaigns wa_messages wa_templates nurture_sequences nurture_enrollments ai_calls lead_sources settings; do
-  if psql "$SUPABASE_DB_URL" -Atqc "select to_regclass('public.$t') is not null" | grep -q t; then
-    psql "$SUPABASE_DB_URL" -qc "\copy (select * from public.$t) to '$OUT/csv/$t.csv' with (format csv, header)" 2>"$WORK/err" \
-      || die "Export of $t failed: $(first_line < "$WORK/err")"
-  fi
-done
+# 2. The main tables as CSV, to open in Excel. They are made from the copy above: Supabase's free plan allows 5 GB of downloads a month,
+#    so nothing is downloaded twice. Only if that doesn't work, they are fetched one by one.
+TABLES="leads calls activities profiles campaigns wa_messages wa_templates nurture_sequences nurture_enrollments ai_calls lead_sources settings"
+if ! python3 -I "$(dirname "$0")/dump_csv.py" "$OUT/database.sql" "$OUT/csv" $TABLES >/dev/null 2>&1; then
+  echo "::warning::The lists for Excel could not be made from the database copy. They are downloaded instead."
+  rm -f "$OUT"/csv/*.csv
+  for t in $TABLES; do
+    if psql "$SUPABASE_DB_URL" -Atqc "select to_regclass('public.$t') is not null" 2>/dev/null | grep -q t; then
+      psql "$SUPABASE_DB_URL" -qc "\copy (select * from public.$t) to '$OUT/csv/$t.csv' with (format csv, header)" 2>"$WORK/err" \
+        || die "Export of $t failed: $(first_line < "$WORK/err")"
+    fi
+  done
+fi
 
 cat > "$OUT/README.txt" <<EOF
 Dialbook CRM backup, $DAY (India time).
 csv/          the main tables, open them in Excel (leads.csv = all leads).
 database.sql  full copy of the CRM data, to restore into Supabase.
 logins.sql    team logins (restore before database.sql).
+After restoring, set the access rights again before anybody uses it: the revoke and grant lines of the files in supabase/.
 Call recordings are not in this file: they are in the folder recordings next to it.
 EOF
 
@@ -71,7 +78,7 @@ TOK_JSON=$(curl -sS https://api.dropboxapi.com/oauth2/token \
 TOKEN=$(jq -r '.access_token // empty' <<<"$TOK_JSON" 2>/dev/null || true)
 if [ -z "$TOKEN" ]; then
   why=$(jq -r '(.error_description // .error // "no answer") | tostring' <<<"$TOK_JSON" 2>/dev/null || echo "no answer")
-  die "Dropbox did not accept the key ($why). Open https://ggfacademy.github.io/dialbook/backup-setup.html again, get a new key and save DROPBOX_APP_KEY and DROPBOX_REFRESH_TOKEN again."
+  die "Dropbox did not accept the key ($why). Open https://dialpro.globalgoldfoundation.com/backup-setup.html again, get a new key and save DROPBOX_APP_KEY and DROPBOX_REFRESH_TOKEN again."
 fi
 echo "::add-mask::$TOKEN"
 UP=$(curl -sS --retry 5 --retry-delay 10 -w '\n%{http_code}' https://content.dropboxapi.com/2/files/upload \
