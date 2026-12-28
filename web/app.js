@@ -1421,7 +1421,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
     case'bdShowArch':S.bd.arch=!S.bd.arch;bdDraw();break;
     case'bdArch':arm(t,async()=>{await R(sb.from('design_batches').update({archived:v==='1'}).eq('id',id));await bdLoad();if(v==='1')S.bd.cur=null;bdDraw();toast(v==='1'?'Archived. Its designs are kept.':'Brought back')},v==='1'?'Click again to archive':'Click again to bring back');break;
     case'bdQrFile':{const inp=document.createElement('input');inp.type='file';inp.accept='image/png,image/jpeg';inp.onchange=async()=>{const fl=inp.files[0];if(!fl)return;if(fl.size>8*1024*1024)return toast('That picture is bigger than 8 MB');try{bdQrShow(await bdQrTrim(fl))}catch(er){fail(er)}};inp.click();break}
-    case'bdQrProg':{const c=camp($('#bdf-camp')?.value);if(!c)return toast('Pick the program first');await tbLoad();const d0=$('#bdf-start')?.value||'',b=tbOf(c.id).find(x=>x.starts===d0)||(d0?null:tbOf(c.id)[0]),l=payOf(c.id)?b?.designs?.pay_link:cDet(c).pay_link;if(!l)return toast(`${d0?'This batch':'That program'} has no payment link yet (Campaigns → Payment QR)`);bdQrShow(await bdQrFromLink(l));break}
+    case'bdQrProg':{const c=camp($('#bdf-camp')?.value);if(!c)return toast('Pick the program first');await tbLoad();const d0=$('#bdf-starts')?.value||'',b=tbOf(c.id).find(x=>x.starts===d0)||(d0?null:tbOf(c.id)[0]),l=payOf(c.id)?b?.designs?.pay_link:cDet(c).pay_link;if(!l)return toast(`${d0?'This batch':'That program'} has no payment link yet (Campaigns → Payment QR)`);bdQrShow(await bdQrFromLink(l));break}
     case'bdQrLink':bdQrShow(await bdQrFromLink(String($('#bdf-qrlink')?.value||'').trim()));break;
     case'bdMake':if(v==='approved')arm(t,()=>bdMake(id,t).catch(er=>{t.disabled=false;throw er}),'Click again: replaces the approved set');else await bdMake(id,t);break;
     case'bdApprove':arm(t,()=>bdApprove(id),'Click again to approve');break;
@@ -3069,8 +3069,10 @@ async function waLibLoad(sel){const box=$('#waLib');if(!box)return;
     :'<p class="small muted">No files yet. Upload the brochure below; it stays here for everyone.</p>'}
 // A payment template is about the city in its text ("… Mumbai batch"), whatever program the lead is in; the others are about the lead's program
 const isPayTpl=t=>t?.header_type==='image'&&/^payment/i.test(t.name||'');
-const tplProg=(t,l)=>{const x=String(t.body||''),city=isPayTpl(t)?Object.values(TB_CITY).find(c=>x.includes(c)):'',k=v=>/solar/i.test(v)?1:/audit/i.test(v)?2:/gjsci/i.test(v)?3:0;
-  return (city&&S.campaigns.find(c=>c.active&&c.name.includes(city)&&k(c.name)===k(x))?.id)||l?.campaign_id||''};
+const tplProg=(t,l)=>{if(!isPayTpl(t))return l?.campaign_id||'';
+  const x=String(t.body||'').replace(/TDC,?\s+Chennai/gi,''),k=v=>/solar/i.test(v)?1:/audit/i.test(v)?2:/gjsci/i.test(v)?3:0,city=Object.values(TB_CITY).filter(c=>x.includes(c));   // "Director, MSME TDC Chennai" is not the city
+  if(!city.length)return l?.campaign_id||'';
+  const m=S.campaigns.filter(c=>city.some(y=>c.name.includes(y))&&k(c.name)===k(x));return (m.find(c=>c.active)||m[0])?.id||''};
 async function waTemplateModal(){
   const accId=$('#waAcc')?.value||S.wa.sendAcc;const acc=S.wa.accounts.find(a=>a.id===accId);const l=S.wa.threadLead;
   const list=S.wa.templates.filter(t=>t.account_id===accId&&!tplOff(t)&&!t.unsupported);   // not carousels Dialpro can't send

@@ -2457,11 +2457,13 @@ html[data-look="soft"] .tm-t td:last-child{background:var(--g-solid,var(--l-surf
 .pk{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
 .pk-t{position:relative;display:flex;flex-direction:column;gap:5px;cursor:pointer;min-width:0;font-size:12px}
 .pk-t input{position:absolute;opacity:0;inset:0;width:100%;height:100%;cursor:pointer;margin:0}
-.pk-i{display:grid;place-items:center;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--surface2);border:1px solid var(--line);color:var(--muted)}
+.pk-i{position:relative;display:grid;place-items:center;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--surface2);border:1px solid var(--line);color:var(--muted)}
 .pk-i img{width:100%;height:100%;object-fit:cover;object-position:50% 0;display:block}.pk-i.qr{background:#fff}.pk-i.qr img{object-fit:contain}
-.pk-t input:checked+.pk-i{box-shadow:0 0 0 3px var(--accent);border-color:transparent}.pk-t input:focus-visible+.pk-i{outline:2px solid var(--fg);outline-offset:4px}
+.pk-t input:checked+.pk-i{box-shadow:0 0 0 3px var(--accent);border-color:transparent}.pk-t input:focus-visible+.pk-i{outline:2px dotted var(--muted);outline-offset:3px}
+.pk-t input:checked+.pk-i::after{content:"";position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") 50%/14px no-repeat}
 .pk-l{font-weight:500;line-height:1.3;overflow-wrap:anywhere}.pk-l small{display:block;font-weight:400;font-size:11px;color:var(--muted)}
 html[data-look="ws"] .pk-t input:checked+.pk-i{box-shadow:0 0 0 2px #121315,0 0 0 5px var(--w-lime)}
+html[data-look="ws"] .pk-t input:checked+.pk-i::after{background-color:#121315;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d3f36b' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E")}
 .lib-old{margin-top:4px}.lib-old summary,.tpl-own summary{cursor:pointer;font-size:12.5px;color:var(--muted);padding:6px 0}.tpl-own{margin:8px 0 10px}
 .tpl-pic{margin:0 0 8px}.tpl-pic img{display:block;max-width:220px;max-height:220px;border-radius:10px;border:1px solid var(--line);background:#fff}
 .btc-miss{display:inline-flex;align-items:center;gap:5px;margin-top:8px;font-size:11.5px;font-weight:600;color:#a3221b}.btc-miss svg{width:14px;height:14px;flex:none}

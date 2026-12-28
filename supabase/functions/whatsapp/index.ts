@@ -1182,7 +1182,7 @@ async function runNurture(): Promise<Obj> {
         .eq("id", e.id).eq("step", 0).eq("status", "active").lte("next_at", nowIso).select("id");
       if (!mine?.length) continue;   // changed meanwhile
       let r: Obj;
-      try { r = await deliver(a.acc, a.sec, lead, { text: chatText(tpl.body, params), media: { type: "image", url: picture, name: `Poster.${/\.png(\?|$)/i.test(picture) ? "png" : "jpg"}` }, params: [], senderId: null, note: "Poster sent (they wrote first)", data: { poster: seq.id } }); }
+      try { r = await deliver(a.acc, a.sec, lead, { text: chatText(tpl.body, params), media: { type: "image", url: code || picture, name: `Poster.${/\.png(\?|$)/i.test(code || picture) ? "png" : "jpg"}` }, params: [], senderId: null, note: "Poster sent (they wrote first)", data: { poster: seq.id } }); }
       catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
       if (r.status === "sent") { out.posters++; out.stopped++; }
       else if (NO_ANSWER.test(String(r.error || ""))) out.failed++;   // it may have arrived all the same: not again

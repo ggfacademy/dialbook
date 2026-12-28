@@ -25,7 +25,7 @@ alter table public.training_batches add column if not exists designs jsonb not n
 create or replace function public.batch_dates(p_from date, p_to date) returns text
 language sql stable set search_path = public as $$
   select case when p_to <= p_from then to_char(p_from, 'FMDDth Mon YYYY')
-              when p_to = p_from + 1 then to_char(p_from, 'FMDDth') || ' and ' || to_char(p_to, 'FMDDth Mon YYYY')
+              when p_to = p_from + 1 then to_char(p_from, case when extract(day from p_to) = 1 then 'FMDDth Mon' else 'FMDDth' end) || ' and ' || to_char(p_to, 'FMDDth Mon YYYY')
               else to_char(p_from, 'FMDDth Mon') || ' to ' || to_char(p_to, 'FMDDth Mon YYYY') end
 $$;
 
