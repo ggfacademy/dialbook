@@ -68,6 +68,7 @@ class Prefs(ctx: Context) {
     var userId: String get() = p.getString("uid", "") ?: ""; set(v) = p.edit().putString("uid", v).apply()
     var email: String get() = p.getString("email", "") ?: ""; set(v) = p.edit().putString("email", v).apply()
     var name: String get() = p.getString("name", "") ?: ""; set(v) = p.edit().putString("name", v).apply()
+    var role: String get() = p.getString("role", "") ?: ""; set(v) = p.edit().putString("role", v).apply()
     var lastSync: Long get() = p.getLong("lastSync", 0); set(v) = p.edit().putLong("lastSync", v).apply()
     var lastRun: Long get() = p.getLong("lastRun", 0); set(v) = p.edit().putLong("lastRun", v).apply()
     var lastError: String get() = p.getString("lastError", "") ?: ""; set(v) = p.edit().putString("lastError", v).apply()
@@ -108,7 +109,7 @@ class Prefs(ctx: Context) {
     val loggedIn get() = connected && refresh.isNotEmpty() && userId.isNotEmpty()
 
     fun logout() {
-        p.edit().remove("access").remove("refresh").remove("exp").remove("uid").remove("email").remove("name").apply()
+        p.edit().remove("access").remove("refresh").remove("exp").remove("uid").remove("email").remove("name").remove("role").apply()
     }
 
     /** Connection code from the web CRM: base64 of {"u": url, "k": anonKey}. */
@@ -183,7 +184,8 @@ object Api {
         http.newCall(req).execute().use { r ->
             val t = r.body?.string() ?: ""
             if (!r.isSuccessful) {
-                if (r.code == 400 || r.code == 401) p.logout()
+                // the sign-in has ended (signed out by the admin, or used up): 401 brings every screen back to the sign-in form
+                if (r.code == 400 || r.code == 401) { p.logout(); throw ApiError("Please sign in again.", 401) }
                 throw ApiError("Please sign in again.", r.code)
             }
             saveSession(ctx, JSONObject(t))
@@ -258,7 +260,7 @@ object Api {
         val arr = JSONArray(get(ctx, "/rest/v1/profiles?select=*&id=eq.${p.userId}"))
         if (arr.length() == 0) return null
         val o = arr.getJSONObject(0)
-        p.name = o.optString("name")
+        p.name = o.optString("name"); p.role = o.optString("role")
         return if (o.optBoolean("active")) o else null
     }
 

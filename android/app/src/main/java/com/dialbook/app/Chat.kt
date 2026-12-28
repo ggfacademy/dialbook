@@ -27,11 +27,12 @@ object TeamChat {
     fun dm(me: String, other: String) = "dm:" + listOf(me, other).sorted().joinToString(":")
     fun other(channel: String, me: String) = channel.split(":").drop(1).firstOrNull { it != me } ?: ""
 
-    /** Active colleagues: id → name. */
-    fun people(ctx: Context): Map<String, String> {
-        val arr = JSONArray(Api.get(ctx, "/rest/v1/profiles?select=id,name,role&active=eq.true&order=name.asc"))
-        return (0 until arr.length()).associate { arr.getJSONObject(it).let { o -> o.optString("id") to o.optString("name") } }
+    /** Colleagues: id → name. former = also people who left, as "Name (left)", for the names on their messages and old private chats. */
+    fun people(ctx: Context, former: Boolean = false): Map<String, String> {
+        val arr = JSONArray(Api.get(ctx, "/rest/v1/profiles?select=id,name,role,active&order=name.asc" + (if (former) "" else "&active=eq.true")))
+        return (0 until arr.length()).associate { arr.getJSONObject(it).let { o -> o.optString("id") to (o.optString("name") + (if (o.optBoolean("active", true)) "" else LEFT)) } }
     }
+    const val LEFT = " (left)"
 
     fun title(channel: String, me: String, names: Map<String, String>) =
         if (channel == "team") "Everyone" else names[other(channel, me)] ?: "Colleague"
@@ -78,7 +79,7 @@ object TeamChat {
             val o = inbox.getJSONObject(i)
             val at = Fmt.parse(o.optString("last_at"))
             if (o.optInt("unread") <= 0 || at <= p.chatNotified || o.optString("last_sender") == p.userId) continue
-            val nm = names ?: (try { people(ctx) } catch (e: Exception) { emptyMap() }).also { names = it }
+            val nm = names ?: (try { people(ctx, true) } catch (e: Exception) { emptyMap() }).also { names = it }
             val ch = o.optString("channel")
             val from = nm[o.optString("last_sender")] ?: "A colleague"
             val i2 = Intent(ctx, ChatActivity::class.java).putExtra("channel", ch).putExtra("title", title(ch, p.userId, nm))
@@ -159,7 +160,7 @@ class ChatActivity : BaseActivity() {
                 box.setText(""); shareId = null; send.isEnabled = true; load()
             }, { e -> send.isEnabled = true; toast(if (e is ApiError && e.code == 404) "Ask your admin to run supabase/team-chat.sql" else (e.message ?: "Not sent")) })
         }
-        io({ TeamChat.people(this) }, { names = it; lastId = ""; load() }, { load() })
+        io({ TeamChat.people(this, true) }, { names = it; lastId = ""; load() }, { load() })
     }
 
     @Deprecated("Activity result")

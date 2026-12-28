@@ -106,7 +106,9 @@ class LeadActivity : BaseActivity() {
                 val rec = if (!o.isNull("recording_path") || !o.isNull("recording_url")) " · recorded" else ""
                 k.add(text("${Fmt.when_(Fmt.parse(o.optString("started_at")))} · ${Fmt.dur(o.optLong("duration"))} · $src$rec", 13f, MUTED), 2)
                 val note = o.optString("note"); if (note.isNotEmpty() && note != "null") k.add(text(note, 14f), 4)
-                if (outcome.isEmpty() || outcome == "null") {
+                // on the person's own calls; managers and admins on every call (set_call_outcome refuses the rest)
+                val me = Prefs(this)
+                if ((outcome.isEmpty() || outcome == "null") && (o.optString("agent_id") == me.userId || me.role == "manager" || me.role == "admin")) {
                     val callId = o.getString("id"); val d = o.optLong("duration"); val dir = o.optString("direction")
                     k.add(button("Add outcome", ACCENT) {
                         startActivity(Intent(this, OutcomeActivity::class.java).putExtra("call_id", callId).putExtra("lead_name", name)

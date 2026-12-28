@@ -83,8 +83,8 @@ begin
   if exists (select 1 from public.calls k where k.lead_id = new.id and k.connected) then return new; end if;
   select nullif(btrim(language), ''), name into v_lang, v_prog from public.campaigns where id = new.campaign_id;
   if v_lang is null then return new; end if;
-  if new.assigned_to is not null and public.agent_covers(new.assigned_to, v_lang) then return new; end if;
-  v_who := public.pick_assignee(v_lang, new.source, new.campaign_id);
+  if new.assigned_to is not null and public.agent_covers(new.assigned_to, v_lang) and not public.agent_refuses(new.assigned_to, new.campaign_id, new.language) then return new; end if;
+  v_who := public.pick_assignee(coalesce(nullif(new.language, ''), v_lang), new.source, new.campaign_id);   -- skips people who don't take the lead's own language
   if v_who is null or v_who is not distinct from new.assigned_to then return new; end if;
   select name into v_name from public.profiles where id = v_who;
   insert into public.activities(lead_id, kind, text, data) values (new.id, 'assign',

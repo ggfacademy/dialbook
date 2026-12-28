@@ -258,10 +258,10 @@ Settings → **My WhatsApp** → **Link my WhatsApp**. On the phone, open WhatsA
 
 **Rejecting or removing team members, and resetting passwords.** Run `supabase/team.sql` once (run it again if you ran an older copy). Admins can set a new password for anyone in **Team → Edit → Set a new password**. After that, **Reject** / **Remove** in Team deletes the person's login too, so their email can sign up again, and anyone signed in without a team row shows up again under **Waiting for approval**.
 
-**When someone leaves, or mobile numbers are shuffled.** Run `supabase/team-numbers.sql` once. Then:
-- Someone leaves: first give their open leads to others (**Leads** → filter by caller → select all → **Assign to**), then **Team → Edit** → untick **Can sign in**. They appear under **Left the team**, and their calls stay in the reports. Don't press **Remove**: that deletes the login and takes the name off all their calls.
+**When someone leaves, or mobile numbers are shuffled.** Run `supabase/no-lang.sql` and `supabase/team-numbers.sql` once. Then:
+- Someone leaves: first give their open leads to others (**Leads** → filter by caller → select all → **Assign to**), then **Team → Edit** → untick **Can sign in**. They appear under **Left the team**, and their calls stay in the reports. When one of their closed customers comes back (a form again, a tap on WhatsApp, a call), the lead goes to someone who is here by itself. Don't press **Remove**: that deletes the login and takes the name off all their calls.
 - One person handles several numbers: enter them in **Team → Edit → Other numbers they handle**. The email of each of these numbers (`<number>@your-company`) then opens this person's Dialpro with their own password, on the website and in the phone app (install the latest version). They keep one list of leads and one line in the reports.
-- A person gets another number: the login email is changed in the database (ask Claude). The person keeps their leads, calls and password.
+- A person gets another number: the login email is changed in the database (ask Claude). The person keeps their leads, calls and password. When a phone goes to someone else: **Status → Sign out** in the phone app, then the new person signs in with the email of their main number. Otherwise their calls are saved under the old name.
 - Check **Settings → Lead sources** (who gets which language) and the numbers in WhatsApp messages, posters and the assistant's **team_contact** text.
 .github/workflows/backup.yml         nightly backup to Dropbox (.github/backup.sh; setup page web/backup-setup.html)
 .github/workflows/recordings.yml     moves call recordings to Dropbox every night (.github/recordings.py, supabase/recordings-dropbox.sql, edge function recordings)

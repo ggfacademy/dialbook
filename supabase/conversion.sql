@@ -59,11 +59,12 @@ begin
   if not public.is_active() then raise exception 'not approved'; end if;
   if not public.is_mgr() then agent := auth.uid(); end if;
   with l as (
-    select l.id, l.assigned_to, l.created_at,
-           (select min(c.started_at) from public.calls c where c.lead_id = l.id and c.started_at >= l.created_at - interval '1 minute') first_call
+    -- the person who made the first call, also when the lead has gone to someone else since; without a call: who has it now
+    select l.id, coalesce(f.agent_id, l.assigned_to) as assigned_to, l.created_at, f.started_at as first_call
       from public.leads l
+      left join lateral (select c.agent_id, c.started_at from public.calls c where c.lead_id = l.id and c.started_at >= l.created_at - interval '1 minute' order by c.started_at limit 1) f on true
      where l.created_at >= p_from and l.created_at < p_to and not coalesce(l.contact_only, false)
-       and l.created_by is null and (agent is null or l.assigned_to = agent)
+       and l.created_by is null and (agent is null or coalesce(f.agent_id, l.assigned_to) = agent)
   ), m as (
     select assigned_to, created_at, first_call, extract(epoch from (first_call - created_at)) / 60.0 mins from l
   )

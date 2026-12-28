@@ -72,7 +72,7 @@ declare
   l public.leads; me text; v_stage text := nullif(trim(coalesce(p_stage, '')), ''); v_camp uuid; v_to uuid;
   v_reason text := left(trim(coalesce(p_patch->>'lost_reason', '')), 200); chg text[] := '{}'; r public.leads;
   v_src text := upper(nullif(trim(coalesce(p_patch->>'source', '')), ''));
-  v_det text := left(trim(coalesce(p_patch->>'source_detail', '')), 120);
+  v_det text := left(trim(coalesce(p_patch->>'source_detail', '')), 120); v_no text := '';
 begin
   if not public.is_active() then raise exception 'not approved'; end if;
   select * into l from public.leads where id = p_lead for update;
@@ -86,6 +86,9 @@ begin
 
   if coalesce(l.contact_only, false) then
     v_to := case when public.is_mgr() and p_patch ? 'assigned_to' then nullif(p_patch->>'assigned_to', '')::uuid else auth.uid() end;
+    -- a language this person doesn't take: it goes to someone who does (no-lang.sql)
+    v_no := case when v_to = auth.uid() then public.agent_refused_language(v_to, coalesce(l.campaign_id, v_camp), coalesce(nullif(l.language, ''), public.norm_language(coalesce(p_patch->>'language', '')))) else '' end;
+    if v_no <> '' then v_to := public.pick_assignee(coalesce(nullif(l.language, ''), public.norm_language(coalesce(p_patch->>'language', ''))), coalesce(v_src, l.source), coalesce(l.campaign_id, v_camp)); end if;
     perform set_config('dialbook.assign_ok', '1', true);
     update public.leads set contact_only = false, assigned_to = v_to where id = l.id;
     chg := chg || ('moved from the contact list to ' || coalesce((select name from public.profiles where id = v_to), 'the leads'));
@@ -122,6 +125,7 @@ begin
   values (l.id, auth.uid(), 'note', 'Number entered again by ' || coalesce(me, 'a team member') || ': '
           || case when r.stage is distinct from l.stage then 'status changed instead of adding a duplicate lead' else 'no duplicate lead added' end
           || coalesce('; ' || nullif(array_to_string(chg, '; '), ''), ''));
+  if v_no <> '' then perform public.tell_new_owner(r.id, r.assigned_to, coalesce(me, 'I') || ' takes no ' || v_no || ' leads'); end if;
   return jsonb_build_object('id', r.id, 'name', r.name, 'stage', r.stage,
                             'agent', (select name from public.profiles where id = r.assigned_to),
                             'can_open', public.is_mgr() or coalesce(r.assigned_to = auth.uid(), false));

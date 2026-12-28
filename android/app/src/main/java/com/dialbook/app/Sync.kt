@@ -77,7 +77,14 @@ object CallSync {
                     .put("p_started_at", Fmt.iso(r.date))
                     .put("p_duration", r.duration)
                     .put("p_external_id", externalId)
-                val res = Api.rpc(ctx, "log_phone_call", args).trim()
+                val res = try { Api.rpc(ctx, "log_phone_call", args).trim() } catch (e: ApiError) {
+                    // one call that the CRM refuses must not hold up all later ones. Sign-in, approval and network problems still stop here and try again.
+                    val why = e.message ?: ""
+                    if (e.code != 400 || why.contains("not approved") || why.startsWith("Server error")) throw e
+                    Log.w("Dialbook", "call refused, skipped", e)
+                    p.lastSync = r.date
+                    continue
+                }
                 if (res.isEmpty() || res == "null") {
                     // Not a lead: nothing is saved. Ask the telecaller whether it was a new enquiry.
                     if (direction == "incoming" || direction == "outgoing" || direction == "missed") {
