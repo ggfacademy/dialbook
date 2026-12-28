@@ -881,18 +881,19 @@ const DES=[['poster','Poster','First WhatsApp message to new enquiries, and anno
   ['reminder','Day-1 reminder','For paid students, to send in a chat before the batch'],['poster_bw','Newspaper ad','Black and white, for printing'],['pay','Payment code','Goes out with the payment messages']];
 const desUrl=(b,k)=>(k==='poster'?b?.poster_url:k==='pay'?b?.designs?.pay_qr:b?.designs?.[k])||'';
 const desOld=(b,k)=>{const d=b?.designs?.[k+'_d'];return !!d&&d!==b.starts&&!!desUrl(b,k)};   // the batch was moved in the calendar after this was added
+const desNow=(b,k)=>desOld(b,k)?'':desUrl(b,k);   // what Dialpro sends by itself: not a picture with the old dates (program_sync does the same)
 const desName=(b,k)=>{const i=tbInfo(b);return [i.kind,i.city,b.starts,k==='pay'?'payment-code':k].join('-').toLowerCase().replace(/[^a-z0-9]+/g,'-')+(desUrl(b,k).match(/\.(jpe?g|png)(?=\?|$)/i)?.[0]||'.jpg').toLowerCase()};
 const desDl=(u,n)=>/\.supabase\.co\/storage\//.test(u)?`${u}${u.includes('?')?'&':'?'}download=${encodeURIComponent(n)}`:u;
-const tbOf=cid=>{const t0=sod(now());return cid?(S.tb||[]).filter(b=>tbDay(b.starts)>t0&&tbInfo(b).camp?.id===cid):[]};   // a program's batches people can still join, the next one first
-// The payment code a program sends now. null = it has no batches in the calendar, so its messages keep their own picture
-const payOf=cid=>{if(!cid||!(S.tb||[]).some(b=>tbInfo(b).camp?.id===cid))return null;const b=tbOf(cid)[0];return {b,qr:desUrl(b,'pay'),link:b?.designs?.pay_link||'',when:b?tbFmt(b.starts,b.ends):''}};
+const tbOf=cid=>{const t0=sod(now());return cid?(S.tb||[]).filter(b=>tbDay(b.starts)>t0&&tbInfo(b).camp?.id===cid).sort((a,b)=>a.starts<b.starts?-1:a.starts>b.starts?1:!!desUrl(b,'pay')-!!desUrl(a,'pay')||(a.uid<b.uid?-1:1)):[]};   // a program's batches people can still join, the next one first (the same batch twice in the calendar: the one with a payment code)
+// The payment code a program sends now. null = it never had batches in the calendar, so its messages keep their own picture
+const payOf=cid=>{if(!cid||!S.tb||!S.tb.some(b=>tbInfo(b).camp?.id===cid)&&!cDet(camp(cid)).dates_cal)return null;const b=tbOf(cid)[0];return {b,qr:desUrl(b,'pay'),link:b?.designs?.pay_link||'',when:b?tbFmt(b.starts,b.ends):''}};
 const payFlow=cid=>S.cfg.autoMsg?.campStages?.[cid]?.negotiation||'';
 const payMiss=()=>S.campaigns.filter(c=>c.active&&payFlow(c.id)).map(c=>({c,p:payOf(c.id)})).filter(x=>x.p&&!x.p.qr);   // their payment messages wait
 const NO_CODE='Waiting for the payment code';   // nurture_enrollments.last_error, set by the "whatsapp" function
 async function payWait(){const n={};try{const {data}=await sb.from('nurture_enrollments').select('sequence_id').eq('status','active').eq('last_error',NO_CODE).limit(1000);for(const x of data||[]){const c=S.campaigns.find(c=>payFlow(c.id)===x.sequence_id);if(c)n[c.id]=(n[c.id]||0)+1}}catch(e){}return n}
 // Pictures to pick from, as small tiles
 const picRow=(name,L,sel)=>`<div class="pk">${L.map(f=>`<label class="pk-t"><input type="radio" name="${name}" value="${esc(f.url)}" data-n="${esc(f.file||f.name)}"${sel===f.url?' checked':''}><span class="pk-i${f.qr?' qr':''}">${/\.(jpe?g|png|webp|gif)(\?|$)/i.test(f.url)?`<img src="${esc(f.url)}" alt="" loading="lazy">`:ic('file')}</span><span class="pk-l">${esc(f.name)}${f.sub?`<small>${esc(f.sub)}</small>`:''}</span></label>`).join('')}</div>`;
-const desPics=(cid,ks)=>tbOf(cid).flatMap(b=>DES.filter(([k])=>ks.includes(k)&&desUrl(b,k)).map(([k,t])=>({k,b,name:t,sub:tbFmt(b.starts,b.ends),url:desUrl(b,k),qr:k==='pay',file:`${t} ${tbFmt(b.starts,b.ends)}${/\.png(\?|$)/i.test(desUrl(b,k))?'.png':'.jpg'}`})));
+const desPics=(cid,ks)=>tbOf(cid).flatMap(b=>DES.filter(([k])=>ks.includes(k)&&desUrl(b,k)).map(([k,t])=>({k,b,old:desOld(b,k),name:t,sub:desOld(b,k)?'Check the dates on it':tbFmt(b.starts,b.ends),url:desUrl(b,k),qr:k==='pay',file:`${t} ${tbFmt(b.starts,b.ends)}${/\.png(\?|$)/i.test(desUrl(b,k))?'.png':'.jpg'}`})));
 /* Training calendar → "Announce to old contacts": one approved WhatsApp template, sent through Interakt to the contact list
    (old data) in daily batches. Each number gets one announcement per batch and template (supabase/batch-announce.sql). */
 const TB_LANG={Chennai:'Tamil',Trichy:'Tamil',Vijayawada:'Telugu',Hyderabad:'Telugu',Mysuru:'Kannada',Mumbai:'Hindi'};
@@ -985,7 +986,7 @@ const annTpl=()=>(S.annTpls||[]).find(t=>t.id===$('#annTpl')?.value);
 function annVals(){const t=annTpl(),A=S.ann;if(!t||!A)return;const n=Math.max(0,(+t.params||0)-1),d=A.i.camp?cDet(A.i.camp):{};
   const course=A.i.kind==='gaa'?'Gold Audit and Appraisal training':'Gold Appraisal training';
   const def=n===1?[`the ${course}${A.i.city?' in '+A.i.city:''} on ${A.dates}`]:[A.i.city||'',A.dates,A.venue,d.timing||'',d.fee||''];
-  const hdr=t.header_type&&t.header_type!=='image'?t.header_url||'':t.header_type?desUrl(A.x,'poster')||desUrl(A.x,'pamphlet'):'';   // image: this batch's own poster. None yet: it has to be uploaded
+  const hdr=t.header_type&&t.header_type!=='image'?t.header_url||'':t.header_type?desNow(A.x,'poster')||desNow(A.x,'pamphlet'):'';   // image: this batch's own poster. None yet: it has to be uploaded
   $('#annVals').innerHTML=`${n?`<div class="grid2" style="margin-top:12px">${Array.from({length:n},(_,k)=>`<label class="field"><span>Value {{${k+2}}}</span><input class="input annP" value="${esc(String(def[k]??'').replace(/\s*\n\s*/g,', '))}"></label>`).join('')}</div>`:''}
     ${t.header_type?`<label class="field" style="margin-top:12px"><span>${esc(t.header_type)} link (https)</span><input class="input" id="annHdr" value="${esc(hdr)}"></label>`:''}
     ${t.header_type==='image'?`<div class="row" style="gap:8px;margin-top:6px"><label class="btn sm">${ic('up')}Upload your ad design (JPG or PNG)<input type="file" id="annUp" accept="image/jpeg,image/png" hidden></label><span class="small muted" id="annUpMsg">${hdr?"Up to 5 MB. It is sent as the message's picture.":'This batch has no poster yet, so upload its ad design here. Up to 5 MB.'}</span></div>`
@@ -1049,13 +1050,14 @@ async function tbDesModal(uid){
   const i=tbInfo(x),mgr=isMgr()&&tbDay(x.ends)>=sod(now()),H=DES.map(([k,t,w])=>{const u=desUrl(x,k),pay=k==='pay';if((!u&&!mgr)||(pay&&(!i.camp||(!u&&tbDay(x.starts)<=sod(now())))))return '';
     if(k==='pamphlet'&&i.kind==='gac'&&/Chennai|Trichy/.test(i.city))w='To send in a chat, and in the Tamil message of the next day';
     const tag=u?'a':'div',n=u?desName(x,k):'';
-    return `<div class="ds"><${tag} class="ds-i${pay?' qr':''}${u?'':' none'}"${u?` href="${esc(u)}" target="_blank" rel="noopener" title="Open"`:''}>${u?`<img src="${esc(u)}" alt="${esc(t)}" loading="lazy">`:ic(pay?'qr':'image')}</${tag}><b>${esc(t)}</b><span class="small muted">${esc(w)}</span>${desOld(x,k)?'<span class="small tb-miss">Added before the batch was moved. Check the dates on it.</span>':''}
-      <span class="ds-b">${u?`<a class="btn sm" href="${esc(desDl(u,n))}" download="${esc(n)}">${ic('down')}Download</a>`:''}${mgr&&(!pay||tbDay(x.starts)>sod(now()))?`<button class="btn sm${u?' ghost':''}" data-act="${pay?'tbPay':'tbDesUp'}" data-id="${esc(i.camp?.id||'')}" data-v="${esc(uid)}" data-k="${k}">${u?'Change':'Add'}</button>`:''}${u&&mgr&&!pay?`<button class="btn sm ghost" data-act="tbDesDel" data-v="${esc(uid)}" data-k="${k}">Remove</button>`:''}</span></div>`}).join('');
+    return `<div class="ds"><${tag} class="ds-i${pay?' qr':''}${u?'':' none'}"${u?` href="${esc(u)}" target="_blank" rel="noopener" title="Open"`:''}>${u?`<img src="${esc(u)}" alt="${esc(t)}" loading="lazy">`:ic(pay?'qr':'image')}</${tag}><b>${esc(t)}</b><span class="small muted">${esc(w)}</span>${desOld(x,k)?`<span class="small tb-miss">${mgr&&(k==='poster'||k==='pamphlet')?'Added before the batch was moved, so Dialpro does not send it by itself now. Check the dates on it.':'Added before the batch was moved. Check the dates on it.'}</span>`:''}
+      <span class="ds-b">${u?`<a class="btn sm" href="${esc(desDl(u,n))}" download="${esc(n)}">${ic('down')}Download</a>`:''}${mgr&&(!pay||tbDay(x.starts)>sod(now()))?`<button class="btn sm${u?' ghost':''}" data-act="${pay?'tbPay':'tbDesUp'}" data-id="${esc(i.camp?.id||'')}" data-v="${esc(uid)}" data-k="${k}">${u?'Change':'Add'}</button>`:''}${mgr&&!pay&&desOld(x,k)?`<button class="btn sm" data-act="tbDesOk" data-v="${esc(uid)}" data-k="${k}">Dates are right</button>`:''}${u&&mgr&&!pay?`<button class="btn sm ghost" data-act="tbDesDel" data-v="${esc(uid)}" data-k="${k}">Remove</button>`:''}</span></div>`}).join('');
   modal(`<h2>Designs</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(tbFmt(x.starts,x.ends))}</p>${H?`<div class="ds-g">${H}</div>`:'<p class="muted" style="margin-top:14px">There are no designs for this batch yet.</p>'}
   ${mgr?'<p class="small muted" style="margin-top:14px">JPG or PNG, up to 5 MB. Dialpro uses them until the batch starts, then it goes on with the designs of the next batch.</p>':''}<div class="row" style="margin-top:12px"><button class="btn" data-act="closeMd">Close</button></div>`);
   $('#md .modal').classList.add('ds-m');$('#md .modal').dataset.uid=uid}
-document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbDes],[data-act=tbDesUp],[data-act=tbPay],[data-act=tbDesDel]');if(!t)return;const uid=t.dataset.v,k=t.dataset.k;
-  if(t.dataset.act==='tbDesDel')return arm(t,async()=>{await rpc('training_batch_design',{p_uid:uid,p_kind:k,p_url:''});toast(k==='poster'?'Removed. Announcements of this batch that are still going out keep the old poster until you add a new one.':'Removed');S.tbAt=0;if($('#md .ds-m')?.dataset.uid===uid)await tbDesModal(uid);if(S.view==='training')V.training.load()},'Click again to remove');
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbDes],[data-act=tbDesUp],[data-act=tbPay],[data-act=tbDesDel],[data-act=tbDesOk]');if(!t)return;const uid=t.dataset.v,k=t.dataset.k,again=async()=>{S.tbAt=0;if($('#md .ds-m')?.dataset.uid===uid)await tbDesModal(uid);if(S.view==='training')V.training.load()};
+  if(t.dataset.act==='tbDesDel')return arm(t,async()=>{await rpc('training_batch_design',{p_uid:uid,p_kind:k,p_url:''});toast(k==='poster'?'Removed. Announcements of this batch that are still going out keep the old poster until you add a new one.':'Removed');await again()},'Click again to remove');
+  if(t.dataset.act==='tbDesOk'){t.disabled=true;return (async()=>{const b=(S.tb||[]).find(x=>x.uid===uid);await rpc('training_batch_design',{p_uid:uid,p_kind:k,p_url:desUrl(b,k)});toast('Confirmed for the new dates');await again()})().catch(e=>{t.disabled=false;fail(e)})}
   if(t.dataset.act==='tbDes')return tbDesModal(uid).catch(fail);
   if(t.dataset.act==='tbPay')return qrModal(t.dataset.id,uid).catch(fail);
   const inp=document.createElement('input');inp.type='file';inp.accept='image/jpeg,image/png';
@@ -1068,7 +1070,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbDes]
       await rpc('training_batch_design',{p_uid:uid,p_kind:k,p_url:sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl});
       const b=(S.tb||[]).find(x=>x.uid===uid),nx=b&&tbOf(tbInfo(b).camp?.id)[0];
       toast(k!=='poster'?'Saved':nx&&nx.uid===uid?'Poster saved. New enquiries get it in their first WhatsApp message, and so do announcements of this batch that are still going out.':'Poster saved.'+(b&&tbDay(b.starts)>sod(now())?' New enquiries get it when the batch before this one has started.':''));
-      S.tbAt=0;if($('#md .ds-m')?.dataset.uid===uid)await tbDesModal(uid);if(S.view==='training')V.training.load()}
+      await again()}
     catch(er){fail(er);t.disabled=false;t.innerHTML=was}};
   inp.click()});
 V.training={mount(){
@@ -3075,7 +3077,7 @@ async function waLibLoad(sel){const box=$('#waLib');if(!box)return;
 // A payment template is about the city in its text ("… Mumbai batch"), whatever program the lead is in; the others are about the lead's program
 // The pictures the template window offers for a message, the one it chooses, and a line when it can not choose the right one
 function tplPics(t,l){const own=t.header_url||'',cid=tplProg(t,l),p=payOf(cid),nb=tbOf(cid)[0],
-    want=/promo|tamil/i.test(t.name)?'pamphlet':'poster',best=L=>L.find(f=>f.k===want)||L.find(f=>f.k==='poster'||f.k==='pamphlet');
+    want=/promo|tamil/i.test(t.name)?'pamphlet':'poster',best=L=>{const N=L.filter(f=>!f.old);return N.find(f=>f.k===want)||N.find(f=>f.k==='poster'||f.k==='pamphlet')};
   if(/job|placement|hybrid/i.test(t.name)||/placement drive|hybrid mode/i.test(t.body||''))return {pics:[],pick:own,note:''};   // job posts and the hybrid adverts keep their own picture
   if(!S.tb)return {pics:[],pick:'',note:`Dialpro could not load the list of batches, so it does not know the right ${isPayTpl(t)?'payment code':'picture'}. Close this window and open it again.`};
   if(isPayTpl(t)){const pick=(p?p.qr:cid?cDet(camp(cid)).pay_qr||(tplCity(t)?own:''):'')||'',add=isMgr()?' Add it in Campaigns → Payment QR.':' Ask your manager to add it (Campaigns → Payment QR).';
@@ -3954,7 +3956,7 @@ async function nuLeadBox(l){
   const {data,error}=await sb.from('nurture_enrollments').select('*, seq:nurture_sequences(name,steps)').eq('lead_id',l.id).order('enrolled_at',{ascending:false}).limit(5);
   if(error||S.openLead!==l.id||!$('#dwNu'))return;
   if(!S.nu.seqs.length)await nuLoad();
-  const can=isMgr()||l.assigned_to===S.me.id;const act=(data||[]).find(e=>e.status==='active');
+  const can=isMgr()||l.assigned_to===S.me.id;const act=(data||[]).find(e=>e.status==='active'&&e.last_error!==NO_CODE);   // who only waits for a payment code can still be put into another flow
   const startable=S.nu.seqs.filter(q=>q.active&&(q.steps||[]).length&&!/^(Announcement|Batch countdown)/.test(q.name)).sort((x,y)=>(y.auto_enroll?1:0)-(x.auto_enroll?1:0));
   if(!(data||[]).length&&!(can&&startable.length&&!act))return box.innerHTML='';
   box.innerHTML=`<div class="card" style="margin-top:14px"><h2>Lead nurture</h2>${(data||[]).map(e=>{const n=(e.seq?.steps||[]).length;return `<div class="row small" style="margin-top:6px"><div class="grow"><b>${esc(e.seq?.name||'Messages')}</b> · ${e.status==='active'?`message ${Math.min(e.step+1,n)} of ${n}, ${e.last_error===NO_CODE?'waits for the payment code of the next batch':`next ${esc(fmtDT(e.next_at))}`}${e.last_error&&e.last_error!==NO_CODE?` <span class="prio-hot">(retrying: ${esc(e.last_error.slice(0,80))})</span>`:''}`:e.status==='done'?'finished':`stopped${e.stop_reason?': '+esc(e.stop_reason):''}`}</div>${e.status==='active'&&can?`<button class="btn sm" data-act="nuStopLead" data-id="${e.id}">Stop</button>`:''}</div>`}).join('')}
