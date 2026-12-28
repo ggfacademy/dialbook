@@ -151,9 +151,20 @@ object Api {
         if (u != null) { p.userId = u.getString("id"); p.email = u.optString("email") }
     }
 
+    /** A caller with several mobile numbers can use the email of any of them (function login_email). Without an answer: the email as typed. */
+    private fun loginEmail(p: Prefs, typed: String): String = try {
+        val req = Request.Builder().url("${p.url}/rest/v1/rpc/login_email").header("apikey", p.anonKey)
+            .header("Authorization", "Bearer ${p.anonKey}")
+            .post(JSONObject().put("p_email", typed).toString().toRequestBody(JSON)).build()
+        http.newCall(req).execute().use { r ->
+            val answer = if (r.isSuccessful) JSONArray("[" + (r.body?.string() ?: "") + "]").optString(0) else ""
+            if (answer.contains("@")) answer else typed
+        }
+    } catch (e: Exception) { typed }
+
     fun login(ctx: Context, email: String, password: String) {
         val p = Prefs(ctx)
-        val body = JSONObject().put("email", email).put("password", password).toString()
+        val body = JSONObject().put("email", loginEmail(p, email)).put("password", password).toString()
         val req = Request.Builder().url("${p.url}/auth/v1/token?grant_type=password")
             .header("apikey", p.anonKey).post(body.toRequestBody(JSON)).build()
         http.newCall(req).execute().use { r ->

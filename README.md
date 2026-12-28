@@ -257,6 +257,12 @@ Settings → **My WhatsApp** → **Link my WhatsApp**. On the phone, open WhatsA
 **Personal calls.** Run `supabase/personal-calls.sql` once and have telecallers install the latest phone app. Only calls with numbers that are leads are saved and recorded. After a call with a number that is not in the CRM, the app asks **Add as lead** (the lead, this call and its recording are saved, and all later calls) or **Personal call, don't save** (nothing is saved, and it won't ask again for that number). Old “New caller” leads from personal calls can be removed with **This is a personal number** on the lead.
 
 **Rejecting or removing team members, and resetting passwords.** Run `supabase/team.sql` once (run it again if you ran an older copy). Admins can set a new password for anyone in **Team → Edit → Set a new password**. After that, **Reject** / **Remove** in Team deletes the person's login too, so their email can sign up again, and anyone signed in without a team row shows up again under **Waiting for approval**.
+
+**When someone leaves, or mobile numbers are shuffled.** Run `supabase/team-numbers.sql` once. Then:
+- Someone leaves: first give their open leads to others (**Leads** → filter by caller → select all → **Assign to**), then **Team → Edit** → untick **Can sign in**. They appear under **Left the team**, and their calls stay in the reports. Don't press **Remove**: that deletes the login and takes the name off all their calls.
+- One person handles several numbers: enter them in **Team → Edit → Other numbers they handle**. The email of each of these numbers (`<number>@your-company`) then opens this person's Dialpro with their own password, on the website and in the phone app (install the latest version). They keep one list of leads and one line in the reports.
+- A person gets another number: the login email is changed in the database (ask Claude). The person keeps their leads, calls and password.
+- Check **Settings → Lead sources** (who gets which language) and the numbers in WhatsApp messages, posters and the assistant's **team_contact** text.
 .github/workflows/backup.yml         nightly backup to Dropbox (.github/backup.sh; setup page web/backup-setup.html)
 .github/workflows/recordings.yml     moves call recordings to Dropbox every night (.github/recordings.py, supabase/recordings-dropbox.sql, edge function recordings)
 
@@ -373,6 +379,7 @@ supabase/functions/ai-webhook/index.ts  receives AI call results from Bolna
 supabase/search.sql                  lets the Leads search find courses (tags), notes and sources
 supabase/contacts.sql                contact lists (old data) and do-not-contact blocking
 supabase/team.sql                    Reject/Remove in Team also deletes the login, so the email can sign up again
+supabase/team-numbers.sql            several mobile numbers per person, people who left the team
 supabase/personal-calls.sql          keeps telecallers' personal calls out of the CRM
 supabase/transfer.sql                lets telecallers pass a lead to a colleague, with a reason
 supabase/enquiry-date.sql            "enquired" date per lead (also set when someone enquires again), used by the Leads date filter
