@@ -342,7 +342,8 @@ dates of one batch too. So Dialpro keeps them **per batch**, and always uses tho
 
 For every new batch, an admin or manager does this once:
 1. Add the batch to the training Google Calendar (e.g. "MSME GAC CHN"). It shows in **Training calendar** within half an hour.
-   The title must contain **MSME**: a title without it (e.g. "IB CHN GAC") is a training held for one company, and messages never use it.
+   The title must contain **MSME** (or **GJSCI** for that course): any other (e.g. "IB CHN GAC") is a training held for one company, and
+   messages never use it.
 2. **Training calendar → Designs** on that batch: add the poster, the pamphlets, the Day-1 reminder and the newspaper ad (JPG or PNG, up to 5 MB).
 3. In the same window press **Add** under **Payment code** (or open **Campaigns → Payment QR**), paste the payment link MSME gave for this
    batch and press **Make QR code**. Scan it once with a phone, then press **Use this QR**. If the link was saved on the wrong batch before,

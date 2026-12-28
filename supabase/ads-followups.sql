@@ -146,7 +146,7 @@ begin
       select tb.uid, tb.starts, regexp_replace(c.name, '^.*[-–]\s*', '') city
         from public.training_batches tb
         join public.campaigns c on c.id = l.campaign_id
-       where tb.starts between today + 3 and today + days and public.batch_campaign(tb.title) = l.campaign_id
+       where tb.starts between today + 3 and today + days and public.batch_program(tb.title) = l.campaign_id   -- supabase/batch-files.sql: only batches open to everyone
        order by tb.starts limit 1) b
    where l.stage = 'lost' and 'Not now' = any(coalesce(l.tags, '{}'))
      and coalesce(l.lost_reason, '') ~* '^\s*not interested now'

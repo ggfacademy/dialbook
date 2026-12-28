@@ -800,7 +800,7 @@ export function batchDates(a: string, b?: string): string {
 async function nextBatch(campName: string): Promise<string> {
   const today = new Date(Date.now() + 330 * 60e3).toISOString().slice(0, 10);   // India date: a batch starting today is too late
   const { data } = await admin.from("training_batches").select("title,starts,ends").gt("starts", today).order("starts").limit(40);
-  const b = (data || []).find((x: Obj) => batchForProgram(x.title, campName));
+  const b = (data || []).find((x: Obj) => /\b(msme|gjsci)\b/i.test(x.title) && batchForProgram(x.title, campName));   // else it is a training held for one company (batch_program)
   return b ? batchDates(b.starts, b.ends) : "";
 }
 /** An example answer near the program's city, so the reply comes as "town, state". */

@@ -49,11 +49,12 @@ language sql stable set search_path = public as $$
               else to_char(p_from, 'FMDDth Mon') || ' to ' || to_char(p_to, 'FMDDth Mon YYYY') end
 $$;
 
--- The program of a batch that is open to everyone: those have MSME in the title. An event like "IB CHN GAC", a training held for one
--- company, has no payment page and must not become Chennai's next batch. (batch_countdown.title_match has the same rule.)
+-- The program of a batch that is open to everyone: those have MSME (or GJSCI, the other certificate) in the title. An event like
+-- "IB CHN GAC", a training held for one company, has no payment page and must not become Chennai's next batch.
+-- (batch_countdown.title_match asks for MSME too; the app has the same rule in tbOpen(), the sender in nextBatch().)
 create or replace function public.batch_program(p_title text) returns uuid
 language sql stable set search_path = public as $$
-  select case when p_title ~* '\mMSME\M' then public.batch_campaign(p_title) end
+  select case when p_title ~* '\m(MSME|GJSCI)\M' then public.batch_campaign(p_title) end
 $$;
 
 -- The batch people can still join (a batch that starts today is too late: MSME closes the payment page that morning)
