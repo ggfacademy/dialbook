@@ -2442,6 +2442,10 @@ button.fl-n:focus-visible{outline:2px solid var(--l-fg);outline-offset:2px}
 /* Soft look: the whole menu fits on the screen, also with the Automations page in it */
 @media (min-width:761px){html[data-look="soft"] .side{gap:0;padding-top:14px;padding-bottom:12px}html[data-look="soft"] .side .nav-btn{padding-top:clamp(2px,calc((100vh - 640px)/36),9px);padding-bottom:clamp(2px,calc((100vh - 640px)/36),9px)}
   html[data-look="soft"] .side .nav-group{padding-top:clamp(4px,calc((100vh - 640px)/28),14px);padding-bottom:clamp(2px,calc((100vh - 640px)/60),6px)}html[data-look="soft"] .side-foot{padding-top:8px;gap:3px}html[data-look="soft"] .side-foot .btn{min-height:0;padding-top:5px;padding-bottom:5px}html[data-look="soft"] .brand{padding-bottom:4px}}
+/* Team: the Edit button stays in view when the table is wider than the screen */
+.tm-t td:last-child{position:sticky;right:0;z-index:1;background:var(--l-surface,var(--surface));box-shadow:-10px 0 10px -10px rgba(20,22,26,.22)}
+.tm-t thead th:last-child{position:sticky;right:0;z-index:2}
+html[data-look="soft"] .tm-t td:last-child{background:var(--g-solid,var(--l-surface))}
 </style>
 <link rel="icon" type="image/png" href="media/ggf-emblem-64.png">
 <link rel="apple-touch-icon" href="media/ggf-emblem-180.png">
