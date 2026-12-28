@@ -714,7 +714,7 @@ async function awayReply(b: Obj): Promise<Obj> {
   if (live) return { skipped: "team is replying" };
   let program = "";
   if (lead.campaign_id) { const { data: c } = await admin.from("campaigns").select("name").eq("id", lead.campaign_id).maybeSingle(); program = c?.name || ""; }
-  const text = fillLeadVars(String(a.text), { first_name: String(lead.name || "").split(" ")[0] || "there", name: lead.name || "", city: lead.city || "", program, course: program, company: cfg.company || "", phone: lead.phone || "" }).trim();
+  const text = fillLeadVars(String(a.text), { first_name: firstNameOf(lead.name) || "there", name: lead.name || "", city: lead.city || "", program, course: program, company: cfg.company || "", phone: lead.phone || "" }).trim();
   const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", acc.id).maybeSingle();
   const r = await deliver(acc, s?.data || {}, lead, { text, params: [], senderId: null, note: "Away message" });
   return { sent: !r.error, why, error: r.error || null };
@@ -764,7 +764,7 @@ async function askProgram(b: Obj): Promise<Obj> {
   if (!claim) return { skipped: "could not save the question" };
   const { data: first } = await admin.from("activities").select("id").eq("lead_id", lead.id).not("data->ask_program", "is", null).order("created_at").order("id").limit(1);
   if (first?.[0]?.id !== claim.id) { await admin.from("activities").delete().eq("id", claim.id); return { skipped: "already asked" }; }
-  const text = askProgramText(String(lead.name || "").split(" ")[0].replace(/[^\p{L}\p{M}.'-]/gu, ""), opts);
+  const text = askProgramText(firstNameOf(lead.name), opts);
   const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", acc.id).maybeSingle();
   const r = await deliver(acc, s?.data || {}, lead, { text, params: [], senderId: null, note: "Asked on WhatsApp which city's training they want (automatic)" });
   if (r.error) { await admin.from("activities").delete().eq("id", claim.id); return { sent: false, error: r.error }; }
@@ -819,13 +819,16 @@ export function placeText(o: Obj): string {
   if (o.screen) return [...(o.thank ? [`Thank you${o.first ? " " + o.first : ""} 🙏`] : []), "One more question: where do you live?", eg].join("\n");
   return [`${o.first ? `Hi ${o.first}, may` : "May"} we know where you live? 🙏`, eg].join("\n");
 }
-/** First name for a greeting, or "" for a placeholder name ("WhatsApp 1234"). */
+/** First name for a greeting, or "" when there is no real name ("WhatsApp 1234", "New caller 1234", "Unnamed", ".", an email
+ *  address, a saying such as "I love my family", a company). web/app.js has the same rule (firstName). */
+const NO_NAME = /^(whatsapp|new caller|unnamed|unknown|no name|hi|hello|ok|yes|no)[\s\d]*$|\S@\S|\b(my|is|am|the|love|life|family|army|number|rules?|work|namah|business|group|marketing|school|college|estate|jewel\w*|gold|limited|ltd|pvt|enterprises?|traders?|company|computers?|engineering|management|stores?|shop|fashions?|finance|bank|services|solutions|academy|institute)\b/i;
 export function firstNameOf(name: string): string {
-  const nm = String(name || "").trim();
-  if (/^(whatsapp|new caller)\s+\d+$/i.test(nm)) return "";
-  // "Kesavan.c" → Kesavan, "S Kumar" → Kumar: the first part that isn't an initial
-  const parts = nm.split(/[\s.]+/).map((w) => w.replace(/[^\p{L}\p{M}'-]/gu, "")).filter(Boolean);
-  return parts.find((w) => w.length >= 3) || parts[0] || "";
+  const nm = String(name || "").normalize("NFKC").trim();
+  if (NO_NAME.test(nm)) return "";
+  // "Kesavan.c" → Kesavan, "S Kumar" → Kumar, "Dr. A Rao" → Rao, "ramesh0074" → ramesh: the first part that isn't an initial or a title
+  const parts = nm.split(/[\s.]+/).map((w) => w.replace(/(\p{L})\d.*$/u, "$1").replace(/[^\p{L}\p{M}\u200c\u200d'-]|[\ufe00-\ufe0f]/gu, "").replace(/^\P{L}+|['\u200c\u200d-]+$/gu, ""))
+    .filter((w) => w.length > 1 && !/^(dr|mr|mrs|ms|miss|prof|adv|advocate|er|ca|smt)$/i.test(w));
+  return parts.find((w) => w.length > 2) || parts[0] || "";
 }
 export function screenText(step: string, o: Obj): string {
   const hi = `Thank you${o.first ? " " + o.first : ""} 🙏`;
@@ -1201,10 +1204,9 @@ async function runNurture(): Promise<Obj> {
         : await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "in").gt("created_at", new Date(Date.now() - 23 * 3600e3).toISOString());
       if (!count) videoNote = ` 🎥 Full training video: ${video}`;
     }
-    const vars = { video, video_note: videoNote, first_name: String(lead.name || "").split(" ")[0] || "there", name: lead.name || "", city: lead.city || "", program,
+    const vars = { video, video_note: videoNote, first_name: firstNameOf(lead.name) || "there", name: lead.name || "", city: lead.city || "", program,
       course: det.course || program, fee: line(det.fee), duration: line(det.duration), timing: line(det.timing), dates: line(det.dates), venue: line(det.venue), certificate: line(det.cert), payment: line(det.payment),
       company: cfg.company || "", agent: names[lead.assigned_to] || "", phone: lead.phone || "", address: line(seq.address || det.venue) };  // template values may not contain line breaks
-    if (inChat) vars.first_name = firstNameOf(lead.name) || "there";   // chats often carry a profile name such as "." or "WhatsApp 4321"
     const params = String(step.params ?? "").split("|").map((x) => fillLeadVars(x.trim(), vars)).slice(0, Number(tpl.params) || 0);
     while (params.length < (Number(tpl.params) || 0)) params.push("");
     // After a failed try: again an hour later, three times at most. `put` gives the person back, unless the team stopped them meanwhile

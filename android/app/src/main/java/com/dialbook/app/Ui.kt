@@ -30,6 +30,20 @@ import kotlinx.coroutines.withContext
 /** The full CRM website. */
 const val WEB_URL = "https://dialpro.globalgoldfoundation.com/"
 
+/** First name for a greeting, "" when there is no real name ("New caller 1234", "Unnamed", ".", an email address, a company).
+ *  The same rule as firstName in web/app.js and firstNameOf in the WhatsApp function. */
+private val NO_NAME = Regex("^(whatsapp|new caller|unnamed|unknown|no name|hi|hello|ok|yes|no)[\\s\\d]*$|\\S@\\S|\\b(my|is|am|the|love|life|family|army|number|rules?|work|namah|business|group|marketing|school|college|estate|jewel\\w*|gold|limited|ltd|pvt|enterprises?|traders?|company|computers?|engineering|management|stores?|shop|fashions?|finance|bank|services|solutions|academy|institute)\\b", RegexOption.IGNORE_CASE)
+fun firstName(name: String): String {
+    val nm = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKC).trim()
+    if (NO_NAME.containsMatchIn(nm)) return ""
+    val title = Regex("(dr|mr|mrs|ms|miss|prof|adv|advocate|er|ca|smt)", RegexOption.IGNORE_CASE)
+    val parts = nm.split(Regex("[\\s.]+")).map { w ->
+        w.replace(Regex("(\\p{L})\\d.*"), "$1").replace(Regex("[^\\p{L}\\p{M}\u200c\u200d'-]|[\ufe00-\ufe0f]"), "")
+            .replace(Regex("^\\P{L}+|['\u200c\u200d-]+$"), "")
+    }.filter { it.length > 1 && !title.matches(it) }
+    return parts.firstOrNull { it.length > 2 } ?: parts.firstOrNull() ?: ""
+}
+
 /** Set after the first update check, so the app asks at most once per start. */
 private var updateChecked = false
 
@@ -398,8 +412,8 @@ open class BaseActivity : Activity() {
     fun sendCertificate(name: String, phone: String, course: String, certBy: String, specimen: String) {
         val links = specimen.split(Regex("[\\s,]+")).filter { it.isNotBlank() }.map { if (it.startsWith("http")) it else WEB_URL + it.trimStart('/') }
         if (links.isEmpty()) { toast("No certificate sample for this course yet. Ask your manager to add it."); return }
-        val first = name.trim().split(" ").firstOrNull() ?: ""
-        openWhatsApp(phone, "Hello $first, here is a specimen (sample) of the certificate you receive after completing the ${course.ifEmpty { "our" }} course" +
+        val first = firstName(name).let { if (it.isEmpty()) "" else " $it" }
+        openWhatsApp(phone, "Hello$first, here is a specimen (sample) of the certificate you receive after completing the ${course.ifEmpty { "our" }} course" +
             (if (certBy.isNotEmpty()) ", issued by $certBy" else "") + ":\n" + links.joinToString("\n"))
     }
 
@@ -407,7 +421,7 @@ open class BaseActivity : Activity() {
         val gj = form == "gjsci"
         val url = WEB_URL + "forms/" + (if (gj) "gjsci" else "msme") + "-application.html?n=" + Uri.encode(name) + "&p=" + Uri.encode(phone) +
             (if (course.isNotEmpty()) "&k=" + Uri.encode(course) else "")
-        val first = name.trim().split(" ").firstOrNull() ?: ""
-        openWhatsApp(phone, "Hello $first, here is the ${if (gj) "GJSCI" else "MSME"} application form for the ${course.ifEmpty { "Gold Appraisal" }} course. Please fill it on your phone, tap \"Print / Save as PDF\", sign the printed ${if (gj) "pages and bring them" else "form and bring it"} on the first day of class with your photo, Aadhaar xerox and qualification certificate xerox:\n$url")
+        val first = firstName(name).let { if (it.isEmpty()) "" else " $it" }
+        openWhatsApp(phone, "Hello$first, here is the ${if (gj) "GJSCI" else "MSME"} application form for the ${course.ifEmpty { "Gold Appraisal" }} course. Please fill it on your phone, tap \"Print / Save as PDF\", sign the printed ${if (gj) "pages and bring them" else "form and bring it"} on the first day of class with your photo, Aadhaar xerox and qualification certificate xerox:\n$url")
     }
 }
