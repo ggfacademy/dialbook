@@ -5,7 +5,8 @@
 --   2. puts the picture on the program's payment WhatsApp message: the sequence set for the program's "negotiation"
 --      (Payment) stage in Settings → Auto messages (settings.data.autoMsg.campStages[<campaign id>].negotiation), on
 --      every step whose template has an image header.
--- Applied 24 Dec 2026.
+-- Never run in the live database. Since 29 Dec 2026 supabase/batch-files.sql takes its place: a code belongs to a batch, not to a
+-- program. Do not run this file any more.
 
 create or replace function public.set_program_payment(p_campaign uuid, p_link text, p_qr text)
 returns jsonb language plpgsql security definer set search_path = public as $$

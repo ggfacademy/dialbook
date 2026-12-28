@@ -14,6 +14,7 @@
 alter table public.ai_calls add column if not exists auto boolean not null default false;
 
 -- 1. A tap makes the lead Hot and alerts its telecaller
+-- (batch-files.sql corrects one of its notes: run that file again after this one)
 create or replace function public.wa_reply_auto() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare a text; l public.leads; note text; ai jsonb; snd uuid; mins int; ai_on boolean; wait text;

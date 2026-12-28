@@ -17,6 +17,7 @@
 -- ---------------------------------------------------------------------
 -- Dates, venue and poster of the next batch, into the program and its first welcome message (hourly)
 -- ---------------------------------------------------------------------
+-- (batch-files.sql replaces this function: run that file again after this one)
 create or replace function public.program_sync() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare r record; b public.training_batches; c public.campaigns; d text; v text; poster text; tpl uuid; p text; out jsonb := '[]'::jsonb;

@@ -129,6 +129,7 @@ end $$;
 do $$ begin
   if to_regclass('public.nurture_sequences') is not null then
     execute $f$
+    -- (batch-files.sql replaces this function: run that file again after this one)
     create or replace function public.nurture_auto_enroll() returns trigger
     language plpgsql security definer set search_path = public as $b$
     declare best uuid; cur public.nurture_enrollments;

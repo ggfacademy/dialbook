@@ -48,6 +48,7 @@ drop function if exists public.batch_announce_pick(uuid, boolean, timestamptz, t
 drop function if exists public.batch_announce_preview(text, uuid, boolean, timestamptz, timestamptz, uuid, text, text, text, boolean, boolean);
 drop function if exists public.batch_announce_send(text, uuid, text, text, boolean, timestamptz, timestamptz, uuid, text, text, text, int, int, boolean, boolean);
 -- p_again (a reminder): people who already got this announcement get it again (with the latest wording and picture)
+-- (batch-files.sql replaces this function: run that file again after this one)
 create or replace function public.batch_announce_pick(p_seq uuid, p_contacts boolean, p_from timestamptz, p_to timestamptz,
   p_campaign uuid, p_language text, p_city text, p_tag text, p_lost boolean default false, p_again boolean default false,
   p_busy boolean default false)
