@@ -277,7 +277,7 @@ async function tbLoad(max=30*60e3){if(S.tb&&S.tbAt&&now()-S.tbAt<max)return S.tb
 const tbFresh=()=>Promise.race([tbLoad(0).catch(()=>{}),new Promise(r=>setTimeout(r,4000))]);   // for a window that sends something: the list as it is now, but never more than 4 seconds of waiting
 // batches that haven't started yet: the lead's own program, or for "venue too far" the same course in the other cities that teach in its language
 function lostOffers(l,reason){const c=camp(l?.campaign_id);if(!c)return [];const t0=sod(now()),far=/far|venue|distance|travel|location/i.test(reason||''),k=campKind(c);
-  return (S.tb||[]).filter(x=>tbDay(x.starts)>t0).map(x=>({...x,i:tbInfo(x)})).filter(x=>far?x.i.kind===k&&!!x.i.camp&&x.i.camp.id!==c.id&&(!c.language||!x.i.camp.language||x.i.camp.language===c.language):x.i.camp?.id===c.id).slice(0,far?4:3)}
+  return (S.tb||[]).filter(x=>tbDay(x.starts)>t0&&tbOpen(x)).map(x=>({...x,i:tbInfo(x)})).filter(x=>far?x.i.kind===k&&!!x.i.camp&&x.i.camp.id!==c.id&&(!c.language||!x.i.camp.language||x.i.camp.language===c.language):x.i.camp?.id===c.id).slice(0,far?4:3)}
 const tbList=bs=>bs.map(x=>`<b>${esc(tbFmt(x.starts,x.ends))}</b>`).join(', ');
 function askLost(n,l){return new Promise(async res=>{if(S.lostRes)S.lostRes(null);S.lostRes=res;S.lostCtx={n,l:n===1&&l?l:null};
   if(S.lostCtx.l?.campaign_id)await tbLoad().catch(()=>{});if(S.lostRes===res)lostReasonStep()})}
@@ -911,6 +911,7 @@ async function tbAnnModal(uid){await tbFresh();const x=(S.tb||[]).find(b=>b.uid=
   const pre=i.kind==='gaa'?'gaa_':'gac_',nb=t=>/new_batch|batch_announce/i.test(t.name)&&t.name.toLowerCase().startsWith(pre)&&t.header_type==='image';
   // Solar: its own announcement with the batch poster (spiinfomsg: dates, venue, name)
   const pick=(i.kind==='spi'&&(tpls.find(t=>t.name==='spiinfomsg')||tpls.find(t=>/^spi/i.test(t.name)&&t.header_type==='image')))||tpls.find(t=>nb(t)&&t.language===code)||tpls.find(t=>nb(t)&&t.language==='en')||tpls.find(t=>t.name===(i.kind==='gaa'?'gaa_seat':'gac_seats')&&t.language==='en')||tpls[0];
+  if(S.view!=='training'||$('#md').innerHTML)return;   // slow line: they have opened something else meanwhile
   S.ann={uid,x,i,venue:String(x.location||(i.camp&&cDet(i.camp).venue)||'').replace(/\s*\n\s*/g,', ').replace(/,\s*,/g,','),dates:tbFmt(x.starts,x.ends)};
   modal(`<h2>Announce or remind on WhatsApp</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(S.ann.dates)}. Sent on WhatsApp through Interakt to the contact list (old data) and, if you choose, the leads of a period, in daily batches between ${esc(S.cfg.nurture?.startHour??9)}:00 and ${esc(S.cfg.nurture?.endHour??20)}:00. Each number gets it once, unless you tick “This is a reminder”. Anyone who replies comes into the Pipeline for a call. Only admins and managers can send this.</p>
   <div id="annForm"><label class="field"><span>WhatsApp template</span><select class="input" id="annTpl">${tpls.map(t=>opt(t.id,`${t.name} (${TPL_LANG[t.language]||t.language})`,pick.id)).join('')}</select></label>
@@ -1013,7 +1014,7 @@ document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act,v=t.dataset.v;
   if(a!=='tbAnn'&&a!=='tbIk'&&a!=='ikGo'&&!a.startsWith('ann'))return;
   const missing=er=>/batch_announce/.test(er?.message||'')?{message:'Run supabase/batch-announce.sql in Supabase first.'}:er;
-  if(a==='tbAnn'){t.disabled=true;return tbAnnModal(v).catch(er=>fail(er)).finally(()=>{t.disabled=false})}
+  if(a==='tbAnn'){t.disabled=true;setTimeout(()=>{t.disabled=false},8000);return tbAnnModal(v).catch(er=>fail(er)).finally(()=>{t.disabled=false})}
   if(a==='annRetry')return annRetryModal(v);
   if(a==='tbIk')return tbIkModal(v).catch(er=>fail(er));
   if(a==='ikGo')return ikDownload();
@@ -1072,7 +1073,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbDes]
       const {error}=await sb.storage.from('wa-media').upload(path,f,{contentType:f.type,upsert:false});if(error)throw error;
       await rpc('training_batch_design',{p_uid:uid,p_kind:k,p_url:sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl});
       const b=(S.tb||[]).find(x=>x.uid===uid),nx=b&&tbOf(tbInfo(b).camp?.id)[0];
-      toast(k!=='poster'?'Saved':nx&&nx.uid===uid?'Poster saved. New enquiries get it in their first WhatsApp message, and so do announcements of this batch that are still going out.':'Poster saved.'+(b&&tbDay(b.starts)>sod(now())?' New enquiries get it when the batch before this one has started.':''));
+      toast(k!=='poster'?'Saved':nx&&nx.uid===uid?'Poster saved. New enquiries get it in their first WhatsApp message, and so do announcements of this batch that are still going out.':'Poster saved.'+(b&&tbOpen(b)&&tbDay(b.starts)>sod(now())?' New enquiries get it when the batch before this one has started.':''));
       await again()}
     catch(er){fail(er);t.disabled=false;t.innerHTML=was}};
   inp.click()});
@@ -1489,7 +1490,7 @@ async function qrModal(id,uid){
   ${b?`<label class="field" style="margin-top:12px"><span>Batch</span><select class="input" id="qrBatch">${bs.map(x=>opt(x.uid,`${tbFmt(x.starts,x.ends)} · ${desUrl(x,'pay')?'code added':'no code yet'}`,b.uid)).join('')}</select></label>`:''}
   <form id="qrForm" class="row" style="gap:8px;margin-top:12px;align-items:flex-end;flex-wrap:wrap"><label class="field" style="flex:1;min-width:240px"><span>Payment link</span><input class="input mono" id="qrLink" value="${esc(qrCur(id).link)}" placeholder="https://…" autocomplete="off"></label><button class="btn primary" type="submit">${ic('qr')}Make QR code</button></form>
   <div id="qrOut" style="margin-top:16px"></div><p class="small muted" id="qrSeq" style="margin-top:14px"></p>`);
-  if(b)$('#qrBatch').onchange=e=>qrModal(id,e.target.value).catch(fail);
+  if(b)$('#qrBatch').onchange=e=>{S.qr=null;$('#qrOut').innerHTML='';qrModal(id,e.target.value).catch(fail)};   // a code made for the batch before must not be saved on this one
   $('#qrForm').onsubmit=e=>{e.preventDefault();const v=($('#qrLink').value||'').trim(),k=qrCur(id);
     if(!/^(https?:\/\/|upi:)\S+$/i.test(v)){toast('Paste the full payment link, starting with https://');return}qrShow(id,v,v===k.link&&!!k.qr&&!desOld(k.b,'pay'))};
   {const k=qrCur(id);qrShow(id,k.link,!!(k.link&&k.qr)&&!desOld(k.b,'pay'))}
@@ -3626,7 +3627,7 @@ function auMore(id){
     case'city':{const ps=progList().filter(x=>!isOthersCamp(x)).slice().sort((x,y)=>x.name.localeCompare(y.name)).map((x,i)=>{const ct=(x.name.split(/\s[-–]\s/).pop()||x.name).trim();
         return `${i+1}. ${ct} – ${/solar/i.test(x.name)?'Solar Power Installation':/audit/i.test(x.name)?'Gold Audit & Appraisal':'Gold Appraisal'}${(x.language||(/mumbai/i.test(ct)?'Hindi':''))?` (${x.language||'Hindi'})`:''}`});
       return {how:'Asked once, and not while someone on the team is replying in that chat. The list is your active programs in Campaigns.',html:`<h3>The message</h3>${auBub(`Hi Priya, thank you for your interest in our training 🙏\nWhich city's training would you like to join? Please reply with the number:\n\n${ps.join('\n')}`)}${AU_FIXED}`}}
-    case'screen':{const p=auProgs().find(x=>cDet(x).dates)||auProgs()[0],d=cDet(p),ct=p?String(p.name).split(/\s[-–]\s/).pop():'Chennai',b=(S.tb||[]).find(x=>tbInfo(x).camp?.id===p?.id&&x.starts>toDateInput(now()));
+    case'screen':{const p=auProgs().find(x=>cDet(x).dates)||auProgs()[0],d=cDet(p),ct=p?String(p.name).split(/\s[-–]\s/).pop():'Chennai',b=tbOf(p?.id)[0];
       return {how:'One question at a time. Any No makes the lead Cold, anything else Warm. After a No to the dates, the fee is not asked. Last, Dialpro asks where they live, if the State is empty, and says thank you. The dates come from the Training calendar and the fee from Campaigns.',
         html:`<h3>The two questions</h3>${auBub(`Thank you Priya 🙏\nThe next ${ct} batch is on ${b?tbFmt(b.starts,b.ends||b.starts):d.dates||'6–9 Jan 2027'}.\nCan you attend these dates? Please reply with the number:\n\n1. Yes\n2. I'll join the next batch\n3. No`)}${auBub(`The course fee is ${String(d.fee||'Rs. 15,000').replace(/\s*\n\s*/g,', ')}.\nIs the fee OK for you? Please reply with the number:\n\n1. Yes\n2. I'd like to discuss it\n3. No`)}${AU_FIXED}`}}
     case'place':return {how:'Asked once, about 40 seconds after their message, so it comes after the assistant’s answer. In chats that were asked “Which city?”, it is the last question instead. The reply fills City and State. A reply that is not a place is left for the team.',html:`<h3>The message</h3>${auBub('Hi Priya, may we know where you live? 🙏\nPlease reply with your town or city and state, for example: *Madurai, Tamil Nadu*')}${AU_FIXED}`};

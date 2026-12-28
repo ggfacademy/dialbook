@@ -351,6 +351,7 @@ For every new batch, an admin or manager does this once:
 
 What Dialpro does with them:
 - **Poster:** in the first WhatsApp message to new enquiries, in the chat with people who write first, and in announcements of the batch.
+  Who gets it with the welcome messages does not get the waiting announcement of the same batch as well.
   Without a poster the pamphlet goes out, and without both the course's sample certificate, never the poster of an earlier batch.
 - **Pamphlet 1:** in the Tamil message of the next day (Chennai and Trichy). All designs can be picked in a chat under **File** and **Template**.
 - **Payment code:** in every payment message. Without a code the message waits, the other messages go on, and everyone who waited gets it
@@ -364,8 +365,15 @@ then redeploy the `whatsapp` function.
 
 Going back to an older `whatsapp` function (before `batch-files.sql`): it knows nothing about batches and sends the picture saved in each
 payment message, which can be the closed page of an earlier batch, also to people who are waiting for a code. So first switch off the
-"Payment - …" flows of the programs that have no code now (`update nurture_sequences set active = false where name = 'Payment - MUM';`),
-and switch them on again as soon as the newer function is back.
+payment messages of the programs that have no code now. This does it and shows their names:
+
+```sql
+update nurture_sequences q set active = false from settings s, jsonb_each(s.data->'autoMsg'->'campStages') c
+ where s.id = 1 and q.active and q.id::text = c.value->>'negotiation' and coalesce((program_payment(c.key::uuid)->>'missing')::boolean, false)
+returning q.name;
+```
+
+Switch them on again (**Automations → Single messages**) as soon as the newer function is back, or people who ask to pay get nothing.
 
 ## Backups (daily, to Dropbox)
 

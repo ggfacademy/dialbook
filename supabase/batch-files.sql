@@ -341,14 +341,14 @@ begin
   -- the event is gone, or its title now names another course: put its files aside ... (a title that named no course before,
   -- "MSME GAC CHNN", was a typo: the files stay with the event when it is corrected)
   insert into public.training_batch_files(course, starts, poster_url, designs)
-    select distinct on (1, 2) coalesce(public.batch_campaign(b.title)::text, b.title), b.starts, coalesce(b.poster_url, ''), b.designs
+    select distinct on (1, 2) coalesce(public.batch_program(b.title)::text, b.title), b.starts, coalesce(b.poster_url, ''), b.designs
       from public.training_batches b left join tmp_tb x on x.uid = b.uid
      where b.ends >= current_date - 90 and (b.designs <> '{}'::jsonb or coalesce(b.poster_url, '') <> '')
-       and (x.uid is null or public.batch_campaign(b.title) <> coalesce(public.batch_campaign(x.title), '00000000-0000-0000-0000-000000000000'))
+       and (x.uid is null or public.batch_program(b.title) <> coalesce(public.batch_program(x.title), '00000000-0000-0000-0000-000000000000'))
      order by 1, 2, coalesce(b.designs->>'pay_qr', '') = '', b.uid
   on conflict (course, starts) do update set poster_url = excluded.poster_url, designs = excluded.designs, kept_at = now();
   update public.training_batches b set poster_url = '', designs = '{}'::jsonb
-    from tmp_tb x where x.uid = b.uid and public.batch_campaign(b.title) <> coalesce(public.batch_campaign(x.title), '00000000-0000-0000-0000-000000000000');
+    from tmp_tb x where x.uid = b.uid and public.batch_program(b.title) <> coalesce(public.batch_program(x.title), '00000000-0000-0000-0000-000000000000');
   insert into public.training_batches(uid, title, starts, ends, location, notes, updated_at)
     select uid, title, starts, ends, location, notes, now() from tmp_tb
   on conflict (uid) do update set title = excluded.title, starts = excluded.starts, ends = excluded.ends,
@@ -358,9 +358,9 @@ begin
   -- ... and give them to the batch of that course and day, now or in a later sync
   update public.training_batches t set poster_url = coalesce(nullif(t.poster_url, ''), f.poster_url), designs = f.designs || t.designs
     from public.training_batch_files f
-   where f.starts = t.starts and f.course = coalesce(public.batch_campaign(t.title)::text, t.title) and f.kept_at > now() - interval '14 days';
+   where f.starts = t.starts and f.course = coalesce(public.batch_program(t.title)::text, t.title) and f.kept_at > now() - interval '14 days';
   delete from public.training_batch_files f where f.kept_at <= now() - interval '14 days'
-     or exists (select 1 from public.training_batches t where t.starts = f.starts and coalesce(public.batch_campaign(t.title)::text, t.title) = f.course);
+     or exists (select 1 from public.training_batches t where t.starts = f.starts and coalesce(public.batch_program(t.title)::text, t.title) = f.course);
   update public.training_cal_config set last_sync = now(), last_error = null, request_id = null where id = 1;
   return jsonb_build_object('ok', true, 'batches', n);
 end $$;
@@ -370,7 +370,8 @@ end $$;
 -- ---------------------------------------------------------------------
 -- New leads and changed leads get the flow that fits best (replaces the one in contacts.sql). Only a welcome flow makes room for a
 -- better one: a payment message that waits, an announcement or another single message stays when a town or a language is filled in.
--- With another program the old program's payment message, if it has not gone out, is replaced by the new program's.
+-- With another program the old program's payment message, if it has not gone out, is replaced by the new program's. A program without
+-- a payment message ("Others", or "No message" on the Automations page) replaces nothing.
 create or replace function public.nurture_auto_enroll() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare best uuid; cur public.nurture_enrollments; pay jsonb; owed boolean := false;
@@ -380,11 +381,11 @@ begin
      and new.language is not distinct from old.language and new.city is not distinct from old.city then return new; end if;
   if tg_op = 'UPDATE' and new.campaign_id is distinct from old.campaign_id then
     select case when jsonb_typeof(data->'autoMsg'->'campStages') = 'object' then data->'autoMsg'->'campStages' end into pay from public.settings where id = 1;
-    if pay->(new.campaign_id::text)->>'negotiation' is not null then   -- without a program, or in one without a payment message ("Others"), the lead keeps the place
+    if pay->(new.campaign_id::text)->>'negotiation' <> '' then   -- without a program, or in one without a payment message, the lead keeps the place
       update public.nurture_enrollments e set status = 'stopped', stop_reason = 'Now in another program', last_error = null
        where e.lead_id = new.id and e.status = 'active' and e.step = 0
          and (e.sequence_id::text = pay->(old.campaign_id::text)->>'negotiation'
-              or (pay->(old.campaign_id::text)->>'negotiation' is null and e.last_error = 'Waiting for the payment code'
+              or (coalesce(pay->(old.campaign_id::text)->>'negotiation', '') = ''
                   and exists (select 1 from jsonb_each(pay) x where x.value->>'negotiation' = e.sequence_id::text)))
          and e.sequence_id::text is distinct from pay->(new.campaign_id::text)->>'negotiation';
       owed := found or exists (select 1 from public.nurture_enrollments e where e.lead_id = new.id and e.status = 'stopped' and e.stop_reason = 'Now in another program'
@@ -403,9 +404,11 @@ begin
       select s.id, new.id, public.nurture_first_at(s) from public.nurture_sequences s where s.id = best
       on conflict (sequence_id, lead_id) do nothing;
       if found then
-        if new.stage <> 'negotiation' then owed := false; end if;   -- the new welcome flow brings its own payment message. Who asked to pay gets the code at once
-        -- ... and the poster, so an announcement of the same batch that has not gone out yet would be the same message again
-        update public.nurture_enrollments e set status = 'stopped', stop_reason = 'Gets the welcome messages of this batch', last_error = null
+        -- the welcome messages of the new program bring its payment message. Who asked to pay gets the code at once
+        if new.stage <> 'negotiation' and exists (select 1 from public.nurture_sequences s where s.id = best and s.campaign_id = new.campaign_id) then owed := false; end if;
+        -- They start with the poster of the next batch. An announcement of that batch waits behind it: announce_covered() stops it
+        -- when the poster goes out, and it goes out itself if they get no poster (messages off, blocked, they wrote first)
+        update public.nurture_enrollments e set next_at = greatest(e.next_at, now() + interval '2 hours')
           from public.batch_announcements a, public.batch_next(new.campaign_id) b
          where e.lead_id = new.id and e.status = 'active' and e.last_sent_at is null and e.sequence_id = a.sequence_id and a.batch_uid = b.uid;
       end if;
@@ -416,6 +419,20 @@ begin
   end if;
   return new;
 end $$;
+
+-- The poster of a batch has gone out with the welcome messages: the same poster as an announcement would be a second time
+create or replace function public.announce_covered() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.nurture_enrollments e set status = 'stopped', stop_reason = 'Got the poster with the welcome messages', last_error = null
+    from public.nurture_sequences w, public.leads l, public.batch_next(l.campaign_id) b, public.batch_announcements a
+   where w.id = new.sequence_id and w.auto_enroll and l.id = new.lead_id and a.batch_uid = b.uid and a.template_id::text = w.steps->0->>'template_id'
+     and e.lead_id = new.lead_id and e.sequence_id = a.sequence_id and e.status = 'active' and e.last_sent_at is null;
+  return new;
+exception when others then raise warning 'announce_covered: %', sqlerrm; return new;   -- never in the way of sending
+end $$;
+create or replace trigger announce_covered after update of last_sent_at on public.nurture_enrollments for each row
+  when (old.step = 0 and old.last_sent_at is null and new.last_sent_at is not null) execute function public.announce_covered();
 
 -- "Add existing leads" of a flow (replaces the one in nurture-language.sql)
 create or replace function public.nurture_enroll_existing(p_seq uuid, p_days int default 30) returns int
@@ -497,6 +514,7 @@ revoke execute on function public.batch_program(text) from anon, authenticated, 
 revoke execute on function public.batch_next(uuid) from anon, authenticated, public;
 revoke execute on function public.program_payment(uuid) from anon, authenticated, public;
 revoke execute on function public.payment_queue(uuid, uuid) from anon, authenticated, public;
+revoke execute on function public.announce_covered() from anon, authenticated, public;
 revoke execute on function public.payment_when_ready(uuid, int, timestamptz) from anon, authenticated, public;
 revoke execute on function public.payment_release(uuid) from anon, authenticated, public;
 revoke execute on function public.pay_link_key(text) from anon, authenticated, public;
