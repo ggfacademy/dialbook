@@ -478,7 +478,7 @@ grant execute on function public.lead_place_answer(uuid, text) to service_role;
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- More places (29 Dec 2026): suburbs of Mumbai, towns around Mysuru, new districts, big cities elsewhere, and names in their own script.
--- Left out on purpose: names that people also carry (Srinivasa…, Jhansi, Karna(l), Nadia(d)) and banks (Baroda).
+-- Left out on purpose: names that people also carry (Srinivasa…, Jhansi, Karna(l), Nadia(d)), banks (Baroda) and names of several places.
 -- ---------------------------------------------------------------------------------------------------------------
 insert into public.city_states(name, state)
 select btrim(n), v.state from (values
@@ -491,20 +491,20 @@ select btrim(n), v.state from (values
     ('Maharashtra', 'परभणी,पालघर,पुणे,भिवंडी,मुंबई,मुम्बई,यवतमाळ,रत्नागिरी,रायगड,लातूर,वर्धा,सांगली,सातारा,सोलापुर,सोलापूर'),
     ('Karnataka', 'ankola,banashankari,bannerghatta,bannur,bantwal,basavanagudi,beltangady,belthangady,bglr,bhatkal,blore,bommanahalli,btm layout,chamarajnagar,chamrajnagar,chikodi,coorg,dakshina kannada'),
     ('Karnataka', 'dandeli,dharwar,electronic city,gonikoppal,h d kote,hd kote,hdkote,honnavar,hosanagara,hsr layout,indiranagar,j p nagar,jayanagar,jp nagar,k r nagar,k r pet,k r puram,karkala,kengeri,kodagu'),
-    ('Karnataka', 'kolar gold fields,kollegal,kollegala,koramangala,kr puram,krishnarajpet,kundapur,kundapura,kushalnagar,kushalnagara,malleshwaram,malleswaram,manipal,marathahalli,moodbidri,mudbidri'),
-    ('Karnataka', 'nanjanagudu,nanjangudu,nipani,r t nagar,rajajinagar,ranibennur,rt nagar,sarjapur,shrirangapattana,somwarpet,srirangapattana,t narsipur,t narsipura,thirthahalli,uttara kannada,vijayanagara'),
-    ('Karnataka', 'virajpet,whitefield,yelahanka,yelandur,बेंगलुरु,बैंगलोर,பெங்களூரு,பெங்களூர்,ಉಡುಪಿ,ಕಲಬುರಗಿ,ಕಾರವಾರ,ಕೊಡಗು,ಕೊಪ್ಪಳ,ಕೋಲಾರ,ಚಾಮರಾಜನಗರ,ಚಿಕ್ಕಬಳ್ಳಾಪುರ,ಚಿಕ್ಕಮಗಳೂರು,ಚಿತ್ರದುರ್ಗ,ತುಮಕೂರು,ದಾವಣಗೆರೆ,ಧಾರವಾಡ'),
-    ('Karnataka', 'ನಂಜನಗೂಡು,ಬಳ್ಳಾರಿ,ಬಾಗಲಕೋಟೆ,ಬೀದರ್,ಬೆಳಗಾವಿ,ಮಂಗಳೂರು,ಮಡಿಕೇರಿ,ಯಾದಗಿರಿ,ರಾಮನಗರ,ರಾಯಚೂರು,ವಿಜಯಪುರ,ಶಿವಮೊಗ್ಗ,ಹಾವೇರಿ,ಹುಣಸೂರು,ಹುಬ್ಬಳ್ಳಿ'),
-    ('Tamil Nadu', 'alanganallur,aminjikarai,choolaimedu,colachel,courtallam,courtrallam,gandarvakottai,jayamkondam,jeyankondam,karambakudi,kilpauk,kovilambakkam,kulasekaram,kutralam,mugappair,pandalur'),
-    ('Tamil Nadu', 'ponnamaravathi,poompuhar,purasaiwakkam,sengottai,shenkottai,sholavandan,siruseri,tharangambadi,thiruchi,thiruchy,thirumangalam,thisayanvilai,thoothukkudi,thoraipakkam,tiruchi,tisaiyanvilai'),
-    ('Tamil Nadu', 'vadipatti,vaitheeswarankoil,veppanthattai,चेन्नई,அரியலூர்,ஆம்பூர்,ஆவடி,இராமநாதபுரம்,ஊட்டி,ஓசூர்,கடலூர்,கன்னியாகுமரி,கரூர்,கள்ளக்குறிச்சி,காஞ்சிபுரம்,காரைக்குடி,கிருஷ்ணகிரி,கும்பகோணம்'),
-    ('Tamil Nadu', 'சிவகங்கை,சிவகாசி,செங்கல்பட்டு,தஞ்சை,தருமபுரி,தர்மபுரி,தாம்பரம்,திண்டுக்கல்,திருச்சிராப்பள்ளி,திருப்பத்தூர்,திருப்பூர்,திருவண்ணாமலை,திருவள்ளூர்,திருவாரூர்,தூத்துக்குடி,தென்காசி,தேனி'),
-    ('Tamil Nadu', 'நாகப்பட்டினம்,நாகர்கோவில்,நாமக்கல்,நீலகிரி,நெல்லை,பழனி,புதுக்கோட்டை,பெரம்பலூர்,பொள்ளாச்சி,மயிலாடுதுறை,ராணிப்பேட்டை,ராமநாதபுரம்,வாணியம்பாடி,விருதுநகர்,விழுப்புரம்'),
+    ('Karnataka', 'kolar gold fields,kollegal,kollegala,koramangala,kr puram,krishnarajpet,kundapur,kundapura,kushalnagar,kushalnagara,malleswaram,manipal,marathahalli,moodbidri,mudbidri,nanjanagudu,nanjangudu'),
+    ('Karnataka', 'nipani,rajajinagar,ranibennur,sarjapur,shrirangapattana,somwarpet,srirangapattana,t narsipur,t narsipura,thirthahalli,uttara kannada,virajpet,whitefield,yelahanka,yelandur,बेंगलुरु,बैंगलोर'),
+    ('Karnataka', 'பெங்களூரு,பெங்களூர்,ಉಡುಪಿ,ಕಲಬುರಗಿ,ಕಾರವಾರ,ಕೊಡಗು,ಕೊಪ್ಪಳ,ಕೋಲಾರ,ಚಾಮರಾಜನಗರ,ಚಿಕ್ಕಬಳ್ಳಾಪುರ,ಚಿಕ್ಕಮಗಳೂರು,ಚಿತ್ರದುರ್ಗ,ತುಮಕೂರು,ದಾವಣಗೆರೆ,ಧಾರವಾಡ,ನಂಜನಗೂಡು,ಬಳ್ಳಾರಿ,ಬಾಗಲಕೋಟೆ,ಬೀದರ್,ಬೆಳಗಾವಿ,ಮಂಗಳೂರು,ಮಡಿಕೇರಿ'),
+    ('Karnataka', 'ಯಾದಗಿರಿ,ರಾಮನಗರ,ರಾಯಚೂರು,ವಿಜಯಪುರ,ಶಿವಮೊಗ್ಗ,ಹಾವೇರಿ,ಹುಣಸೂರು,ಹುಬ್ಬಳ್ಳಿ'),
+    ('Tamil Nadu', 'alanganallur,aminjikarai,choolaimedu,colachel,courtallam,courtrallam,gandarvakottai,jayamkondam,jeyankondam,karambakudi,kilpauk,kovilambakkam,kulasekaram,kutralam,marandahalli,mathur'),
+    ('Tamil Nadu', 'mugappair,pandalur,ponnamaravathi,poompuhar,purasaiwakkam,sengottai,shenkottai,sholavandan,siruseri,tharangambadi,thiruchi,thiruchy,thirumangalam,thisayanvilai,thoothukkudi,thoraipakkam'),
+    ('Tamil Nadu', 'tiruchi,tisaiyanvilai,vadipatti,vaitheeswarankoil,veppanthattai,चेन्नई,அரியலூர்,ஆம்பூர்,ஆவடி,இராமநாதபுரம்,ஊட்டி,ஓசூர்,கடலூர்,கன்னியாகுமரி,கரூர்,கள்ளக்குறிச்சி,காஞ்சிபுரம்,காரைக்குடி'),
+    ('Tamil Nadu', 'கிருஷ்ணகிரி,கும்பகோணம்,சிவகங்கை,சிவகாசி,செங்கல்பட்டு,தஞ்சை,தருமபுரி,தர்மபுரி,தாம்பரம்,திண்டுக்கல்,திருச்சிராப்பள்ளி,திருப்பத்தூர்,திருப்பூர்,திருவண்ணாமலை,திருவள்ளூர்,திருவாரூர்,தூத்துக்குடி'),
+    ('Tamil Nadu', 'தென்காசி,தேனி,நாகப்பட்டினம்,நாகர்கோவில்,நாமக்கல்,நீலகிரி,நெல்லை,பழனி,புதுக்கோட்டை,பெரம்பலூர்,பொள்ளாச்சி,மயிலாடுதுறை,ராணிப்பேட்டை,ராமநாதபுரம்,வாணியம்பாடி,விருதுநகர்,விழுப்புரம்'),
     ('Andhra Pradesh', 'alluri sitarama raju,alluri sitharama raju,anaparthi,anaparthy,araku,araku valley,bheemili,bhimili,dowleswaram,dr br ambedkar konaseema,elamanchili,gopalapatnam,gudlavalleru,hindupuram'),
-    ('Andhra Pradesh', 'kaikalur,kaikaluru,kanuru,konaseema,kothavalasa,kovvuru,krishna district,madhurawada,mudigubba,mummidivaram,nidadavolu,ntr district,palacole,palakol,palamaneru,parvathipuram manyam'),
-    ('Andhra Pradesh', 'penamaluru,pendurthi,polavaram,poranki,punganuru,railway koduru,rayachoty,renigunta,spsr nellore,sri sathya sai,srisailam,srungavarapukota,sullurupeta,tadepalle,undavalli,yelamanchili'),
-    ('Andhra Pradesh', 'yeleswaram,ysr dist,ysr district,అనంతపురం,అనకాపల్లి,అమలాపురం,ఏలూరు,ఒంగోలు,కర్నూలు,గుడివాడ,చిత్తూరు,చీరాల,తాడేపల్లిగూడెం,తెనాలి,నంద్యాల,నరసరావుపేట,ప్రొద్దుటూరు,బాపట్ల,భీమవరం,మంగళగిరి'),
-    ('Andhra Pradesh', 'మచిలీపట్నం,మదనపల్లె,రాజమహేంద్రవరం,విజయనగరం,విశాఖ,వైజాగ్,శ్రీకాకుళం,హిందూపురం'),
+    ('Andhra Pradesh', 'kaikalur,kanuru,konaseema,kothavalasa,kovvuru,krishna district,madhurawada,mudigubba,mummidivaram,nidadavolu,ntr district,palacole,palakol,palamaneru,parvathipuram manyam,penamaluru'),
+    ('Andhra Pradesh', 'pendurthi,polavaram,poranki,punganuru,railway koduru,rayachoty,renigunta,spsr nellore,sri sathya sai,srisailam,srungavarapukota,sullurupeta,tadepalle,undavalli,yelamanchili,yeleswaram'),
+    ('Andhra Pradesh', 'ysr dist,ysr district,అనంతపురం,అనకాపల్లి,అమలాపురం,ఏలూరు,ఒంగోలు,కర్నూలు,గుడివాడ,చిత్తూరు,చీరాల,తాడేపల్లిగూడెం,తెనాలి,నంద్యాల,నరసరావుపేట,ప్రొద్దుటూరు,బాపట్ల,భీమవరం,మంగళగిరి,మచిలీపట్నం,మదనపల్లె'),
+    ('Andhra Pradesh', 'రాజమహేంద్రవరం,విజయనగరం,విశాఖ,వైజాగ్,శ్రీకాకుళం,హిందూపురం'),
     ('Telangana', 'bhadradri kothagudem,dornakal,dubbak,jagitial,jayashankar bhupalpally,jogulamba gadwal,komaram bheem,komaram bheem asifabad,kphb,kukatpalle,kumuram bheem asifabad,l b nagar,mancheriyal'),
     ('Telangana', 'maripeda,medchal malkajgiri,nacharam,nagar kurnool,pochampally,rajanna sircilla,sanath nagar,toopran,yadadri,yadadri bhuvanagiri,zahirabad,हैदराबाद,ఆదిలాబాద్,కరీంనగర్,కామారెడ్డి,కొత్తగూడెం'),
     ('Telangana', 'ఖమ్మం,జగిత్యాల,నల్గొండ,నిజామాబాద్,మంచిర్యాల,మహబూబ్ నగర్,మహబూబ్‌నగర్,మెదక్,సంగారెడ్డి,సికింద్రాబాద్,సిద్దిపేట,సూర్యాపేట,హనుమకొండ'),
