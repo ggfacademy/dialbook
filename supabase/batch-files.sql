@@ -49,11 +49,18 @@ language sql stable set search_path = public as $$
               else to_char(p_from, 'FMDDth Mon') || ' to ' || to_char(p_to, 'FMDDth Mon YYYY') end
 $$;
 
+-- The program of a batch that is open to everyone: those have MSME in the title. An event like "IB CHN GAC", a training held for one
+-- company, has no payment page and must not become Chennai's next batch. (batch_countdown.title_match has the same rule.)
+create or replace function public.batch_program(p_title text) returns uuid
+language sql stable set search_path = public as $$
+  select case when p_title ~* '\mMSME\M' then public.batch_campaign(p_title) end
+$$;
+
 -- The batch people can still join (a batch that starts today is too late: MSME closes the payment page that morning)
 create or replace function public.batch_next(p_campaign uuid) returns setof public.training_batches
 language sql stable security definer set search_path = public as $$
   select t.* from public.training_batches t
-   where t.starts > (now() at time zone 'Asia/Kolkata')::date and public.batch_campaign(t.title) = p_campaign
+   where t.starts > (now() at time zone 'Asia/Kolkata')::date and public.batch_program(t.title) = p_campaign
    order by t.starts, coalesce(t.designs->>'pay_qr', '') = '', t.uid limit 1   -- twice in the calendar: the one with the code (tbOf in web/app.js does the same)
 $$;
 
@@ -64,7 +71,7 @@ language plpgsql stable security definer set search_path = public as $$
 declare b public.training_batches;
 begin
   select * into b from public.batch_next(p_campaign);
-  if b.uid is null and not exists (select 1 from public.training_batches t where public.batch_campaign(t.title) = p_campaign)
+  if b.uid is null and not exists (select 1 from public.training_batches t where public.batch_program(t.title) = p_campaign)
      and not exists (select 1 from public.campaigns c where c.id = p_campaign and c.details ? 'dates_cal') then return null; end if;
   return jsonb_build_object('uid', b.uid, 'starts', b.starts, 'ends', b.ends, 'qr', nullif(b.designs->>'pay_qr', ''),
                             'missing', coalesce(b.designs->>'pay_qr', '') = '');
@@ -73,17 +80,19 @@ end $$;
 -- Puts a lead into the payment message of their program ("Payment - CHN": Automations → Payment pending), where they wait until
 -- there is a code. Not again within a day of the last one, unless the program has no code now (then that was the last batch's).
 -- false = the program has no payment message.
-create or replace function public.payment_queue(p_lead uuid) returns boolean
+create or replace function public.payment_queue(p_lead uuid, p_campaign uuid default null) returns boolean
 language plpgsql security definer set search_path = public as $$
 declare v_seq uuid; v_camp uuid;
 begin
-  select q.id, l.campaign_id into v_seq, v_camp
+  select q.id, x.c into v_seq, v_camp
     from public.leads l
     join public.settings s on s.id = 1
-    join public.nurture_sequences q on q.id::text = s.data->'autoMsg'->'campStages'->(l.campaign_id::text)->>'negotiation'
+    cross join lateral (values (l.campaign_id, 1), (p_campaign, 2)) x(c, o)
+    join public.nurture_sequences q on q.id::text = s.data->'autoMsg'->'campStages'->(x.c::text)->>'negotiation'
    where l.id = p_lead
      and exists (select 1 from jsonb_array_elements(case when jsonb_typeof(q.steps) = 'array' then q.steps else '[]'::jsonb end) st
-                   join public.wa_templates t on t.id::text = st->>'template_id' and t.header_type = 'image' and t.name ~* '^payment');
+                   join public.wa_templates t on t.id::text = st->>'template_id' and t.header_type = 'image' and t.name ~* '^payment')
+   order by x.o limit 1;
   if v_seq is null then return false; end if;
   insert into public.nurture_enrollments as e (sequence_id, lead_id, next_at, last_error) values (v_seq, p_lead, now(), 'Waiting for the payment code')
   on conflict (sequence_id, lead_id) do update
@@ -99,14 +108,14 @@ end $$;
 -- payment message, so the welcome flow itself waits here) · changed (another run or a person was faster)
 create or replace function public.payment_when_ready(p_enrollment uuid, p_step int, p_next timestamptz) returns text
 language plpgsql security definer set search_path = public as $$
-declare v_lead uuid;
+declare v_lead uuid; v_flow uuid;
 begin
   update public.nurture_enrollments
      set step = step + 1, attempts = 0, last_error = null, next_at = coalesce(p_next, next_at), status = case when p_next is null then 'done' else 'active' end
    where id = p_enrollment and step = p_step and status = 'active' and next_at <= now()
-  returning lead_id into v_lead;
+  returning lead_id, sequence_id into v_lead, v_flow;
   if not found then return 'changed'; end if;
-  if public.payment_queue(v_lead) then return 'moved'; end if;
+  if public.payment_queue(v_lead, (select campaign_id from public.nurture_sequences where id = v_flow)) then return 'moved'; end if;   -- the flow's program, if the lead's own has no payment message
   update public.nurture_enrollments
      set step = p_step, status = 'active', next_at = now() + interval '12 hours', last_error = 'Waiting for the payment code' where id = p_enrollment;
   return 'waits';
@@ -127,6 +136,10 @@ begin
           or (coalesce(s.campaign_id, l.campaign_id) = p_campaign
               and not exists (select 1 from jsonb_each(pay) x where x.value->>'negotiation' = e.sequence_id::text)));
   get diagnostics n = row_count;
+  -- a flow of no program can be about this program whatever program the lead is in (its template names the city): the sender looks again
+  update public.nurture_enrollments e set next_at = now() from public.nurture_sequences s
+   where s.id = e.sequence_id and s.campaign_id is null and e.status = 'active' and e.last_error = 'Waiting for the payment code'
+     and not exists (select 1 from jsonb_each(pay) x where x.value->>'negotiation' = e.sequence_id::text);
   return n;
 end $$;
 
@@ -138,8 +151,8 @@ language sql immutable set search_path = public as $$
     from (select regexp_replace(lower(regexp_replace(coalesce(p, ''), '\s+', '', 'g')), '^https?://(www\.)?', '') as k) x
 $$;
 
--- A manager adds a batch's payment code (or takes it away: empty link)
-create or replace function public.training_batch_payment(p_uid text, p_link text, p_qr text) returns jsonb
+-- A manager adds a batch's payment code (or takes it away: empty link). p_move: the link was saved on another batch by mistake
+create or replace function public.training_batch_payment(p_uid text, p_link text, p_qr text, p_move boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare b public.training_batches; o public.training_batches;
 begin
@@ -160,13 +173,16 @@ begin
   select * into o from public.training_batches t
    where t.uid <> p_uid and p_link !~* '^upi:' and public.pay_link_key(t.designs->>'pay_link') = public.pay_link_key(p_link)
    order by t.starts desc limit 1;
-  if found then
-    raise exception 'This is the payment link of another batch: % (%). Ask MSME for the link of this batch. If it was saved there by mistake, remove it there first.',
+  if found and not coalesce(p_move, false) then
+    raise exception 'This is the payment link of another batch: % (%). MSME gives every batch its own link, so ask them for the link of this one.',
       coalesce((select c.name from public.campaigns c where c.id = public.batch_campaign(o.title)), o.title), public.batch_dates(o.starts, o.ends);
+  elsif found then
+    update public.training_batches t set designs = t.designs - 'pay_link' - 'pay_qr' - 'pay_at' - 'pay_d'
+     where t.uid <> p_uid and public.pay_link_key(t.designs->>'pay_link') = public.pay_link_key(p_link);
   end if;
   update public.training_batches
      set designs = designs || jsonb_build_object('pay_link', p_link, 'pay_qr', p_qr, 'pay_at', now(), 'pay_d', starts) where uid = p_uid;
-  return jsonb_build_object('waiting', public.payment_release(public.batch_campaign(b.title)));
+  return jsonb_build_object('waiting', public.payment_release(public.batch_program(b.title)));
 end $$;
 
 -- Payment QR in older versions of the app: the code goes to the program's next batch
@@ -262,7 +278,7 @@ begin
     select * into b from public.batch_next(c.id);
     cal := case when b.uid is not null then public.batch_dates(b.starts, b.ends)
                 else coalesce(c.details->>'dates_cal', (select public.batch_dates(t.starts, t.ends) from public.training_batches t
-                                                         where public.batch_campaign(t.title) = c.id order by t.starts desc limit 1)) end;
+                                                         where public.batch_program(t.title) = c.id order by t.starts desc limit 1)) end;
     d := case when b.uid is not null then cal
               when c.details->>'dates' = cal then 'To be announced'   -- no batch planned: not the dates of the one that is over or was cancelled
               else coalesce(c.details->>'dates', '') end;
@@ -321,16 +337,17 @@ begin
     update public.training_cal_config set last_error = 'There is no training batch in the calendar: check the calendar link. The batches stay as they were', request_id = null where id = 1;
     return jsonb_build_object('ok', false, 'reason', 'empty calendar');
   end if;
-  -- the event is gone, or its title now names another course: put its files aside ...
+  -- the event is gone, or its title now names another course: put its files aside ... (a title that named no course before,
+  -- "MSME GAC CHNN", was a typo: the files stay with the event when it is corrected)
   insert into public.training_batch_files(course, starts, poster_url, designs)
     select distinct on (1, 2) coalesce(public.batch_campaign(b.title)::text, b.title), b.starts, coalesce(b.poster_url, ''), b.designs
       from public.training_batches b left join tmp_tb x on x.uid = b.uid
      where b.ends >= current_date - 90 and (b.designs <> '{}'::jsonb or coalesce(b.poster_url, '') <> '')
-       and (x.uid is null or public.batch_campaign(x.title) is distinct from public.batch_campaign(b.title))
+       and (x.uid is null or public.batch_campaign(b.title) <> coalesce(public.batch_campaign(x.title), '00000000-0000-0000-0000-000000000000'))
      order by 1, 2, coalesce(b.designs->>'pay_qr', '') = '', b.uid
   on conflict (course, starts) do update set poster_url = excluded.poster_url, designs = excluded.designs, kept_at = now();
   update public.training_batches b set poster_url = '', designs = '{}'::jsonb
-    from tmp_tb x where x.uid = b.uid and public.batch_campaign(x.title) is distinct from public.batch_campaign(b.title);
+    from tmp_tb x where x.uid = b.uid and public.batch_campaign(b.title) <> coalesce(public.batch_campaign(x.title), '00000000-0000-0000-0000-000000000000');
   insert into public.training_batches(uid, title, starts, ends, location, notes, updated_at)
     select uid, title, starts, ends, location, notes, now() from tmp_tb
   on conflict (uid) do update set title = excluded.title, starts = excluded.starts, ends = excluded.ends,
@@ -360,13 +377,18 @@ begin
   if new.dnd or new.contact_only or new.stage in ('won','lost') then return new; end if;
   if tg_op = 'UPDATE' and new.campaign_id is not distinct from old.campaign_id
      and new.language is not distinct from old.language and new.city is not distinct from old.city then return new; end if;
-  if tg_op = 'UPDATE' and old.campaign_id is not null and new.campaign_id is distinct from old.campaign_id then
-    select data->'autoMsg'->'campStages' into pay from public.settings where id = 1;
-    update public.nurture_enrollments e set status = 'stopped', stop_reason = 'Now in another program', last_error = null
-     where e.lead_id = new.id and e.status = 'active' and e.step = 0 and e.sequence_id::text = pay->(old.campaign_id::text)->>'negotiation'
-       and e.sequence_id::text is distinct from pay->(new.campaign_id::text)->>'negotiation';
-    owed := found or exists (select 1 from public.nurture_enrollments e where e.lead_id = new.id and e.status = 'stopped' and e.stop_reason = 'Now in another program'
-                                and e.sequence_id::text = pay->(new.campaign_id::text)->>'negotiation');   -- back in the program they waited in
+  if tg_op = 'UPDATE' and new.campaign_id is distinct from old.campaign_id then
+    select case when jsonb_typeof(data->'autoMsg'->'campStages') = 'object' then data->'autoMsg'->'campStages' end into pay from public.settings where id = 1;
+    if pay->(new.campaign_id::text)->>'negotiation' is not null then   -- without a program, or in one without a payment message ("Others"), the lead keeps the place
+      update public.nurture_enrollments e set status = 'stopped', stop_reason = 'Now in another program', last_error = null
+       where e.lead_id = new.id and e.status = 'active' and e.step = 0
+         and (e.sequence_id::text = pay->(old.campaign_id::text)->>'negotiation'
+              or (pay->(old.campaign_id::text)->>'negotiation' is null and e.last_error = 'Waiting for the payment code'
+                  and exists (select 1 from jsonb_each(pay) x where x.value->>'negotiation' = e.sequence_id::text)))
+         and e.sequence_id::text is distinct from pay->(new.campaign_id::text)->>'negotiation';
+      owed := found or exists (select 1 from public.nurture_enrollments e where e.lead_id = new.id and e.status = 'stopped' and e.stop_reason = 'Now in another program'
+                                  and e.sequence_id::text = pay->(new.campaign_id::text)->>'negotiation');   -- back in the program they waited in
+    end if;
   end if;
   best := public.nurture_best(new.campaign_id, new.language, new.city);
   if best is not null then
@@ -379,7 +401,13 @@ begin
       insert into public.nurture_enrollments(sequence_id, lead_id, next_at)
       select s.id, new.id, public.nurture_first_at(s) from public.nurture_sequences s where s.id = best
       on conflict (sequence_id, lead_id) do nothing;
-      if found then owed := false; end if;   -- the new welcome flow brings its own payment message
+      if found then
+        if new.stage <> 'negotiation' then owed := false; end if;   -- the new welcome flow brings its own payment message. Who asked to pay gets the code at once
+        -- ... and the poster, so an announcement of the same batch that has not gone out yet would be the same message again
+        update public.nurture_enrollments e set status = 'stopped', stop_reason = 'Gets the welcome messages of this batch', last_error = null
+          from public.batch_announcements a, public.batch_next(new.campaign_id) b
+         where e.lead_id = new.id and e.status = 'active' and e.last_sent_at is null and e.sequence_id = a.sequence_id and a.batch_uid = b.uid;
+      end if;
     end if;
   end if;
   if owed then
@@ -464,9 +492,10 @@ end $do$;
 -- Who may call what
 -- ---------------------------------------------------------------------
 revoke execute on function public.batch_dates(date, date) from anon, public;
+revoke execute on function public.batch_program(text) from anon, authenticated, public;
 revoke execute on function public.batch_next(uuid) from anon, authenticated, public;
 revoke execute on function public.program_payment(uuid) from anon, authenticated, public;
-revoke execute on function public.payment_queue(uuid) from anon, authenticated, public;
+revoke execute on function public.payment_queue(uuid, uuid) from anon, authenticated, public;
 revoke execute on function public.payment_when_ready(uuid, int, timestamptz) from anon, authenticated, public;
 revoke execute on function public.payment_release(uuid) from anon, authenticated, public;
 revoke execute on function public.pay_link_key(text) from anon, authenticated, public;
@@ -474,12 +503,12 @@ revoke execute on function public.batch_announce_pick(uuid, boolean, timestamptz
 revoke execute on function public.contact_batch_pick(uuid, uuid, text, text, text) from anon, authenticated, public;
 revoke execute on function public.program_sync() from anon, authenticated, public;
 grant execute on function public.program_payment(uuid), public.payment_when_ready(uuid, int, timestamptz) to service_role;
-revoke execute on function public.training_batch_payment(text, text, text) from anon, public;
+revoke execute on function public.training_batch_payment(text, text, text, boolean) from anon, public;
 revoke execute on function public.set_program_payment(uuid, text, text) from anon, public;
 revoke execute on function public.training_batch_design(text, text, text) from anon, public;
 revoke execute on function public.training_batch_poster(text, text) from anon, public;
 revoke execute on function public.training_cal_apply() from anon, public;
-grant execute on function public.training_batch_payment(text, text, text), public.set_program_payment(uuid, text, text),
+grant execute on function public.training_batch_payment(text, text, text, boolean), public.set_program_payment(uuid, text, text),
   public.training_batch_design(text, text, text), public.training_batch_poster(text, text), public.training_cal_apply(),
   public.nurture_enroll_existing(uuid, int) to authenticated;
 

@@ -342,9 +342,11 @@ dates of one batch too. So Dialpro keeps them **per batch**, and always uses tho
 
 For every new batch, an admin or manager does this once:
 1. Add the batch to the training Google Calendar (e.g. "MSME GAC CHN"). It shows in **Training calendar** within half an hour.
+   The title must contain **MSME**: a title without it (e.g. "IB CHN GAC") is a training held for one company, and messages never use it.
 2. **Training calendar → Designs** on that batch: add the poster, the pamphlets, the Day-1 reminder and the newspaper ad (JPG or PNG, up to 5 MB).
 3. In the same window press **Add** under **Payment code** (or open **Campaigns → Payment QR**), paste the payment link MSME gave for this
-   batch and press **Make QR code**. Scan it once with a phone, then press **Use this QR**.
+   batch and press **Make QR code**. Scan it once with a phone, then press **Use this QR**. If the link was saved on the wrong batch before,
+   Dialpro says so and offers **Move it to …**.
 
 What Dialpro does with them:
 - **Poster:** in the first WhatsApp message to new enquiries, in the chat with people who write first, and in announcements of the batch.
@@ -358,6 +360,11 @@ What Dialpro does with them:
 
 Install: run `supabase/batch-files.sql` in the SQL Editor (after the files named at its top, and again whenever one of them is run again),
 then redeploy the `whatsapp` function.
+
+Going back to an older `whatsapp` function (before `batch-files.sql`): it knows nothing about batches and sends the picture saved in each
+payment message, which can be the closed page of an earlier batch, also to people who are waiting for a code. So first switch off the
+"Payment - …" flows of the programs that have no code now (`update nurture_sequences set active = false where name = 'Payment - MUM';`),
+and switch them on again as soon as the newer function is back.
 
 ## Backups (daily, to Dropbox)
 
