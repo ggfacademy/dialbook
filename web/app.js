@@ -1864,11 +1864,11 @@ function sfUpdate(){const l=S.lead,b=$('#sfMsg');if(!l||!b)return;const c=($('#s
   b.textContent=msg;$('#sfWa').href=waLink(l.phone,msg);$('#sfOpen').href=url}
 const formKind=l=>cDet(camp(l.campaign_id)).form||'';
 const formName=l=>formKind(l)==='gjsci'?'GJSCI':'MSME';
-const formMsg=(l,url,child)=>`Hello ${(l.name||'').split(' ')[0]||''}, here is the ${formName(l)} application form for the ${courseOf(camp(l.campaign_id))||'Gold Appraisal'} course${child?` for ${child}`:''}. Please fill it on your phone, tap "Print / Save as PDF", sign the printed ${formKind(l)==='gjsci'?'pages':'form'} and bring ${formKind(l)==='gjsci'?'them':'it'} on the first day of class with your photo, Aadhaar xerox and qualification certificate xerox:\n${url}`;
+const formMsg=(l,url,child)=>`Hello${firstName(l.name)&&' '+firstName(l.name)}, here is the ${formName(l)} application form for the ${courseOf(camp(l.campaign_id))||'Gold Appraisal'} course${child?` for ${child}`:''}. Please fill it on your phone, tap "Print / Save as PDF", sign the printed ${formKind(l)==='gjsci'?'pages':'form'} and bring ${formKind(l)==='gjsci'?'them':'it'} on the first day of class with your photo, Aadhaar xerox and qualification certificate xerox:\n${url}`;
 
 /* Certificate specimen: the course's sample certificate (Campaigns → Edit), sent as a link on WhatsApp */
 const certLinks=l=>{const base=location.origin+location.pathname.replace(/[^/]*$/,'');return String(cDet(camp(l.campaign_id)).specimen||'').split(/[\s,]+/).filter(Boolean).map(x=>/^https?:\/\//.test(x)?x:base+x.replace(/^\/+/,''))};
-const certMsg=l=>{const d=cDet(camp(l.campaign_id)),co=d.course||camp(l.campaign_id)?.name||'our';return `Hello ${(l.name||'').split(' ')[0]||''}, here is a specimen (sample) of the certificate you receive after completing the ${co} course${d.cert?`, issued by ${d.cert}`:''}:\n${certLinks(l).join('\n')}`};
+const certMsg=l=>{const d=cDet(camp(l.campaign_id)),co=d.course||camp(l.campaign_id)?.name||'our';return `Hello${firstName(l.name)&&' '+firstName(l.name)}, here is a specimen (sample) of the certificate you receive after completing the ${co} course${d.cert?`, issued by ${d.cert}`:''}:\n${certLinks(l).join('\n')}`};
 
 /* TEAM CHAT: messages between telecallers, managers and admins */
 S.tc={ch:'team',inbox:[],share:null};
@@ -2346,7 +2346,13 @@ const CDET=[['course','Course name','e.g. Gold Audit and Appraisal'],['fee','Cou
 const cDet=c=>(c&&c.details&&typeof c.details==='object')?c.details:{};
 const courseOf=c=>cDet(c).course||'';
 const courses=()=>[...new Set(S.campaigns.map(courseOf).filter(Boolean))].sort();
-function tplVars(l){const c=camp(l.campaign_id),d=cDet(c),first=(l.name||'').split(' ')[0]||'there';
+/* First name for a greeting, '' when there is no real name ("New caller 1234", "Unnamed", ".", an email address, a saying, a company).
+   The WhatsApp function has the same rule (firstNameOf). */
+const NO_NAME=/^(whatsapp|new caller|unnamed|unknown|no name|hi|hello|ok|yes|no)[\s\d]*$|\S@\S|\b(my|is|am|the|love|life|family|army|number|rules?|work|namah|business|group|marketing|school|college|estate|jewel\w*|gold|limited|ltd|pvt|enterprises?|traders?|company|computers?|engineering|management|stores?|shop|fashions?|finance|bank|services|solutions|academy|institute)\b/i;
+function firstName(n){n=String(n||'').normalize('NFKC').trim();if(NO_NAME.test(n))return'';
+  const p=n.split(/[\s.]+/).map(w=>w.replace(/(\p{L})\d.*$/u,'$1').replace(/[^\p{L}\p{M}\u200c\u200d'-]|[\ufe00-\ufe0f]/gu,'').replace(/^\P{L}+|['\u200c\u200d-]+$/gu,'')).filter(w=>w.length>1&&!/^(dr|mr|mrs|ms|miss|prof|adv|advocate|er|ca|smt)$/i.test(w));
+  return p.find(w=>w.length>2)||p[0]||''}
+function tplVars(l){const c=camp(l.campaign_id),d=cDet(c),first=firstName(l.name)||'there';
   return{first_name:first,name:first,program:c?.name||'',course:d.course||c?.name||'',fee:d.fee||'',duration:d.duration||'',timing:d.timing||'',dates:d.dates||'',venue:d.venue||'',certificate:d.cert||'',payment:d.payment||'',video:d.video||'',city:l.city||'',agent:S.me.name||'our team',company:S.cfg.company||'',phone:l.phone||''}}
 function fillTpl(b,l){const v=tplVars(l);return String(b).replace(/\{(first_name|name|program|course|fee|duration|timing|dates|venue|certificate|payment|video|city|agent|company|phone)\}/g,(_m,k)=>v[k])}
 // a saved reply with {video} is only offered for programs that have a training video
@@ -3111,7 +3117,7 @@ async function waTemplateModal(){
   const list=S.wa.templates.filter(t=>t.account_id===accId&&!tplOff(t)&&!t.unsupported);   // not carousels Dialpro can't send
   if(!list.length)return modal(`<h2>No templates yet</h2><p class="muted">${acc&&acc.provider==='meta'?'Make one in Settings → WhatsApp → Templates → New template. It can be sent once Meta approves it.':acc&&acc.provider==='twilio'?'Create and get templates approved in your provider, then press “Sync templates” in Settings → WhatsApp.':'Add message templates for this number in Settings → WhatsApp.'}</p>`);
   modal(`<h2>Send a template</h2><label class="field" style="margin-top:12px"><span>Template</span><select class="input" id="tplSel">${list.map(t=>opt(t.id,`${t.name} (${t.language})${t.status&&t.status!=='APPROVED'?' · '+t.status:''}`)).join('')}</select></label><div id="tplBody" style="margin-top:12px">${loadingHTML}</div><div class="row" style="margin-top:12px"><button class="btn primary" data-act="waTplSend" disabled>Send template</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
-  const draw=()=>{const t=list.find(x=>x.id===$('#tplSel').value);const n=t.params||0;const first=(l?.name||'').split(' ')[0];
+  const draw=()=>{const t=list.find(x=>x.id===$('#tplSel').value);const n=t.params||0;const first=l?firstName(l.name)||'there':'';
     // the picture: the payment code or a design of the coming batch; the template's own picture is often one of an earlier batch
     const img=t.header_type==='image',{pics,pick,note}=img?tplPics(t,l):{pics:[],pick:'',note:''};
     $('#tplBody').innerHTML=(img?`${note?`<p class="wa-note wa-paused">${ic(isPayTpl(t)?'qr':'image')}<span>${esc(note)}</span></p>`:''}${pics.length?`<div class="field"><span>Picture</span>${picRow('tplPic',pics,pick)}</div>`:''}<details class="tpl-own"${pics.length||note?'':' open'}><summary>Use another picture (link)</summary><input class="input mono" id="tplHUrl" aria-label="Link to the picture" value="${esc(pick)}"></details>`

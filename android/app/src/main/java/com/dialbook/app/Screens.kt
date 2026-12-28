@@ -153,7 +153,7 @@ private fun LeadActivity.loadScript(box: LinearLayout, l: JSONObject, settings: 
             best != null -> best!!.optString("name").ifEmpty { "Call script" } to best!!.optString("body")
             else -> return@io
         }
-        val first = l.optString("name").trim().split(" ").firstOrNull()?.ifEmpty { null } ?: "there"
+        val first = firstName(l.optString("name")).ifEmpty { "there" }
         val filled = body.replace("{first_name}", first).replace("{name}", first)
             .replace("{program}", camp.optString("name")).replace("{city}", l.optString("city"))
             .replace("{agent}", Prefs(this).name).replace("{company}", settings.optString("company"))
