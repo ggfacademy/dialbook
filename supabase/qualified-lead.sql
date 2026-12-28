@@ -26,6 +26,7 @@ begin
   end if;
 exception when others then raise warning 'meta_capi_qualify: %', sqlerrm;
 end $$;
+revoke execute on function public.meta_capi_qualify(uuid) from anon, authenticated, public;   -- only the triggers below use it
 
 create or replace function public.meta_capi_on_stage() returns trigger
 language plpgsql security definer set search_path = public as $$
