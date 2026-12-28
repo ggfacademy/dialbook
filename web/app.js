@@ -156,6 +156,7 @@ const role=()=>S.me?.role||'telecaller';
 const isMgr=()=>['admin','manager'].includes(role());
 const isAdmin=()=>role()==='admin';
 const agents=()=>S.team.filter(m=>m.active);
+const left=m=>!m.active&&!!m.left_at;   // left the team: blocked, but calls and closed leads stay under the name (supabase/team-numbers.sql)
 const nameOf=id=>id?(member(id)?.name||'Former member'):'Unassigned';
 const callerOf=c=>c.source==='ai'?'AI agent':nameOf(c.agent_id);
 const aiSetUp=()=>!!(S.cfg.ai&&S.cfg.ai.agentId);
@@ -222,7 +223,7 @@ function buckets(st,from,to){
 const opt=(v,l,sel)=>`<option value="${esc(v)}"${String(v)===String(sel??'')?' selected':''}>${esc(l)}</option>`;
 const stageOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+S.cfg.stages.map(s=>opt(s.id,s.name,sel)).join('');
 const campOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+S.campaigns.map(c=>opt(c.id,c.name,sel)).join('');
-const agentOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+agents().map(m=>opt(m.id,m.name,sel)).join('');
+const agentOpts=(sel,blank,former)=>(blank?opt('',blank,sel):'')+agents().map(m=>opt(m.id,m.name,sel)).join('')+(former?S.team.filter(left).map(m=>opt(m.id,m.name+' (left)',sel)).join(''):'');
 const isPaper=v=>/^newspaper$/i.test(String(v||'').trim());
 const srcLabel=l=>[l.source,l.source_detail].map(x=>String(x||'').trim()).filter(Boolean).filter((x,i,a)=>!i||x.toLowerCase()!==a[0].toLowerCase()).join(' · ');   // "NEWSPAPER · Dinamalar", "YOUTUBE · gold_appraiser_tn_jan27"
 // "Where did you see us?" for leads added by hand from a phone call, a walk-in or a referral (saved as the source detail)
@@ -314,7 +315,14 @@ function askScreen(l,what){return new Promise(async res=>{if(S.scrRes)S.scrRes(f
   <div class="row" style="margin-top:12px"><button class="btn primary" data-act="scrSave">Save and continue</button><button class="btn" data-act="closeMd">Cancel</button></div>`)})}
 const lostDispo=id=>{const d=dispo(id);return !!S.hasLost&&!!d&&d.stage==='lost'&&id!=='dnd'&&!/wrong/i.test(d.name)};
 async function assignLeads(ids,to){if(!ids.length)return;for(const c of chunk(ids,200)){await R(sb.from('leads').update({assigned_to:to||null}).in('id',c));await R(sb.from('activities').insert(c.map(id=>({lead_id:id,actor_id:S.me.id,kind:'assign',data:{to:to||''}}))))}}
-async function roundRobin(ids,agentIds){if(!agentIds.length)return toast('Pick at least one person');for(let k=0;k<agentIds.length;k++)await assignLeads(ids.filter((_,i)=>i%agentIds.length===k),agentIds[k]);toast(`${ids.length} leads shared between ${agentIds.length} people`)}
+/* people who take no leads in a language (Settings → Lead assignment, assignment.noLang): by the program's or the lead's own language */
+const refuses=(who,cid,lang)=>{const no=(S.cfg.assignment?.noLang||{})[who];if(!Array.isArray(no)||!no.length)return false;const l=[camp(cid)?.language,lang].map(x=>String(x||'').trim().toLowerCase()).filter(Boolean);return no.some(x=>l.includes(String(x).toLowerCase()))};
+/* equal shares: each lead goes to the person with the fewest so far who takes its language (null = nobody here takes it) */
+const shareOut=(leads,ids)=>{const n=Object.fromEntries(ids.map(x=>[x,0]));return leads.map(l=>{const w=ids.filter(x=>!refuses(x,l.campaign_id,l.language)).sort((a,b)=>n[a]-n[b])[0]||null;if(w)n[w]++;return w})};
+async function roundRobin(ids,agentIds){if(!agentIds.length)return toast('Pick at least one person');
+  const L=[];for(const c of chunk(ids,200)){const {data}=await R(sb.from('leads').select('id,campaign_id,language').in('id',c));L.push(...data)}
+  const who=shareOut(L,agentIds);for(const a of agentIds)await assignLeads(L.filter((_,i)=>who[i]===a).map(l=>l.id),a);
+  const no=who.filter(x=>!x).length;toast(`${L.length-no} leads shared between ${new Set(who.filter(Boolean)).size} people`+(no?`. ${no} stay as they are: none of these people takes their language.`:''))}
 async function logManualCall(leadId,{outcome,secs,note,fu}){
   return R(sb.from('calls').insert({lead_id:leadId,agent_id:S.me.id,source:'manual',direction:'outgoing',started_at:iso(now()-(secs||0)*1000),duration:secs||0,outcome,note:note||'',follow_up_at:fu?iso(fu):null}));
 }
@@ -684,7 +692,7 @@ V.leads={mount(){const f=S.lf;
   return head('Leads','<span id="lcount">&nbsp;</span>',`<button class="btn only-wide" data-act="leadView" title="${splitPref()?'Show leads as a full-width table':'Show a lead list with the chosen lead beside it'}">${splitPref()?'Table view':'Split view'}</button><button class="btn" data-act="import">${ic('up')}Import</button><button class="btn" data-act="exportLeads">${ic('down')}Export</button><button class="btn primary" data-act="addLead">${ic('plus')}Add lead</button>`)+
   `<div class="toolbar flt${S.fltOpen?' open':''}${S.moreF?' more':''}"><input class="input" id="lq" type="search" placeholder="Search name, phone, city, state, course, notes" value="${esc(f.q)}" aria-label="Search leads"><button class="btn flt-btn" data-act="fltTog" aria-expanded="${!!S.fltOpen}">Filters${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length?` (${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].filter(k=>f[k]).length})`:''}</button>
    <select class="input${f.camp?' on':''}" id="lf-camp" aria-label="Campaign">${campOpts(f.camp,'All campaigns')}${opt('_none','No campaign',f.camp)}</select>
-   ${isMgr()?`<select class="input${f.agent?' on':''}" id="lf-agent" aria-label="Assigned to">${agentOpts(f.agent,'Anyone')}${opt('_none','Unassigned',f.agent)}</select>`:''}
+   ${isMgr()?`<select class="input${f.agent?' on':''}" id="lf-agent" aria-label="Assigned to">${agentOpts(f.agent,'Anyone',true)}${opt('_none','Unassigned',f.agent)}</select>`:''}
    <div class="flt-dates${f.from||f.to?' on':''}" title="Date the lead came in: added, or enquired again"><span class="muted">${S.hasEnq?'Enquired':'Added'}</span><input class="input" type="date" id="lf-from" value="${esc(f.from||'')}" aria-label="${S.hasEnq?'Enquired':'Added'} from"><span class="muted">to</span><input class="input" type="date" id="lf-to" value="${esc(f.to||'')}" aria-label="to">${f.from||f.to?`<button class="btn sm ghost" data-act="lfDates" title="Clear dates" aria-label="Clear dates">${ic('x')}</button>`:''}</div>
    <select class="input xf${f.stage?' on':''}" id="lf-stage" aria-label="Stage">${stageOpts(f.stage,'All stages')}</select>
    <select class="input xf${f.source?' on':''}" id="lf-source" aria-label="Source">${srcOpts(f.source,'All sources')}${opt('_none','Source not set',f.source)}</select>
@@ -1488,12 +1496,13 @@ V.team={mount(){
   const [a,b,wc]=await Promise.all([rpc('dashboard_stats',{p_from:iso(t0),p_to:iso(t1),p_agent:null,p_campaign:null,p_tz:TZ}),rpc('dashboard_stats',{p_from:iso(t0-6*DAY),p_to:iso(t1),p_agent:null,p_campaign:null,p_tz:TZ}),workCalls(t0,t1,null)]);
   const wk=Object.fromEntries(workDays(wc).map(d=>[d.agent,d]));
   if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;
-  const pending=S.team.filter(m=>!m.active),act=S.team.filter(m=>m.active);
+  const pending=S.team.filter(m=>!m.active&&!left(m)),act=S.team.filter(m=>m.active),gone=S.team.filter(left).sort((x,y)=>String(y.left_at).localeCompare(String(x.left_at)));
   let html='';
   if(pending.length&&isAdmin())html+=`<div class="card" style="margin-bottom:16px"><h2>Waiting for approval</h2><div class="list">${pending.map(m=>`<div class="li"><div class="grow"><b>${esc(m.name)}</b><div class="small muted">${esc(m.email||'')} · signed up ${esc(fmtD(m.created_at))}</div></div><select class="input" style="width:auto" id="ap-${m.id}" aria-label="Role">${opt('telecaller','Telecaller')}${opt('manager','Manager')}${opt('admin','Admin')}</select><button class="btn sm primary" data-act="approve" data-id="${m.id}">Approve</button><button class="btn sm danger" data-act="memberDel" data-id="${m.id}">Reject</button></div>`).join('')}</div></div>`;
   html+=`<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Role</th><th class="hide-sm">Languages</th><th class="r">Calls today</th><th class="r hide-sm">Today: first call · last call</th><th class="r hide-sm">Idle today</th><th class="r hide-sm">Calls 7d</th><th class="r hide-sm">Connect % 7d</th><th class="r hide-sm">Talk 7d</th><th class="r hide-sm">Converted 7d</th><th></th></tr></thead><tbody>
-  ${act.map(m=>{const s1=a.by_agent?.[m.id]||{},s7=b.by_agent?.[m.id]||{};return `<tr><td><div class="tm-who">${avatar(m.name,'',m.id)}<div style="min-width:0"><b>${esc(m.name)}</b>${m.id===S.me.id?' <span class="tag">You</span>':''}<div class="small muted">${esc(m.email||'')}${m.phone?' · '+esc(m.phone):''}</div></div></div></td><td>${esc(m.role)}</td><td class="hide-sm small">${(m.languages||[]).map(x=>`<span class="tag">${esc(x)}</span>`).join(' ')||'<span class="muted">—</span>'}</td><td class="r num">${s1.n||0}</td><td class="r num hide-sm small">${wk[m.id]?`${esc(fmtTm(wk[m.id].first))} · ${esc(rel(wk[m.id].last))}`:'<span class="muted">—</span>'}</td><td class="r num hide-sm">${wk[m.id]?dur(wk[m.id].idle):'<span class="muted">—</span>'}</td><td class="r num hide-sm">${s7.n||0}</td><td class="r num hide-sm">${pct(s7.n?s7.conn/s7.n:0)}</td><td class="r num hide-sm">${dur(s7.talk)}</td><td class="r num hide-sm">${s7.conv||0}</td><td>${isAdmin()||m.id===S.me.id?`<button class="btn sm ghost" data-act="memberEdit" data-id="${m.id}">${ic('edit')}Edit</button>`:''}</td></tr>`}).join('')}</tbody></table></div>
+  ${act.map(m=>{const s1=a.by_agent?.[m.id]||{},s7=b.by_agent?.[m.id]||{};return `<tr><td><div class="tm-who">${avatar(m.name,'',m.id)}<div style="min-width:0"><b>${esc(m.name)}</b>${m.id===S.me.id?' <span class="tag">You</span>':''}<div class="small muted">${esc(m.email||'')}${m.phone?' · '+esc(m.phone):''}</div>${(m.more_phones||[]).length?`<div class="small muted">Also ${esc(m.more_phones.join(', '))}</div>`:''}</div></div></td><td>${esc(m.role)}</td><td class="hide-sm small">${(m.languages||[]).map(x=>`<span class="tag">${esc(x)}</span>`).join(' ')||'<span class="muted">—</span>'}</td><td class="r num">${s1.n||0}</td><td class="r num hide-sm small">${wk[m.id]?`${esc(fmtTm(wk[m.id].first))} · ${esc(rel(wk[m.id].last))}`:'<span class="muted">—</span>'}</td><td class="r num hide-sm">${wk[m.id]?dur(wk[m.id].idle):'<span class="muted">—</span>'}</td><td class="r num hide-sm">${s7.n||0}</td><td class="r num hide-sm">${pct(s7.n?s7.conn/s7.n:0)}</td><td class="r num hide-sm">${dur(s7.talk)}</td><td class="r num hide-sm">${s7.conv||0}</td><td>${isAdmin()||m.id===S.me.id?`<button class="btn sm ghost" data-act="memberEdit" data-id="${m.id}">${ic('edit')}Edit</button>`:''}</td></tr>`}).join('')}</tbody></table></div>
   <p class="small muted" style="margin-top:10px">To add someone, send them this website's address. They choose “Create account”, and you approve them here. Then they install the phone app and sign in with the same email and password.</p>`;
+  if(gone.length&&isMgr())html+=`<div class="card" style="margin-top:16px"><h2>Left the team</h2><p class="small muted" style="margin-top:-6px">They can't sign in any more. Their calls and closed leads stay in the reports under their name.</p><div class="list">${gone.map(m=>`<div class="li">${avatar(m.name,'',m.id)}<div class="grow"><b>${esc(m.name)}</b><div class="small muted">Left on ${esc(fmtD(m.left_at))}</div></div>${isAdmin()?`<button class="btn sm ghost" data-act="memberEdit" data-id="${m.id}">${ic('edit')}Edit</button>`:''}</div>`).join('')}</div></div>`;
   vb.innerHTML=html;
 }};
 /* a picked photo becomes a small square JPEG (portraits keep the top, where the face usually is) */
@@ -1507,15 +1516,17 @@ function memberModal(id){
   <div class="ph-edit">${avatar(m.name,'lg',m.id)}<div><div class="row" style="gap:8px"><label class="btn sm" tabindex="0">${ic('image')}${m.photo?'Change photo':'Add photo'}<input type="file" id="mPhoto" accept="image/*" hidden></label>${m.photo?'<button class="btn sm ghost" type="button" id="mPhotoDel">Remove photo</button>':''}</div><div class="small muted" style="margin-top:6px">Shows in place of the initials for the whole team</div></div></div>
   <label class="field"><span>Full name</span><input class="input" id="mName" required value="${esc(m.name)}"></label>
   <label class="field"><span>Phone</span><input class="input" id="mPhone" value="${esc(m.phone||'')}" inputmode="tel"></label>
+  ${isAdmin()&&'more_phones' in m?`<label class="field"><span>Other numbers they handle</span><input class="input" id="mPhones" value="${esc((m.more_phones||[]).join(', '))}" inputmode="tel" placeholder="For example 98765 43210, 98765 43211"><span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:400">The email of each of these numbers also opens this person's Dialpro, with their own password.</span></label>`:''}
   <div class="field"><span>Languages they speak (used to assign leads)</span><div class="row">${(S.cfg.languages||[]).map(x=>`<label class="row small" style="gap:4px"><input type="checkbox" class="mLang" value="${esc(x)}" ${(m.languages||[]).includes(x)?'checked':''} ${isAdmin()?'':'disabled'}>${esc(x)}</label>`).join('')}</div></div>
   ${isAdmin()?`<label class="field"><span>Role</span><select class="input" id="mRole">${opt('telecaller','Telecaller – sees only their own leads',m.role)}${opt('manager','Manager – sees all leads and reports',m.role)}${opt('admin','Admin – also approves people and changes settings',m.role)}</select></label>
-  ${self?'':`<label class="row"><input type="checkbox" id="mActive" ${m.active?'checked':''}> Can sign in (untick to block access)</label>`}
+  ${self?'':`<label class="row"><input type="checkbox" id="mActive" ${m.active?'checked':''}> Can sign in</label><p class="small muted" style="margin:-6px 0 0">When someone leaves, untick this instead of pressing Remove. Their calls then stay in the reports. Give their open leads to someone else.</p>`}
   <div class="field"><span>Set a new password${self?'':' for '+esc(m.name)}</span><div class="row" style="flex-wrap:nowrap"><input class="input" id="mPass" type="text" minlength="6" autocomplete="off" placeholder="At least 6 characters" style="flex:1"><button class="btn" type="button" data-act="memberPass" data-id="${m.id}">Set password</button></div><span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:400">${self?'Use this to change your own password.':'Tell them the new password; they sign in with their email and this password.'}</span></div>`:''}
-  <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-act="closeMd">Cancel</button>${isAdmin()&&!self?`<span class="spacer"></span><button class="btn danger" type="button" data-act="memberDel" data-id="${m.id}">Remove</button>`:''}</div></form>`);
+  <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-act="closeMd">Cancel</button>${isAdmin()&&!self&&!left(m)?`<span class="spacer"></span><button class="btn danger" type="button" data-act="memberDel" data-id="${m.id}">Remove</button>`:''}</div></form>`);
   const savePhoto=async v=>{try{await R(sb.from('profiles').update({photo:v}).eq('id',m.id));await loadBase();toast(v?'Photo saved':'Photo removed');render();memberModal(m.id)}catch(err){fail(err)}};
   $('#mPhoto').onchange=async e=>{const f=e.target.files&&e.target.files[0];if(!f)return;let v;try{v=await photoData(f)}catch(err){return toast('Could not read this picture. Try a JPG or PNG photo.')}await savePhoto(v)};
   if($('#mPhotoDel'))$('#mPhotoDel').onclick=()=>savePhoto(null);
   $('#mForm').onsubmit=async e=>{e.preventDefault();const d={name:$('#mName').value.trim(),phone:$('#mPhone').value.trim()};
+    if($('#mPhones')){const no=$('#mPhones').value.split(/[,;/\n]+/).map(x=>x.replace(/\D/g,'')).filter(Boolean);if(no.some(x=>x.length<10))return toast('One of the other numbers is not complete. Please check it.');d.more_phones=no.map(x=>x.slice(-10))}
     if(isAdmin()){d.languages=$$('.mLang:checked').map(x=>x.value);d.role=$('#mRole').value;if($('#mActive'))d.active=$('#mActive').checked}
     try{await R(sb.from('profiles').update(d).eq('id',m.id));await loadBase();closeModal();toast('Saved');render()}catch(err){fail(err)}};
 }
@@ -1608,14 +1619,14 @@ V.reports={mount(){const r=S.rep;
   return head('Reports','How the team is calling and converting, for any period.',`<button class="btn" data-act="repDl">${ic('down')}Download</button>`)+
   `<div class="card rep-filters"><div class="row" style="gap:6px">${ranges.map(([k,l])=>`<button class="chip-toggle" data-act="rRange" data-v="${k}" aria-pressed="${r.preset===k}">${l}</button>`).join('')}</div>
    <div class="row" style="margin-top:12px;gap:12px;align-items:flex-end"><label class="field" style="flex:0 1 160px"><span>From</span><input class="input" type="date" id="rFrom" value="${toDateInput(r.from)}"></label><label class="field" style="flex:0 1 160px"><span>To</span><input class="input" type="date" id="rTo" value="${toDateInput(r.to)}"></label>
-   ${isMgr()?`<label class="field" style="flex:0 1 200px"><span>Caller</span><select class="input" id="rAgent">${agentOpts(r.agent,'Whole team')}</select></label>`:''}<label class="field" style="flex:1 1 220px"><span>Program</span><select class="input" id="rCamp">${campOpts(r.camp,'All programs')}</select></label></div></div>
+   ${isMgr()?`<label class="field" style="flex:0 1 200px"><span>Caller</span><select class="input" id="rAgent">${agentOpts(r.agent,'Whole team',true)}</select></label>`:''}<label class="field" style="flex:1 1 220px"><span>Program</span><select class="input" id="rCamp">${campOpts(r.camp,'All programs')}</select></label></div></div>
   <div class="set-tabs" role="tablist" style="margin-top:16px">${tabs.map(([k,l,i])=>`<button role="tab" data-act="repTab" data-v="${k}" aria-selected="${cur===k}">${ic(i)}${l}</button>`).join('')}</div>
   <div id="vb">${loadingHTML}</div>`;
 },async load(){
   const rv=S.rv;const r=S.rep;const from=r.from,to=r.to+DAY;
   const [st,cl,wc,cv]=await Promise.all([rpc('dashboard_stats',{p_from:iso(from),p_to:iso(to),p_agent:isMgr()?(r.agent||null):S.me.id,p_campaign:r.camp||null,p_tz:TZ}),R(callsQuery().limit(200)),workCalls(from,to,isMgr()?(r.agent||null):S.me.id),convData(from,to,isMgr()?(r.agent||null):S.me.id,r.camp||null)]);
   if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;S.repStats=st;const work=S.repWork=workDays(wc);S.repConv=cv;
-  const t=st.totals||{};const ag=[...(isMgr()?(r.agent?S.team.filter(m=>m.id===r.agent):agents()):[S.me]).map(m=>({name:m.name,s:st.by_agent?.[m.id]||{}})),...(st.by_agent?.ai&&!r.agent?[{name:'AI agent',s:st.by_agent.ai}]:[])];
+  const t=st.totals||{};const ag=[...(isMgr()?(r.agent?S.team.filter(m=>m.id===r.agent):S.team.filter(m=>m.active||(left(m)&&st.by_agent?.[m.id]?.n))):[S.me]).map(m=>({name:m.name+(left(m)?' (left)':''),s:st.by_agent?.[m.id]||{}})),...(st.by_agent?.ai&&!r.agent?[{name:'AI agent',s:st.by_agent.ai}]:[])];
   const mx=Math.max(1,...ag.map(x=>x.s.n||0));const ranked=ag.slice().sort((a,b)=>(b.s.conv||0)-(a.s.conv||0)||(b.s.n||0)-(a.s.n||0));
   const drows=[...S.cfg.dispositions.map(d=>({label:d.name,v:st.outcomes?.[d.id]||0,color:d.connected?'var(--c-green)':'var(--c-orange)'})),{label:'Outcome not logged yet',v:st.outcomes?._none||0,color:'var(--s8)'}].filter(x=>x.v).sort((a,b)=>b.v-a.v);
   const per=`${fmtD(from)}${to-from>DAY?' – '+fmtD(to-DAY):''}`;
@@ -2224,7 +2235,10 @@ function leadModal(id){
         if(d.stage==='lost'&&o.stage!=='lost'&&S.hasLost){const r=await askLost(1,ol);if(r===null)d.stage=o.stage;else if(typeof r==='object'){d.stage=r.stage;d.campaign_id=ol.campaign_id;un=!!r.unreach}else why=r}
         if(o.stage!==d.stage&&!(await scrOk(ol,d.stage)))d.stage=o.stage;
         await R(sb.from('leads').update(d).eq('id',id));if(o.stage!==d.stage)await addActivity(id,'stage','',{from:o.stage,to:d.stage});if(why)await rpc('set_lost_reason',{p_lead:id,p_reason:why});if(un)await markUnreach([id]);if(isMgr()&&(o.assigned_to||null)!==(d.assigned_to||null))await addActivity(id,'assign','',{to:d.assigned_to||''});closeModal();toast('Lead updated');loadDrawer()}
-      else{d.created_by=S.me.id;const {data}=await R(sb.from('leads').insert(d).select('id').single());await addActivity(data.id,'created',d.source);closeModal();toast('Lead added');openLead(data.id);if(S.view==='leads')V.leads.load()}
+      else{d.created_by=S.me.id;const {data}=await R(sb.from('leads').insert(d).select('id').single());
+        /* a language this person doesn't take: the database has handed the lead on (supabase/no-lang.sql) */
+        if(!isMgr()&&refuses(S.me.id,d.campaign_id,d.language)){closeModal();toast(`Lead added. It went to a caller who takes ${camp(d.campaign_id)?.language||d.language} leads.`);if(S.view==='leads')V.leads.load();return}
+        await addActivity(data.id,'created',d.source);closeModal();toast('Lead added');openLead(data.id);if(S.view==='leads')V.leads.load()}
     }catch(err){fail(err)}
   };
 }
@@ -2419,7 +2433,8 @@ async function runImport(btn){
         dups=Math.max(0,dups-updated)}}
     let pool=agents().filter(m=>m.role==='telecaller');if(!pool.length)pool=agents();
     const contacts=as==='_contacts';
-    const rows=list.map((d,i)=>{const r={...d,source:d.source||src,campaign_id:d.campaign_id||cid,created_by:S.me.id,assigned_to:contacts?null:as==='rr'?(pool.length?pool[i%pool.length].id:null):(as||null)};if(contacts)r.contact_only=true;if(!r.assigned_to)delete r.assigned_to;return r});
+    const turn=as==='rr'?shareOut(list.map(d=>({campaign_id:d.campaign_id||cid,language:d.language})),pool.map(m=>m.id)):[];
+    const rows=list.map((d,i)=>{const r={...d,source:d.source||src,campaign_id:d.campaign_id||cid,created_by:S.me.id,assigned_to:contacts?null:as==='rr'?turn[i]:(as||null)};if(contacts)r.contact_only=true;if(!r.assigned_to)delete r.assigned_to;return r});
     let done=0;for(const c of chunk(rows,500)){await R(sb.from('leads').insert(c));done+=c.length;btn.textContent=`Importing… ${done}/${rows.length}`}
     closeModal();toast(`${rows.length} ${contacts?'contacts added to the contact list':'leads imported'}${updated?`, ${updated} existing leads updated`:''}${dups?`, ${dups} already in the CRM skipped`:''}`);if(contacts)S.lf.fu='contacts';go('leads');
   }catch(e){btn.disabled=false;btn.textContent='Import leads';fail(e)}
@@ -2544,10 +2559,12 @@ function showAuth(msg){
   $('#authForm').onsubmit=async e=>{e.preventDefault();const email=$('#aEmail').value.trim(),password=$('#aPass').value;const m=$('#aMsg');m.className='small muted';m.textContent='Please wait…';
     try{
       if(S.authMode==='up'){const {data,error}=await sb.auth.signUp({email,password,options:{data:{name:$('#aName').value.trim()}}});if(error)throw error;if(!data.session){S.authMode='in';return showAuth({ok:true,text:'Account created. Check your email to confirm it, then sign in.'})}}
-      else{const {error}=await sb.auth.signInWithPassword({email,password});if(error)throw error}
+      else{const {error}=await sb.auth.signInWithPassword({email:await loginMail(email),password});if(error)throw error}
       await afterLogin();
     }catch(err){m.className='small prio-hot';m.textContent=err.message==='Invalid login credentials'?'Wrong email or password.':err.message}};
 }
+/* a caller with several mobile numbers can use the email of any of them (function login_email in supabase/team-numbers.sql) */
+async function loginMail(typed){try{const {data}=await sb.rpc('login_email',{p_email:typed});return typeof data==='string'&&data?data:typed}catch(_){return typed}}
 function showNewPass(){
   $('#app').hidden=true;const a=$('#auth');a.hidden=false;
   a.innerHTML=`<form class="auth" id="npForm"><div class="brand"><img class="auth-logo" src="media/ggf-emblem.png" alt="Global Gold Foundation"><span>Dialbook</span></div><h2>Set a new password</h2>
@@ -2634,7 +2651,7 @@ document.addEventListener('click',async e=>{
     case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&navOk(k)).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}${isAdmin()&&lookGet()==='soft'?`<button class="li btn" style="justify-content:flex-start" data-act="tintPick"><i class="tint-dot" style="background:${TINT_SW[tintGet()]}"></i>Colour: ${TINTS[tintGet()]}</button>`:''}${isAdmin()?`<button class="li btn" style="justify-content:flex-start" data-act="lookTog">${ic('image')}Look: ${LOOKS[lookGet()]} (tap to switch everyone to ${LOOKS[lookGet()==='ws'?'soft':'ws']})</button>`:''}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
     case'authMode':S.authMode=v;showAuth();break;
     case'authForgot':{const email=($('#aEmail')?.value||'').trim(),m=$('#aMsg');if(!email){m.className='small prio-hot';m.textContent='Type your email above, then press Forgot password.';break}
-      m.className='small muted';m.textContent='Please wait…';const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+      m.className='small muted';m.textContent='Please wait…';const {error}=await sb.auth.resetPasswordForEmail(await loginMail(email),{redirectTo:location.origin+location.pathname});
       if(error){m.className='small prio-hot';m.textContent=error.message}else{m.className='small';m.textContent='If this email has an account, a reset link is on its way. Open it on this device to set a new password.'}break}
     case'recheck':afterLogin();break;
     case'nlF':{const f=NL_F.some(([k])=>k===t.dataset.v)?t.dataset.v:'all';S.nlF=f;const box=$('#nlBox'),c=S.nlCtx;if(!box||!c)break;
@@ -2731,7 +2748,7 @@ document.addEventListener('click',async e=>{
         box.querySelector('source').onerror=no;box.querySelector('audio').onerror=no}catch(e){t.disabled=false;throw e}break}
     case'addNote':{const tx=$('#dwNoteAdd').value.trim();if(!tx||!S.openLead)return;await addActivity(S.openLead,'note',tx);$('#dwNoteAdd').value='';loadDrawer();break}
     case'expTransfers':saveCSV(`lead-transfers-${toDateInput(S.rep.from)}-to-${toDateInput(S.rep.to)}.csv`,[['Date & time','Lead','Phone','From','To','By','Reason'],...(S.repTransfers||[]).map(a=>[new Date(a.created_at).toLocaleString('en-IN'),a.lead?.name||'',a.lead?.phone||'',nameOf(a.data.from),nameOf(a.data.to),nameOf(a.actor_id),a.data.note||''])]);break;
-    case'leadTransfer':{const l=S.lead;if(!l)break;const others=agents().filter(m=>m.id!==l.assigned_to);
+    case'leadTransfer':{const l=S.lead;if(!l)break;const others=agents().filter(m=>m.id!==l.assigned_to&&!refuses(m.id,l.campaign_id,l.language));
       modal(`<h2>Transfer ${esc(l.name||'this lead')}</h2><p class="small muted">The lead, its calls and notes move to your colleague. ${isMgr()?'':'You will no longer see it. '}Admins see every transfer in Reports.</p>
         <label class="field" style="margin-top:12px"><span>Give it to</span><select class="input" id="trTo">${opt('','Choose…')}${others.map(m=>opt(m.id,m.name+((m.languages||[]).length?' ('+m.languages.join(', ')+')':''))).join('')}</select></label>
         <label class="field" style="margin-top:10px"><span>Reason (required)</span><input class="input" id="trNote" placeholder="e.g. Telugu lead"></label>
