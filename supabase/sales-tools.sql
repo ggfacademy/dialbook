@@ -132,6 +132,7 @@ grant execute on function public.today_progress(text, boolean) to authenticated;
 /* ------------------------------------------------------------------ */
 -- Contact-list numbers that match: program, language, city (part of the name), tag. '' / null = any.
 -- Numbers already in a running sequence, or that already got this sequence, are left out.
+-- (batch-files.sql replaces this function: run that file again after this one)
 create or replace function public.contact_batch_pick(p_seq uuid, p_campaign uuid, p_language text, p_city text, p_tag text)
 returns table(id uuid, created_at timestamptz)
 language sql stable security definer set search_path = public as $$

@@ -283,7 +283,7 @@ Run `supabase/sales-tools.sql` once in the SQL Editor, then redeploy the **leads
 ### Sending files on WhatsApp (brochures, certificate samples)
 
 Run `supabase/wa-media.sql` once. In a WhatsApp chat, **📎 Attach file** sends a file from the shared **files library**
-(upload a brochure once, everyone can send it), or the course's certificate sample. Files are public links, so keep ID
+(upload a brochure once, everyone can send it), the designs and payment code of the next batches, or the course's certificate sample. Files are public links, so keep ID
 proofs out of it. It works inside the 24-hour reply window. Providers: Meta and Twilio send the file itself; for
 "Other WhatsApp API" (Interakt) fill **File message body** in the number's settings, otherwise the file goes as a link.
 For Interakt this format works (sends a real attachment):
@@ -334,6 +334,46 @@ timing, dates, venue), fills them in for the existing Gold Appraisal (GAC) campa
 - A campaign's own AI agent (Campaigns → Edit) is used for all its leads; campaigns without one use the language agents.
 - The MSME application form link and message carry the lead's course.
 - `supabase/gold-audit-scripts.sql` (run after `courses.sql`) adds the Gold Audit call scripts in English, Hindi, Tamil and Telugu.
+
+### Posters, pamphlets and payment codes of each batch
+
+MSME makes a new payment page (a new QR code) for every batch and closes it when the batch starts. Posters and pamphlets carry the
+dates of one batch too. So Dialpro keeps them **per batch**, and always uses those of the program's next batch that has not started.
+
+For every new batch, an admin or manager does this once:
+1. Add the batch to the training Google Calendar (e.g. "MSME GAC CHN"). It shows in **Training calendar** within half an hour.
+   The title must contain **MSME** (or **GJSCI** for that course): any other (e.g. "IB CHN GAC") is a training held for one company, and
+   messages never use it.
+2. **Training calendar → Designs** on that batch: add the poster, the pamphlets, the Day-1 reminder and the newspaper ad (JPG or PNG, up to 5 MB).
+3. In the same window press **Add** under **Payment code** (or open **Campaigns → Payment QR**), paste the payment link MSME gave for this
+   batch and press **Make QR code**. Scan it once with a phone, then press **Use this QR**. If the link was saved on the wrong batch before,
+   Dialpro says so and offers **Move it to …**.
+
+What Dialpro does with them:
+- **Poster:** in the first WhatsApp message to new enquiries, in the chat with people who write first, and in announcements of the batch.
+  Who gets it with the welcome messages does not get the waiting announcement of the same batch as well.
+  Without a poster the pamphlet goes out, and without both the course's sample certificate, never the poster of an earlier batch.
+- **Pamphlet 1:** in the Tamil message of the next day (Chennai and Trichy). All designs can be picked in a chat under **File** and **Template**.
+- **Payment code:** in every payment message. Without a code the message waits, the other messages go on, and everyone who waited gets it
+  as soon as the code is added. The Dashboard, Campaigns, Automations and the Training calendar say which batch has no code yet.
+- **When a batch starts**, Dialpro goes on with the next one by itself. If no other batch is planned, messages say "To be announced".
+- **When a batch is moved in the calendar**, its poster and pamphlet are held back until a manager presses **Dates are right** or adds new ones.
+- **An event that was deleted by mistake** gets its files back when it is put into the calendar again within two weeks.
+
+Install: run `supabase/batch-files.sql` in the SQL Editor (after the files named at its top, and again whenever one of them is run again),
+then redeploy the `whatsapp` function.
+
+Going back to an older `whatsapp` function (before `batch-files.sql`): it knows nothing about batches and sends the picture saved in each
+payment message, which can be the closed page of an earlier batch, also to people who are waiting for a code. So first switch off the
+payment messages of the programs that have no code now. This does it and shows their names:
+
+```sql
+update nurture_sequences q set active = false from settings s, jsonb_each(s.data->'autoMsg'->'campStages') c
+ where s.id = 1 and q.active and q.id::text = c.value->>'negotiation' and coalesce((program_payment(c.key::uuid)->>'missing')::boolean, false)
+returning q.name;
+```
+
+Switch them on again (**Automations → Single messages**) as soon as the newer function is back, or people who ask to pay get nothing.
 
 ## Backups (daily, to Dropbox)
 
@@ -393,6 +433,7 @@ supabase/team-chat.sql               team chat between telecallers, managers and
 supabase/team-files.sql              photos and files in team chat (private storage bucket, up to 10 MB)
 supabase/sources-caps.sql            lead sources always saved in CAPITAL letters
 supabase/training-calendar.sql        Training calendar: batches read from a Google Calendar (iCal link) every 30 min
+supabase/batch-files.sql             posters, pamphlets and payment code of each batch (run it last, and again after the files named at its top)
 supabase/courses.sql                 course details per campaign (fee, duration, timing, dates, venue) and the Gold Audit campaign
 supabase/gold-audit-scripts.sql      Gold Audit and Appraisal call scripts (English, Hindi, Tamil, Telugu)
 supabase/gjsci-scripts.sql           GAC with the GJSCI certificate: call scripts (English, Tamil, Telugu)

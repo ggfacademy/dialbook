@@ -800,7 +800,7 @@ export function batchDates(a: string, b?: string): string {
 async function nextBatch(campName: string): Promise<string> {
   const today = new Date(Date.now() + 330 * 60e3).toISOString().slice(0, 10);   // India date: a batch starting today is too late
   const { data } = await admin.from("training_batches").select("title,starts,ends").gt("starts", today).order("starts").limit(40);
-  const b = (data || []).find((x: Obj) => batchForProgram(x.title, campName));
+  const b = (data || []).find((x: Obj) => /\b(msme|gjsci)\b/i.test(x.title) && batchForProgram(x.title, campName));   // else it is a training held for one company (batch_program)
   return b ? batchDates(b.starts, b.ends) : "";
 }
 /** An example answer near the program's city, so the reply comes as "town, state". */
@@ -981,10 +981,10 @@ export function chatText(body: string, params: string[]): string {
 }
 const NO_ANSWER = /did not answer within|answered 504/i;
 /** Only once, while the chat is open, and not when the team already answered there or a picture is in the chat or on its way. */
-async function posterFits(e: Obj): Promise<boolean> {
+async function posterFits(e: Obj, noCode = false): Promise<boolean> {   // noCode: the program's next batch has no payment code yet
   if (!e.seq.auto_enroll || e.step > 0 || e.last_sent_at) return false;
   const { data: l } = await admin.from("leads").select("stage,dnd").eq("id", e.lead.id).maybeSingle();   // as it is now: this run may have read it a minute ago
-  if (!l || l.dnd || !["new", "contacted", "followup", "interested"].includes(l.stage)) return false;
+  if (!l || l.dnd || !["new", "contacted", "followup", "interested", ...(noCode ? ["negotiation"] : [])].includes(l.stage)) return false;   // "PAY": the payment message goes instead, if there is a code
   const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true })
     .eq("lead_id", e.lead.id).eq("account_id", e.seq.account_id).eq("direction", "in").gt("created_at", new Date(Date.now() - 23 * 3600e3).toISOString());   // normal messages are allowed for 24 hours
   if (!count) return false;
@@ -997,14 +997,48 @@ async function posterFits(e: Obj): Promise<boolean> {
   const { data: also } = await admin.from("nurture_enrollments").select("step,seq:nurture_sequences(active,steps)")
     .eq("lead_id", e.lead.id).eq("status", "active").neq("id", e.id).lte("next_at", new Date().toISOString());
   const names = [...new Set(out.map((m: Obj) => m.template_name || String(m.body || "").match(/^Template: (\S+)/)?.[1]).filter(Boolean))];   // "Template: …" = sent from Interakt's own campaign page
-  const ids = (also || []).map((x: Obj) => x.seq?.active && x.seq.steps?.[x.step]?.template_id).filter(Boolean);
+  let ids = (also || []).map((x: Obj) => x.seq?.active && x.seq.steps?.[x.step]?.template_id).filter(Boolean);
+  if (noCode && ids.length) {   // a payment message without a code waits: it is not on its way
+    const { data: t } = await admin.from("wa_templates").select("id,name,header_type").in("id", ids);
+    ids = (t || []).filter((x: Obj) => !isPayment(x)).map((x: Obj) => x.id);
+  }
   const pics = async (col: string, vals: unknown[]) => vals.length ? (await admin.from("wa_templates").select("id", { count: "exact", head: true }).in(col, vals).eq("header_type", "image")).count || 0 : 0;
   return !(await pics("name", names)) && !(await pics("id", ids));
 }
 
+/* MSME makes a new payment page for every batch and closes it when the batch starts, so a payment message takes the code of the
+   program's next batch at the moment it is sent (supabase/batch-files.sql). null = a program without batches in the calendar. */
+const isPayment = (t: Obj) => t.header_type === "image" && /^payment/i.test(String(t.name || ""));
+const NO_CODE = "Waiting for the payment code";   // payment_release() in the database looks for these words
+async function paymentOf(campaign: unknown, seen: Obj): Promise<Obj | null> {
+  const id = String(campaign || "");
+  if (!id) return null;
+  if (id in seen) return seen[id];
+  const { data, error } = await admin.rpc("program_payment", { p_campaign: id });
+  if (error) throw new Error(`program_payment: ${error.message}`);
+  if (!data?.missing) seen[id] = data || null;   // "no code" is asked again for every person: a manager may add it during this run
+  return data || null;
+}
+/** A flow made by hand that belongs to no program: a payment message whose words name a city is about that city's program, whatever
+ *  program the lead is in. (All of them name Chennai as well: MSME's office, and where a bank draft is payable.) "" = a general one. */
+async function programOfTemplate(tpl: Obj, words: string, stages: Obj): Promise<string> {
+  const { data: flows, error: fErr } = await admin.from("nurture_sequences").select("id,steps").in("id", Object.values(stages).map((s) => (s as Obj)?.negotiation).filter(Boolean));   // on or off
+  const { data: all, error } = await admin.from("campaigns").select("id,name");
+  if (fErr || error) throw new Error((fErr || error)!.message);
+  const uses = (c: Obj) => (flows || []).some((q: Obj) => q.id === stages[c.id]?.negotiation && Array.isArray(q.steps) && q.steps.some((x: Obj) => x.template_id === tpl.id));
+  const named = (L: Obj[], said: string): Obj | undefined => {   // the city, and the course when two programs are in that city
+    const text = said.replace(/(MSME|TDC|payable at),?\s+Chennai/gi, "").toLowerCase();
+    const part = (c: Obj) => String(c.name || "").toLowerCase().split(/\s[-–]\s/).map((x) => x.trim());
+    const hit = L.filter((c) => part(c)[1] && text.includes(part(c)[1])), both = hit.filter((c) => text.includes(part(c)[0]));
+    return both.length === 1 ? both[0] : hit.length === 1 ? hit[0] : undefined;   // several cities: everybody's own program
+  };
+  return (named((all || []).filter(uses), String(tpl.body || "")) || named(all || [], words))?.id || "";
+}
+
 async function runNurture(): Promise<Obj> {
   const late = runClock();
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st, error: stErr } = await admin.from("settings").select("data").eq("id", 1).single();
+  if (stErr) throw new Error(stErr.message);   // without the settings nobody knows whose code "Payment - CHN" carries
   const cfg: Obj = st?.data || {};
   const nu: Obj = cfg.nurture || {};
   const h = istHour(), from = Number(nu.startHour ?? 9), to = Number(nu.endHour ?? 20);
@@ -1014,7 +1048,7 @@ async function runNurture(): Promise<Obj> {
   late();   // a slow video must not take the turn of the messages as well
   const nowIso = new Date().toISOString();
   // Only flows that are on: people of a flow that is switched off wait outside the queue, or 100 of them would block everyone else
-  const { data: on, error: onErr } = await admin.from("nurture_sequences").select("id").eq("active", true);
+  const { data: on, error: onErr } = await admin.from("nurture_sequences").select("id,steps").eq("active", true);
   if (onErr) throw new Error(onErr.message);
   const ids = (on || []).map((q: Obj) => q.id);
   const { data: due, error } = await admin.from("nurture_enrollments")
@@ -1024,6 +1058,8 @@ async function runNurture(): Promise<Obj> {
   const out = { sent: 0, failed: 0, stopped: 0, done: 0, waiting: 0, paused: 0, posters: 0, videos };
   const names: Obj = {};
   const accounts: Obj = {};
+  const payments: Obj = {};
+  const stages: Obj = cfg.autoMsg?.campStages || {};
   for (const e of due || []) {
     if (late()) break;
     const set = (patch: Obj) => admin.from("nurture_enrollments").update(patch).eq("id", e.id);
@@ -1040,7 +1076,9 @@ async function runNurture(): Promise<Obj> {
       const { count } = await admin.from("wa_messages").select("id", { count: "exact", head: true })
         .eq("lead_id", lead.id).eq("direction", "in").eq("auto_answer", false).gt("created_at", e.enrolled_at);   // answers to the dates/fee questions don't count
       if (count) {
-        inChat = nu.poster !== false && await posterFits(e);
+        let noCode = false;
+        try { noCode = !!(await paymentOf(seq.campaign_id || lead.campaign_id, payments))?.missing; } catch (err) { console.error(err); }
+        inChat = nu.poster !== false && await posterFits(e, noCode);
         if (!inChat) { await stop("Replied on WhatsApp"); continue; }
       }
     }
@@ -1051,11 +1089,15 @@ async function runNurture(): Promise<Obj> {
     if (!step) { await set({ status: "done" }); out.done++; await callNow(); continue; }
     if (!seq.account_id) { await stop("The sequence has no WhatsApp number"); continue; }
     if (!step.template_id) { await stop(`Step ${e.step + 1} has no template`); continue; }
-    const { data: tpl } = await admin.from("wa_templates").select("*").eq("id", step.template_id).maybeSingle();
+    // Something could not be read: again in ten minutes. Not at once, or 100 people whose read keeps failing would block everyone else
+    const later = () => { out.waiting++; return set({ next_at: new Date(Date.now() + 6e5).toISOString() }).eq("step", e.step).eq("status", "active").lte("next_at", nowIso); };
+    const { data: tpl, error: tErr } = await admin.from("wa_templates").select("*").eq("id", step.template_id).maybeSingle();
+    if (tErr) { console.error("template:", tErr.message); await later(); continue; }
     if (!tpl || tpl.account_id !== seq.account_id) { await stop(`Step ${e.step + 1}: template not found for this number`); continue; }
     if (!accounts[seq.account_id]) {
-      const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", seq.account_id).maybeSingle();
-      const { data: s } = await admin.from("wa_secrets").select("data").eq("account_id", seq.account_id).maybeSingle();
+      const { data: acc, error: aErr } = await admin.from("wa_accounts").select("*").eq("id", seq.account_id).maybeSingle();
+      const { data: s, error: sErr } = await admin.from("wa_secrets").select("data").eq("account_id", seq.account_id).maybeSingle();
+      if (aErr || sErr) { console.error("account:", (aErr || sErr)!.message); await later(); continue; }
       accounts[seq.account_id] = acc ? { acc, sec: s?.data || {} } : null;
     }
     const a = accounts[seq.account_id];
@@ -1087,6 +1129,42 @@ async function runNurture(): Promise<Obj> {
         continue;
       }
     }
+    // A payment message: the code of the next batch of the flow's program ("Payment - CHN" is always about Chennai, whatever
+    // program the lead is in). No code yet: a welcome flow goes on, and the lead gets the code as soon as a manager adds it.
+    // An announcement keeps the picture that was chosen for its batch.
+    let code = "";
+    if (isPayment(tpl) && !/^Announcement/.test(String(seq.name || ""))) {
+      const own = Object.keys(stages).filter((c) => stages[c]?.negotiation === seq.id);
+      let pay: Obj | null;
+      try {
+        const program = seq.campaign_id || (own.includes(String(lead.campaign_id)) ? lead.campaign_id : own[0]) || await programOfTemplate(tpl, String(step.params ?? ""), stages) || lead.campaign_id;
+        // moved to another program that has a payment message of its own: that one goes out, not the code of the program they left
+        const left = seq.auto_enroll && lead.campaign_id && String(lead.campaign_id) !== String(program) && stages[String(lead.campaign_id)]?.negotiation;
+        pay = left ? { missing: true } : await paymentOf(program, payments);
+      } catch (err) { console.error(err); await later(); continue; }
+      if (pay?.missing) {
+        out.waiting++;
+        if (!seq.auto_enroll) {   // not if the code came in meanwhile and payment_release() has just let them go
+          await set({ next_at: new Date(Date.now() + 12 * 3600e3).toISOString(), last_error: NO_CODE }).eq("step", e.step).eq("status", "active").lte("next_at", nowIso);
+          continue;
+        }
+        const then = next ? new Date(Math.max(new Date(e.enrolled_at).getTime() + Number(next.day || 0) * 864e5, Date.now() + (behind ? 864e5 : 0))).toISOString() : null;
+        const { data: how, error: pErr } = await admin.rpc("payment_when_ready", { p_enrollment: e.id, p_step: e.step, p_next: then });
+        if (pErr) { console.error("payment_when_ready:", pErr.message); await set({ next_at: new Date(Date.now() + 6e5).toISOString() }).eq("step", e.step).eq("status", "active"); }
+        else if (how === "moved") await finish();
+        continue;
+      }
+      code = String(pay?.qr || "");
+      if (code) {
+        // They got this very code from another flow since this one began ("Payment pending" in the first hour): not a second time,
+        // unless WhatsApp refused it. It says so a moment after it took the message, so the activity alone proves nothing.
+        const { data: had } = await admin.from("activities").select("created_at").eq("lead_id", lead.id).eq("kind", "msg").eq("data->>code", code).neq("data->>seq", seq.id)
+          .gte("created_at", e.enrolled_at).order("created_at", { ascending: false }).limit(1);
+        const { count } = had?.length ? await admin.from("wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("direction", "out").ilike("template_name", "payment%")
+          .neq("status", "failed").gte("created_at", new Date(new Date(had[0].created_at).getTime() - 6e4).toISOString()) : { count: 0 };
+        if (count) { if (await advance({}, 1)) await finish(); continue; }
+      }
+    }
     // WhatsApp blocked this person's last marketing message: the next one is blocked half the time too, so marketing
     // pauses for a week (supabase/wa-marketing-pause.sql). If the check itself fails, the message goes as usual.
     if (tpl.category === "MARKETING" && !inChat) {   // a normal message in an open chat is not a marketing message
@@ -1109,6 +1187,8 @@ async function runNurture(): Promise<Obj> {
       const { data: c } = await admin.from("campaigns").select("*").eq("id", lead.campaign_id).maybeSingle();
       program = c?.name || ""; if (c?.details && typeof c.details === "object") det = c.details;
     }
+    // "Only a few seats are left for …, To be announced": a later message about the dates is left out while no batch is planned (program_sync)
+    if (e.step > 0 && det.dates === "To be announced" && String(step.params ?? "").includes("{dates}")) { if (await advance({}, 0)) await finish(); continue; }
     const line = (x: unknown) => String(x || "").replace(/\s*\n\s*/g, ", ");
     const video = /^https:\/\/\S+$/i.test(String(det.video || "").trim()) ? String(det.video).trim() : "";
     let videoNote = "";
@@ -1142,7 +1222,7 @@ async function runNurture(): Promise<Obj> {
         .eq("id", e.id).eq("step", 0).eq("status", "active").lte("next_at", nowIso).select("id");
       if (!mine?.length) continue;   // changed meanwhile
       let r: Obj;
-      try { r = await deliver(a.acc, a.sec, lead, { text: chatText(tpl.body, params), media: { type: "image", url: picture, name: `Poster.${/\.png(\?|$)/i.test(picture) ? "png" : "jpg"}` }, params: [], senderId: null, note: "Poster sent (they wrote first)", data: { poster: seq.id } }); }
+      try { r = await deliver(a.acc, a.sec, lead, { text: chatText(tpl.body, params), media: { type: "image", url: code || picture, name: `Poster.${/\.png(\?|$)/i.test(code || picture) ? "png" : "jpg"}` }, params: [], senderId: null, note: "Poster sent (they wrote first)", data: { poster: seq.id } }); }
       catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
       if (r.status === "sent") { out.posters++; out.stopped++; }
       else if (NO_ANSWER.test(String(r.error || ""))) out.failed++;   // it may have arrived all the same: not again
@@ -1152,7 +1232,7 @@ async function runNurture(): Promise<Obj> {
     if (!(await advance({ last_sent_at: nowIso }, 3600e3))) continue;   // changed meanwhile: the next run takes this person
     const back = (patch: Obj) => admin.from("nurture_enrollments").update({ step: e.step, status: "active", last_sent_at: e.last_sent_at || null, ignore_pause: !!e.ignore_pause, ...patch }).eq("id", e.id).eq("step", e.step + 1).eq("status", next ? "active" : "done");
     let r: Obj;
-    try { r = await deliver(a.acc, a.sec, lead, { template: tpl, params, headerUrl: step.header_url || "", senderId: null, note: `Nurture: ${seq.name} · step ${e.step + 1} (${tpl.name})`, data: { seq: seq.id, tpl: tpl.id } }); }
+    try { r = await deliver(a.acc, a.sec, lead, { template: tpl, params, headerUrl: code || step.header_url || "", senderId: null, note: `Nurture: ${seq.name} · step ${e.step + 1} (${tpl.name})`, data: { seq: seq.id, tpl: tpl.id, ...(code ? { code } : {}) } }); }
     catch (err) { r = { status: "failed", error: err instanceof Error ? err.message : String(err) }; }
     if (r.status !== "sent") { await tryLater(r.error, back); continue; }
     out.sent++;

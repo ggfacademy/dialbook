@@ -80,6 +80,7 @@ language sql immutable as $$
 $$;
 
 -- (Replaced by ai-backup.sql, which also marks the lead Hot and alerts its telecaller: run that one after this file.)
+-- (batch-files.sql corrects one of its notes: run that file again after this one)
 create or replace function public.wa_reply_auto() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare a text; l public.leads; note text;

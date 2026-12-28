@@ -11,6 +11,7 @@ alter table public.training_batches add column if not exists poster_url text not
 
 -- 2. Keep each program's details and its welcome poster in step with the Training calendar: the next batch's dates
 --    (also saved as the program's dates), venue and poster (the batch's own, else the city's poster on the website)
+-- (batch-files.sql replaces this function: run that file again after this one)
 create or replace function public.program_sync() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare r record; b public.training_batches; c public.campaigns; d text; v text; poster text; tpl uuid; p text; out jsonb := '[]'::jsonb;
@@ -57,6 +58,7 @@ end $$;
 revoke execute on function public.program_sync() from anon, authenticated, public;
 
 -- A manager sets (or clears) a batch's poster from the Training calendar
+-- (batch-files.sql replaces this function: run that file again after this one)
 create or replace function public.training_batch_poster(p_uid text, p_url text) returns void
 language plpgsql security definer set search_path = public as $$
 begin

@@ -77,6 +77,7 @@ begin
 end $$;
 
 -- Read Google's answer and refresh the batches (from 90 days ago on; past batches stay for reference)
+-- (batch-files.sql replaces this function: run that file again after this one)
 create or replace function public.training_cal_apply() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare c public.training_cal_config; r record; n int := 0;

@@ -88,6 +88,7 @@ language sql stable security definer set search_path = public as $$
    limit 1
 $$;
 
+-- (batch-files.sql replaces this function: run that file again after this one)
 create or replace function public.nurture_auto_enroll() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare best uuid; cur public.nurture_enrollments;
@@ -112,6 +113,7 @@ create trigger nurture_auto_enroll after insert or update of campaign_id, langua
   for each row execute function public.nurture_auto_enroll();
 
 -- Managers: enrol existing open leads of the sequence's program, language and cities (added in the last p_days days)
+-- (batch-files.sql replaces this function: run that file again after this one)
 create or replace function public.nurture_enroll_existing(p_seq uuid, p_days int default 30) returns int
 language plpgsql security definer set search_path = public as $$
 declare s public.nurture_sequences; n int;
