@@ -64,11 +64,48 @@ create trigger calls_missed_callback after insert on public.calls for each row e
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 3. Act on short WhatsApp replies (the messages ask candidates to reply YES / PAY / CALL / STOP / LATER; buttons send
---    "Reserve my seat" etc.). Only short replies (up to 30 letters) are read; anything else is left for the team.
+--    "Reserve my seat" etc.). Only short replies (up to 30 letters) are read; anything else is left for the team, except a
+--    request not to be contacted (wa_asks_stop, 29 Dec 2026): that marks the lead "Do not contact" like STOP.
+-- "Don't call me", "please do not message me", "I am not interested, don't contact me": this person asks us to leave them
+-- alone. True only when the message says nothing else. "Don't call now", "don't call before 5", "don't call, message me" and
+-- "why don't you call me" are no such request: the team reads them.
+create or replace function public.wa_asks_stop(p_body text) returns boolean
+language plpgsql immutable as $$
+declare
+  t text := lower(coalesce(p_body, '')); s text;
+  no_wish constant text := '(not (at all )?(interested|intrested|intersted|intrest|interest|needed|need|required)|no (interest|need)|dont (interest|need|want)|uninterested|wrong number)';
+  core constant text := '(dont|stop)( (call|calls|cal|calling|phone|phoning|ring|contact|contacting|message|messages|messaging|msg|msgs|text|texts|texting|disturb|disturbing|send|sending|give|whatsapp|sms|ads|promotions|information|info|details|or|dont))+';
+begin
+  if t = '' or length(t) > 200 then return false; end if;
+  t := btrim(regexp_replace(translate(t, '’‘`´', ''''''''''), '[][\s,.;:!()/&|_*#+=<>~"“”–—\u2190-\u2BFF\uFE00-\uFE0F\U0001F000-\U0001FAFF-]+', ' ', 'g'));
+  t := regexp_replace(t, '\m(do ?n[o'']? ?t|do no|do not|don t|dont|dnt|never|no more)\M(?! you\M)', 'dont', 'g');
+  -- in the languages of our customers: "call pannatheenga", "call cheyakandi", "call mat karo", "call madabedi"
+  if array_length(regexp_split_to_array(t, ' '), 1) <= 7 and (
+       t ~ '\m(call|calls|phone|msg|message|messages|whatsapp|contact|disturb|tholl?ai|thondharavu|thondaravu) (\S+ )?(pann?a+(th|dh|d)[ei]+nga|pann?a ?vend[ae]+m|anupp?a+(th|dh|d)[ei]+nga|anupp?a ?vend[ae]+m|chey+a?k+andi|chey+[ao]?(v?addu|v?oddu|v?odhu)|chey+ak+u|petta?kandi|pampa?kandi|pamp(oddu|avaddu)|ma+da? ?bed[aei]+|ma+d ?bed[aei]+|kali?sa? ?bed[aei]+|(mat|math|na) (kar|kr|bhej)\S*)( (sir|madam|please|pls|plz|anna|akka|andi|bro|ji))*$'
+    or (t ~ '(call|phone|msg|message|contact|கால்|போன்|ஃபோன்|மெசேஜ்|தொல்லை|தொடர்பு|அழை|கூப்பிட|కాల్|ఫోన్|మెసేజ్|ಕಾಲ್|ಕರೆ|ಫೋನ್|ಮೆಸೇಜ್|कॉल|काल|फोन|फ़ोन|मैसेज|मेसेज|संपर्क)'
+        and t ~ '(பண்ணாதீங்க|பண்ணாதீர்கள்|பண்ண வேண்டாம்|செய்ய வேண்டாம்|செய்யாதீர்கள்|அழைக்க வேண்டாம்|அழைக்காதீர்கள்|கூப்பிடாதீங்க|அனுப்ப வேண்டாம்|அனுப்பாதீங்க|அனுப்பாதீர்கள்|கொள்ள வேண்டாம்|చేయకండి|చెయ్యకండి|చేయవద్దు|చేయొద్దు|చెయ్యొద్దు|పంపకండి|పంపవద్దు|పంపొద్దు|ಮಾಡಬೇಡಿ|ಕಳಿಸಬೇಡಿ|ಕಳುಹಿಸಬೇಡಿ|मत करो|मत करना|मत करें|मत कीजिए|मत कीजिये|न करें|ना करें|मत भेजो|मत भेजें|मत भेजिए|न भेजें)( (sir|madam|please|சார்|సర్|సార్|ಸರ್|सर))*$'))
+  then return true; end if;
+  if t !~ '\m(dont|stop)\M' then return false; end if;
+  -- a complaint, not a request: "you don't call me", "nobody ..."
+  if regexp_replace(t, '\mthank (you|u)\M', ' ', 'g') ~ '\m(u|you|ur|your|they|he|she|we|nobody|no one|anyone|anybody|staff|team)\M.*\mdont\M' then return false; end if;
+  -- the other way is welcome: "don't call, message me", "don't message, call me"
+  if t ~ '\m(dont|stop) (call|calls|calling|cal|phone|ring)( me| us| pls| plz| please| sir)* (only |just )?(message|msg|text|whatsapp|send|sms|chat|mail)\M'
+     or t ~ '\m(dont|stop) (message|messages|msg|msgs|text|whatsapp|sms|send \S+)( me| us| pls| plz| please| sir)* (only |just )?(call|cal|phone|ring)\M' then return false; end if;
+  t := regexp_replace(t, '\m((here|there) ?after|(from )?now (on|onwards)|from now|in (the )?future|any ?more|again|ever|further|at all|one more time)\M', ' ', 'g');
+  -- only for the moment, or with a condition
+  if t ~ '\d' or t ~ '\m(now|today|tomorrow|tmrw|tonight|before|after|until|untill|till|later|morning|evening|afternoon|night|noon|sunday|monday|tuesday|wednesday|thursday|friday|saturday|time|timing|busy|meeting|driving|work|working|duty|office|week|month|day|days|hour|hours|minutes?|when|why|if|unless|but|only|just|instead|because|bcz|cause|continuously|frequently|often|much|many|daily|everyday|waste)\M' then return false; end if;
+  t := regexp_replace(btrim(regexp_replace(t, '\s+', ' ', 'g')), '\m' || no_wish || '\M', 'nowish', 'g');
+  -- "not interested …": what stands between is free ("thanks for calling me and notify me"), the request ends the message
+  s := btrim(regexp_replace(regexp_replace(t, '\m(please|pls|plz|plss|kindly|sir|madam|mam|maam|ma''am|bro|anna|akka|ji|andi|garu|hi|hello|ok|okay|thank you|thanks|thank u|sorry|dear|team|and|also|to|me|us|my|this|number|no|mobile|on|any|your|u|guys|like|it|more)\M', ' ', 'g'), '\s+', ' ', 'g'));
+  return s ~ ('^' || core || '( (i am |i''m |im |i m |am )?nowish)?$')
+      or (t ~ '\mnowish\M' and s ~ ('(^| )' || core || '$'));
+end $$;
+
 create or replace function public.wa_reply_action(p_body text) returns text
 language sql immutable as $$
   with n as (select btrim(regexp_replace(upper(regexp_replace(coalesce(p_body, ''), '[^A-Za-z ]', ' ', 'g')), '\s+', ' ', 'g')) b)
   select case
+    when public.wa_asks_stop(p_body) then 'stop'
     when length(coalesce(p_body, '')) > 30 then null
     when b in ('YES','Y','S','YES PLEASE','YES SIR','YES MAM','RESERVE MY SEAT','BOOK MY SEAT','BOOK SEAT','INTERESTED','I AM INTERESTED','IM INTERESTED') then 'yes'
     when b in ('PAY','PAYMENT','PAYMENT LINK','SEND PAYMENT LINK','PAYMENT DETAILS','QR','QR CODE','SEND QR') then 'pay'
