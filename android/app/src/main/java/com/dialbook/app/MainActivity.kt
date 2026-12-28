@@ -33,7 +33,7 @@ class MainActivity : BaseActivity() {
         val p = Prefs(this)
         when {
             !p.connected -> connectScreen()
-            !p.loggedIn -> loginScreen()
+            !p.loggedIn -> { loginScreen(); checkForUpdate() }   // a signed-out phone gets the new version too
             !corePerms() || !permsDone -> permissionsScreen()
             else -> { home(); checkForUpdate() }
         }
@@ -71,7 +71,13 @@ class MainActivity : BaseActivity() {
             }, { prof ->
                 btn.isEnabled = true
                 if (prof == null) { msg.setTextColor(DANGER); msg.text = "Your account is waiting for approval. Ask your admin to approve you in Team." ; Prefs(this).logout() }
-                else { Prefs(this).lastSync = System.currentTimeMillis() - 10 * 60_000; route() }
+                else {
+                    // Calls made while nobody was signed in (the phone changes hands) belong to the person who signs in now:
+                    // from where the last person's log ended, a day at most. On a new phone only the last 10 minutes.
+                    val p = Prefs(this); val now = System.currentTimeMillis()
+                    p.lastSync = if (p.lastSync > 0) maxOf(p.lastSync, now - 24 * 3600_000L) else now - 10 * 60_000
+                    route()
+                }
             }, { e -> btn.isEnabled = true; msg.setTextColor(DANGER); msg.text = e.message ?: "Could not sign in" })
         }
         c.add(btn, 12)
@@ -328,10 +334,11 @@ class MainActivity : BaseActivity() {
         body.add(section("Team chat"))
         val list = column(0); body.add(list, 8)
         list.add(text("Loading…", 14f, MUTED))
-        io({ Pair(TeamChat.people(this), JSONArray(Api.rpc(this, "team_inbox", JSONObject()))) }, { (names, inbox) ->
+        io({ Pair(TeamChat.people(this, true), JSONArray(Api.rpc(this, "team_inbox", JSONObject()))) }, { (names, inbox) ->
             list.removeAllViews()
             val by = (0 until inbox.length()).associate { inbox.getJSONObject(it).let { o -> o.optString("channel") to o } }
             val rows = listOf("team" to "Everyone") + names.filterKeys { it != me }.map { (id, n) -> TeamChat.dm(me, id) to n }
+                .filter { (ch, n) -> !n.endsWith(TeamChat.LEFT) || by.containsKey(ch) }   // people who left: only while there are messages
                 .sortedWith(compareByDescending<Pair<String, String>> { Fmt.parse(by[it.first]?.optString("last_at")) }.thenBy { it.second })
             var total = 0
             rows.forEachIndexed { i, (ch, name) ->

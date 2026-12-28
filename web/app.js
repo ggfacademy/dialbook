@@ -223,7 +223,7 @@ function buckets(st,from,to){
 const opt=(v,l,sel)=>`<option value="${esc(v)}"${String(v)===String(sel??'')?' selected':''}>${esc(l)}</option>`;
 const stageOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+S.cfg.stages.map(s=>opt(s.id,s.name,sel)).join('');
 const campOpts=(sel,blank)=>(blank?opt('',blank,sel):'')+S.campaigns.map(c=>opt(c.id,c.name,sel)).join('');
-const agentOpts=(sel,blank,former)=>(blank?opt('',blank,sel):'')+agents().map(m=>opt(m.id,m.name,sel)).join('')+(former?S.team.filter(left).map(m=>opt(m.id,m.name+' (left)',sel)).join(''):'');
+const agentOpts=(sel,blank,former)=>(blank?opt('',blank,sel):'')+agents().map(m=>opt(m.id,m.name,sel)).join('')+S.team.filter(m=>!m.active&&(m.id===sel||former&&left(m))).map(m=>opt(m.id,m.name+' (left)',sel)).join('');
 const isPaper=v=>/^newspaper$/i.test(String(v||'').trim());
 const srcLabel=l=>[l.source,l.source_detail].map(x=>String(x||'').trim()).filter(Boolean).filter((x,i,a)=>!i||x.toLowerCase()!==a[0].toLowerCase()).join(' · ');   // "NEWSPAPER · Dinamalar", "YOUTUBE · gold_appraiser_tn_jan27"
 // "Where did you see us?" for leads added by hand from a phone call, a walk-in or a referral (saved as the source detail)
@@ -316,9 +316,13 @@ function askScreen(l,what){return new Promise(async res=>{if(S.scrRes)S.scrRes(f
 const lostDispo=id=>{const d=dispo(id);return !!S.hasLost&&!!d&&d.stage==='lost'&&id!=='dnd'&&!/wrong/i.test(d.name)};
 async function assignLeads(ids,to){if(!ids.length)return;for(const c of chunk(ids,200)){await R(sb.from('leads').update({assigned_to:to||null}).in('id',c));await R(sb.from('activities').insert(c.map(id=>({lead_id:id,actor_id:S.me.id,kind:'assign',data:{to:to||''}}))))}}
 /* people who take no leads in a language (Settings → Lead assignment, assignment.noLang): by the program's or the lead's own language */
-const refuses=(who,cid,lang)=>{const no=(S.cfg.assignment?.noLang||{})[who];if(!Array.isArray(no)||!no.length)return false;const l=[camp(cid)?.language,lang].map(x=>String(x||'').trim().toLowerCase()).filter(Boolean);return no.some(x=>l.includes(String(x).toLowerCase()))};
-/* equal shares: each lead goes to the person with the fewest so far who takes its language (null = nobody here takes it) */
-const shareOut=(leads,ids)=>{const n=Object.fromEntries(ids.map(x=>[x,0]));return leads.map(l=>{const w=ids.filter(x=>!refuses(x,l.campaign_id,l.language)).sort((a,b)=>n[a]-n[b])[0]||null;if(w)n[w]++;return w})};
+const refused=(who,cid,lang)=>{const no=(S.cfg.assignment?.noLang||{})[who];if(!Array.isArray(no)||!no.length)return '';const l=[camp(cid)?.language,lang].map(x=>String(x||'').trim().toLowerCase()).filter(Boolean);return no.find(x=>l.includes(String(x).toLowerCase()))||''};   // the language they don't take, or ''
+const refuses=(who,cid,lang)=>!!refused(who,cid,lang);
+/* the people who call: telecallers, and others who are named in the assignment rules (a manager who calls) */
+const callers=()=>{const a=agents(),r=S.cfg.assignment,on=new Set(r?.enabled?(r.rules||[]).flatMap(x=>[...(x.agents||[]),...(x.backup||[])]):[]);const c=a.filter(m=>m.role==='telecaller'||m.role==='manager'&&on.has(m.id));return c.length?c:a};
+/* equal shares: each lead goes to the person with the fewest so far who speaks its language, else to anyone who takes it (null = nobody here does) */
+const shareOut=(leads,ids)=>{const n=Object.fromEntries(ids.map(x=>[x,0])),low=x=>String(x||'').trim().toLowerCase(),sp=Object.fromEntries(ids.map(x=>[x,(S.team.find(m=>m.id===x)?.languages||[]).map(low)]));
+  return leads.map(l=>{const la=low(camp(l.campaign_id)?.language||l.language),ok=ids.filter(x=>!refuses(x,l.campaign_id,l.language)),me=la?ok.filter(x=>sp[x].includes(la)):[];const w=(me.length?me:ok).sort((a,b)=>n[a]-n[b])[0]||null;if(w)n[w]++;return w})};
 async function roundRobin(ids,agentIds){if(!agentIds.length)return toast('Pick at least one person');
   const L=[];for(const c of chunk(ids,200)){const {data}=await R(sb.from('leads').select('id,campaign_id,language').in('id',c));L.push(...data)}
   const who=shareOut(L,agentIds);for(const a of agentIds)await assignLeads(L.filter((_,i)=>who[i]===a).map(l=>l.id),a);
@@ -473,7 +477,7 @@ V.home={mount(){
     <div class="card dash-card hbatch" id="hBatch" hidden></div>`;
   if(!agent)html+=targetsCard(tp,null);
   if(isMgr()&&!S.hAgent){
-    const rows=[...agents().filter(m=>m.role!=='admin').map(m=>({id:m.id,name:m.name,sub:m.role,s:st.by_agent?.[m.id]||{}})),...(st.by_agent?.ai?[{name:'AI agent',sub:'voice AI',s:st.by_agent.ai}]:[])].sort((a,b)=>(b.s.n||0)-(a.s.n||0));
+    const rows=[...agents().filter(m=>m.role!=='admin').map(m=>({id:m.id,name:m.name,sub:m.role,s:st.by_agent?.[m.id]||{}})),...S.team.filter(m=>left(m)&&st.by_agent?.[m.id]?.n).map(m=>({id:m.id,name:m.name,sub:'left',s:st.by_agent[m.id]})),...(st.by_agent?.ai?[{name:'AI agent',sub:'voice AI',s:st.by_agent.ai}]:[])].sort((a,b)=>(b.s.n||0)-(a.s.n||0));
     const top=Math.max(1,...rows.map(r=>r.s.n||0));
     html+=`<div class="card dash-card" style="margin-top:16px">${cardH('team','Team leaderboard','Ranked by calls in this period')}<div class="lb">${rows.map(({id,name,sub,s:x},i)=>`<div class="lb-row"><span class="lb-rank r${i+1}">${i+1}</span>${avatar(name,'',id)}<div class="grow" style="min-width:0"><div class="lb-name"><b>${esc(name)}</b> <span class="small muted">${esc(sub)}</span></div><div class="lb-bar"><span style="width:${(x.n||0)/top*100}%"></span></div></div>
       <div class="lb-stats"><span><b>${x.n||0}</b>calls</span><span><b>${pct(x.n?x.conn/x.n:0)}</b>connect</span><span class="hide-sm"><b>${dur(x.talk).replace(/ \d+s$/,'')}</b>talk</span><span class="hide-sm"><b>${x.intr||0}</b>interested</span><span><b style="color:var(--call)">${x.conv||0}</b>converted</span></div></div>`).join('')||'<p class="muted small">No calls yet.</p>'}</div></div>`;
@@ -1526,15 +1530,15 @@ function memberModal(id){
   $('#mPhoto').onchange=async e=>{const f=e.target.files&&e.target.files[0];if(!f)return;let v;try{v=await photoData(f)}catch(err){return toast('Could not read this picture. Try a JPG or PNG photo.')}await savePhoto(v)};
   if($('#mPhotoDel'))$('#mPhotoDel').onclick=()=>savePhoto(null);
   $('#mForm').onsubmit=async e=>{e.preventDefault();const d={name:$('#mName').value.trim(),phone:$('#mPhone').value.trim()};
-    if($('#mPhones')){const no=$('#mPhones').value.split(/[,;/\n]+/).map(x=>x.replace(/\D/g,'')).filter(Boolean);if(no.some(x=>x.length<10))return toast('One of the other numbers is not complete. Please check it.');d.more_phones=no.map(x=>x.slice(-10))}
+    if($('#mPhones')){const no=$('#mPhones').value.split(/[,;/&\n]+|\band\b/i).map(x=>x.replace(/\D/g,'')).filter(Boolean);if(no.some(x=>x.length>12))return toast('Please put a comma between the numbers.');if(no.some(x=>x.length<10))return toast('One of the other numbers is not complete. Please check it.');d.more_phones=no.map(x=>x.slice(-10))}
     if(isAdmin()){d.languages=$$('.mLang:checked').map(x=>x.value);d.role=$('#mRole').value;if($('#mActive'))d.active=$('#mActive').checked}
     try{await R(sb.from('profiles').update(d).eq('id',m.id));await loadBase();closeModal();toast('Saved');render()}catch(err){fail(err)}};
 }
 function distributeModal(){
-  modal(`<h2>Share out leads</h2><p class="muted small">Give leads to callers one by one in turn, so everyone gets an equal share.</p><div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
+  modal(`<h2>Share out leads</h2><p class="muted small">Give leads to callers one by one in turn, so everyone gets an equal share. A lead goes to people who speak its language first (Team → Edit → Languages).</p><div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
   <label class="field"><span>Which leads</span><select class="input" id="dsWhich">${opt('unassigned','Unassigned leads')}${opt('fresh','All leads never called')}${opt('open','All open leads (reassign)')}</select></label>
   <label class="field"><span>Campaign</span><select class="input" id="dsCamp">${campOpts('','Any campaign')}</select></label>
-  <div class="field"><span>Give to</span>${agents().map(m=>`<label class="row"><input type="checkbox" class="dsA" value="${m.id}" ${m.role==='telecaller'?'checked':''}> ${esc(m.name)} <span class="small muted">${esc(m.role)}</span></label>`).join('')}</div>
+  <div class="field"><span>Give to</span>${agents().map(m=>`<label class="row"><input type="checkbox" class="dsA" value="${m.id}" ${callers().includes(m)?'checked':''}> ${esc(m.name)} <span class="small muted">${esc(m.role)}</span></label>`).join('')}</div>
   <div class="row"><button class="btn primary" data-act="dsRun">Share out</button><button class="btn" data-act="closeMd">Cancel</button></div></div>`);
 }
 
@@ -1826,7 +1830,8 @@ V.chat={live:false,mount(){
     $('#tcText').onpaste=e=>{const fl=[...(e.clipboardData?.files||[])][0];if(fl){e.preventDefault();tcPickFile(fl)}}}   // paste a screenshot
 }};
 function tcList(){const b=$('#tcList');if(!b)return;const by={};for(const x of S.tc.inbox)by[x.channel]=x;
-  const people=agents().filter(m=>m.id!==S.me.id).map(m=>({id:m.id,ch:tcDm(m.id),name:m.name,sub:m.role}));
+  /* people who left stay in the list while there are messages, so that nothing unread is hidden */
+  const people=[...agents().filter(m=>m.id!==S.me.id).map(m=>({id:m.id,ch:tcDm(m.id),name:m.name,sub:m.role})),...S.team.filter(m=>!m.active&&by[tcDm(m.id)]?.last_at).map(m=>({id:m.id,ch:tcDm(m.id),name:m.name+' (left)',sub:''}))];
   const rows=[{ch:'team',name:'Everyone',sub:'whole team'},...people].map(r=>({...r,x:by[r.ch]})).sort((a,b)=>a.ch==='team'?-1:b.ch==='team'?1:(ts(b.x?.last_at)||0)-(ts(a.x?.last_at)||0)||a.name.localeCompare(b.name));
   b.innerHTML=rows.map(r=>`<button class="wa-conv ${S.tc.ch===r.ch?'on':''}" data-act="tcPick" data-v="${esc(r.ch)}">${r.ch==='team'?`<span class="av" style="background:var(--side)">${ic('team')}</span>`:avatar(r.name,'',r.id)}
     <span class="grow"><span class="row" style="flex-wrap:nowrap"><b class="wa-name grow">${esc(r.name)}</b>${r.x?.last_at?`<span class="small muted">${esc(fmtWhen(r.x.last_at))}</span>`:''}</span>
@@ -2237,7 +2242,7 @@ function leadModal(id){
         await R(sb.from('leads').update(d).eq('id',id));if(o.stage!==d.stage)await addActivity(id,'stage','',{from:o.stage,to:d.stage});if(why)await rpc('set_lost_reason',{p_lead:id,p_reason:why});if(un)await markUnreach([id]);if(isMgr()&&(o.assigned_to||null)!==(d.assigned_to||null))await addActivity(id,'assign','',{to:d.assigned_to||''});closeModal();toast('Lead updated');loadDrawer()}
       else{d.created_by=S.me.id;const {data}=await R(sb.from('leads').insert(d).select('id').single());
         /* a language this person doesn't take: the database has handed the lead on (supabase/no-lang.sql) */
-        if(!isMgr()&&refuses(S.me.id,d.campaign_id,d.language)){closeModal();toast(`Lead added. It went to a caller who takes ${camp(d.campaign_id)?.language||d.language} leads.`);if(S.view==='leads')V.leads.load();return}
+        if(!isMgr()&&refuses(S.me.id,d.campaign_id,d.language)){closeModal();toast(`Lead added. It went to a caller who takes ${refused(S.me.id,d.campaign_id,d.language)} leads.`);if(S.view==='leads')V.leads.load();return}
         await addActivity(data.id,'created',d.source);closeModal();toast('Lead added');openLead(data.id);if(S.view==='leads')V.leads.load()}
     }catch(err){fail(err)}
   };
@@ -2245,13 +2250,13 @@ function leadModal(id){
 /* A number already in Dialpro: show that lead and let the person change its status there, even when it is another
    telecaller's (it stays theirs, and a note says who changed it). What was typed fills only details the lead lacks. */
 function dupLeadModal(ex,d){
-  const st=S.cfg.stages.find(s=>s.id===ex.stage),co=!!ex.contact_only;
+  const st=S.cfg.stages.find(s=>s.id===ex.stage),co=!!ex.contact_only,gone=!co&&S.team.some(m=>m.id===ex.assigned_to&&!m.active);
   modal(`<h2>${co?'This number is in the contact list':'This number is already a lead'}</h2>
   <p class="small muted" style="margin-top:-6px">${co?'It came from old data and is nobody’s lead yet. Update it to make it your lead.':'A number can be added only once. Update this lead instead of adding a new one.'}</p>
   <div class="card" style="margin-top:12px;padding:12px 14px"><b>${esc(ex.name||'No name')}</b> <span class="muted">${esc(ex.phone||'')}</span>
-    <div class="small" style="margin-top:6px;line-height:1.7">Status: <b>${esc(st?st.name:ex.stage||'')}</b><br>${co?'Not assigned to anyone yet':`With: <b>${esc(ex.agent||'nobody yet')}</b>`}<br>Program: ${esc(ex.program||'not set')}<br>Source: ${esc(srcLabel(ex)||'not set')} · added ${esc(fmtD(ex.created_at))}</div></div>
+    <div class="small" style="margin-top:6px;line-height:1.7">Status: <b>${esc(st?st.name:ex.stage||'')}</b><br>${co?'Not assigned to anyone yet':`With: <b>${esc(ex.agent||'nobody yet')}</b>${gone?' (left the team)':''}`}<br>Program: ${esc(ex.program||'not set')}<br>Source: ${esc(srcLabel(ex)||'not set')} · added ${esc(fmtD(ex.created_at))}</div></div>
   <label class="field" style="margin-top:12px"><span>Change its status</span><select class="input" id="dxStage">${stageOpts(ex.stage)}</select></label>
-  <p class="small muted" style="margin-top:6px">The program, source, city, state, email and language you typed are added only where this lead has none.${!co&&!ex.can_open?` It stays with ${esc(ex.agent||'its telecaller')}.`:''}</p>
+  <p class="small muted" style="margin-top:6px">The program, source, city, state, email and language you typed are added only where this lead has none.${!co&&!ex.can_open?(gone?' With an open status it goes to you, or to a caller who takes its language.':` It stays with ${esc(ex.agent||'its telecaller')}.`):''}</p>
   <p id="dxMsg" class="small prio-hot"></p>
   <div class="row" style="margin-top:8px"><button class="btn primary" id="dxSave">${co?'Make it my lead':'Update this lead'}</button>${ex.can_open?'<button class="btn" id="dxOpen">Open lead</button>':''}<button class="btn" data-act="closeMd">Cancel</button></div>`);
   if($('#dxOpen'))$('#dxOpen').onclick=()=>{closeModal();openLead(ex.id)};
@@ -2431,7 +2436,7 @@ async function runImport(btn){
           const acts=ex.map(x=>{const l=notes.get(x.phone_key)||{};return{lead_id:x.id,actor_id:S.me.id,kind:'enquiry',text:'Enquired again'+(l.source?' via '+l.source:'')+' (import)'+(l.note?': '+l.note.replace(/\n/g,' · ').slice(0,400):''),data:{source:l.source||src||'Import'}}});
           if(acts.length)await R(sb.from('activities').insert(acts));updated+=ex.length;btn.textContent=`Updating… ${updated}`}
         dups=Math.max(0,dups-updated)}}
-    let pool=agents().filter(m=>m.role==='telecaller');if(!pool.length)pool=agents();
+    const pool=callers();
     const contacts=as==='_contacts';
     const turn=as==='rr'?shareOut(list.map(d=>({campaign_id:d.campaign_id||cid,language:d.language})),pool.map(m=>m.id)):[];
     const rows=list.map((d,i)=>{const r={...d,source:d.source||src,campaign_id:d.campaign_id||cid,created_by:S.me.id,assigned_to:contacts?null:as==='rr'?turn[i]:(as||null)};if(contacts)r.contact_only=true;if(!r.assigned_to)delete r.assigned_to;return r});
@@ -2834,7 +2839,7 @@ document.addEventListener('change',async e=>{
   if(id==='selAll'){(S.pageLeads||[]).forEach(l=>t.checked?S.sel.add(l.id):S.sel.delete(l.id));return V.leads.load()}
   if(t.classList.contains('selOne')){t.checked?S.sel.add(t.dataset.id):S.sel.delete(t.dataset.id);return V.leads.load()}
   if(id==='bk-agent'||id==='bk-stage'||id==='bk-camp'){const v=t.value;if(!v)return;const ids=[...S.sel];t.disabled=true;
-    if(id==='bk-agent'){if(v==='_rr'){let ag=agents().filter(m=>m.role==='telecaller').map(m=>m.id);if(!ag.length)ag=agents().map(m=>m.id);await roundRobin(ids,ag)}else{await assignLeads(ids,v==='_none'?null:v);toast(`${ids.length} leads assigned`)}}
+    if(id==='bk-agent'){if(v==='_rr')await roundRobin(ids,callers().map(m=>m.id));else{await assignLeads(ids,v==='_none'?null:v);toast(`${ids.length} leads assigned`)}}
     if(id==='bk-stage'){const d={stage:v};let todo=ids,un=false;
       if(SCR_STAGES.includes(v)){todo=[];for(const c of chunk(ids,200)){const {data}=await R(sb.from('leads').select('id,screen_dates,screen_fee,contact_only').in('id',c));todo.push(...(data||[]).filter(x=>x.contact_only||(x.screen_dates&&x.screen_fee)).map(x=>x.id))}
         if(!todo.length){t.disabled=false;t.value='';return toast(`None of these leads has both call answers (dates and fee). Open each lead and record them before marking ${stage(v)?.name||v}.`)}}

@@ -41,7 +41,7 @@ create or replace function public.log_phone_call(
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   k text := right(regexp_replace(coalesce(p_phone,''), '\D', '', 'g'), 10);
-  l record;
+  l record; v_to uuid;
   cid uuid;
   dup boolean := false;
 begin
@@ -49,7 +49,7 @@ begin
   if length(k) < 6 then return null; end if;
   if exists (select 1 from public.personal_numbers where owner_id = auth.uid() and phone_key = k) then return null; end if;
 
-  select id, name, assigned_to into l from public.leads where phone_key = k
+  select id, name, assigned_to, stage, campaign_id, language, source, dnd into l from public.leads where phone_key = k
    order by (assigned_to = auth.uid()) desc nulls last, updated_at desc limit 1;
 
   if not found then
@@ -57,13 +57,25 @@ begin
   end if;
 
   -- A number in the CRM that nobody owns (e.g. the old contact list) becomes this telecaller's lead,
-  -- so they can see it, log the outcome and find the callback in "My leads".
-  if l.assigned_to is null then
-    perform set_config('dialbook.assign_ok', '1', true);
-    update public.leads set assigned_to = auth.uid() where id = l.id;
-    perform set_config('dialbook.assign_ok', '', true);
-    insert into public.activities(lead_id, actor_id, kind, data)
-    values (l.id, auth.uid(), 'assign', jsonb_build_object('to', auth.uid(), 'rule', false, 'reason', 'phone call'));
+  -- so they can see it, log the outcome and find the callback in "My leads". The same for a lost customer of someone who left
+  -- (team-numbers.sql). When this telecaller takes no leads in its language, it goes to someone who does (no-lang.sql).
+  -- The call itself is saved in any case: a refused report would hold up all later calls of that phone.
+  if l.assigned_to is null or (l.stage <> 'won' and not coalesce(l.dnd, false) and exists (select 1 from public.profiles where id = l.assigned_to and not active)) then
+    begin
+      v_to := auth.uid();
+      if public.agent_refuses(v_to, l.campaign_id, l.language) then v_to := public.pick_assignee(l.language, l.source, l.campaign_id); end if;
+      if v_to is not null then
+        perform set_config('dialbook.assign_ok', '1', true);
+        update public.leads set assigned_to = v_to, next_follow_up_at = case when v_to <> auth.uid() and stage <> 'lost' then coalesce(next_follow_up_at, now()) else next_follow_up_at end where id = l.id;
+        perform set_config('dialbook.assign_ok', '', true);
+        insert into public.activities(lead_id, actor_id, kind, data)
+        values (l.id, auth.uid(), 'assign', jsonb_build_object('to', v_to, 'rule', v_to <> auth.uid(), 'reason', 'phone call'));
+        if v_to <> auth.uid() then
+          perform public.tell_new_owner(l.id, v_to, 'they called me, and I take no ' || public.agent_refused_language(auth.uid(), l.campaign_id, l.language) || ' leads');
+        end if;
+      end if;
+    exception when others then raise warning 'log_phone_call, owner: %', sqlerrm;
+    end;
   end if;
 
   insert into public.calls(lead_id, agent_id, source, direction, started_at, duration, connected, external_id)
@@ -88,7 +100,7 @@ returns jsonb language sql stable security definer set search_path = public as $
     select c.id, c.started_at, c.duration, c.direction, c.lead_id, l.name as lead_name, l.phone as lead_phone,
            (l.assigned_to = auth.uid()) as mine
       from public.calls c join public.leads l on l.id = c.lead_id
-     where c.agent_id = auth.uid() and c.outcome is null
+     where c.agent_id = auth.uid() and c.outcome is null and public.is_active()
        and c.started_at >= now() - make_interval(days => greatest(1, coalesce(p_days, 3)))
      order by c.started_at desc limit 50) x
 $$;

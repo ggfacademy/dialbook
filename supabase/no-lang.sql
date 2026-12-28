@@ -7,8 +7,10 @@
 --  * Moving a lead by hand in the app (lead page, bulk assign, import) to such a person is refused with a message.
 --    Automatic paths (webhooks, cron) are never refused, so no lead is lost.
 --  * A lead that such a person adds themselves (their phone rings and the caller wants a training in another language) is saved
---    and goes straight on to someone who speaks it, with a note (28 Dec 2026).
---  * "Share out leads" in Team gives each lead only to someone who takes its language (28 Dec 2026).
+--    and goes straight on to someone who speaks it, with a note and a message in Team chat (28 Dec 2026). The same for an old contact
+--    who calls them or whose number they enter (log_phone_call in personal-calls.sql, lead_update_existing in newspaper-source.sql).
+--  * "Share out leads" in Team gives each lead only to someone who takes its language, first to people who speak it (28 Dec 2026).
+--  * No telecaller left for a lead without a rule (both on leave): it goes to a manager instead of to nobody (28 Dec 2026).
 -- Applied via the Supabase tools. Safe to run again.
 
 create or replace function public.pick_assignee(p_language text, p_source text, p_campaign uuid)
@@ -91,6 +93,9 @@ begin
   if coalesce(a->>'fallback','all') = 'all' then
     select array_agg(id order by created_at) into cands from public.profiles where active and role = 'telecaller' and id::text <> all(paused) and id::text <> all(refuse)
        and id::text not in (select jsonb_array_elements_text(coalesce(a->'fallbackSkip','[]'::jsonb)));
+    if cands is null then
+      select array_agg(id order by created_at) into cands from public.profiles where active and role = 'manager' and id::text <> all(paused) and id::text <> all(refuse);
+    end if;
     if cands is null then return null; end if;
     insert into public.assign_state(key, n) values ('fallback', 1)
       on conflict (key) do update set n = public.assign_state.n + 1 returning n into pos;
@@ -131,36 +136,60 @@ language sql stable security definer set search_path to 'public' as $function$
 $function$;
 revoke execute on function public.agent_refuses(uuid, uuid, text) from public, anon, authenticated;
 
+-- "📥 … is your lead now" in Team chat, from the person who just handed it on. At most 5 in one go, and never in the way of saving.
+create or replace function public.tell_new_owner(p_lead uuid, p_to uuid, p_why text) returns void
+language plpgsql security definer set search_path to 'public' as $function$
+begin
+  if auth.uid() is null or p_to is null or p_to = auth.uid() then return; end if;
+  if (select count(*) from public.team_messages where sender_id = auth.uid() and body like '📥%' and created_at > now() - interval '1 minute') >= 5 then return; end if;
+  insert into public.team_messages(channel, sender_id, body, lead_id)
+    select public.team_dm(auth.uid(), p_to), auth.uid(), '📥 ' || coalesce(nullif(btrim(l.name), ''), l.phone, 'This lead') || ' is your lead now: ' || p_why || '. Please call.', l.id
+      from public.leads l where l.id = p_lead;
+exception when others then raise warning 'tell_new_owner: %', sqlerrm;
+end $function$;
+revoke execute on function public.tell_new_owner(uuid, uuid, text) from public, anon, authenticated;
+
+-- the language this person doesn't take, of the program or of the lead itself ('' when they take it)
+create or replace function public.agent_refused_language(p_agent uuid, p_campaign uuid, p_language text) returns text
+language sql stable security definer set search_path to 'public' as $function$
+  select coalesce((select y from public.settings s, jsonb_array_elements_text(
+           case when jsonb_typeof(s.data->'assignment'->'noLang'->(p_agent::text)) = 'array' then s.data->'assignment'->'noLang'->(p_agent::text) else '[]'::jsonb end) y
+          where s.id = 1 and y <> '' and lower(y) in (lower(coalesce((select btrim(c.language) from public.campaigns c where c.id = p_campaign), '')), lower(btrim(coalesce(p_language, '')))) limit 1), '')
+$function$;
+revoke execute on function public.agent_refused_language(uuid, uuid, text) from public, anon, authenticated;
+
 create or replace function public.leads_hand_on() returns trigger
 language plpgsql security definer set search_path to 'public' as $function$
-declare v_who uuid; v_lang text; v_note text;
+declare v_who uuid; v_note text;
 begin
   if auth.uid() is null or new.assigned_to is distinct from auth.uid() or coalesce(new.contact_only, false)
      or not public.agent_refuses(new.assigned_to, new.campaign_id, new.language) then return null; end if;
   v_who := public.pick_assignee(new.language, new.source, new.campaign_id);
   if v_who is null or v_who = new.assigned_to then return null; end if;   -- nobody else takes it: it stays
-  v_lang := coalesce((select nullif(btrim(c.language), '') from public.campaigns c where c.id = new.campaign_id), new.language);
-  v_note := coalesce((select name from public.profiles where id = new.assigned_to), 'This person') || ' takes no ' || v_lang || ' leads';
+  v_note := coalesce((select name from public.profiles where id = new.assigned_to), 'This person') || ' takes no ' || public.agent_refused_language(new.assigned_to, new.campaign_id, new.language) || ' leads';
   perform set_config('dialbook.assign_ok', '1', true);
   update public.leads set assigned_to = v_who, next_follow_up_at = coalesce(next_follow_up_at, now()) where id = new.id;
   perform set_config('dialbook.assign_ok', '', true);
   insert into public.activities(lead_id, actor_id, kind, text, data) values (new.id, auth.uid(), 'assign',
     'Given to ' || coalesce((select name from public.profiles where id = v_who), 'a telecaller') || ' automatically: ' || v_note,
     jsonb_build_object('from', new.assigned_to, 'to', v_who, 'auto', true, 'note', v_note));
+  perform public.tell_new_owner(new.id, v_who, v_note);
   return null;
 end $function$;
 revoke execute on function public.leads_hand_on() from public, anon, authenticated;
 create or replace trigger zz_leads_hand_on after insert on public.leads for each row execute function public.leads_hand_on();
 
--- "Share out leads": equal shares, each lead only to someone who takes its language; a lead nobody chosen takes stays where it is
+-- "Share out leads": equal shares, each lead only to someone who takes its language, first to those who speak it (Team → Languages);
+-- a lead nobody chosen takes stays where it is
 create or replace function public.distribute_leads(p_which text, p_campaign uuid, p_agents uuid[]) returns int
 language plpgsql security definer set search_path to 'public' as $function$
-declare r record; nl jsonb; k int := coalesce(array_length(p_agents, 1), 0); got int[]; i int; best int; n int := 0;
+declare r record; nl jsonb; sp jsonb; k int := coalesce(array_length(p_agents, 1), 0); got int[]; i int; best int; pass int; n int := 0;
 begin
   if not public.is_mgr() then raise exception 'only managers can share out leads'; end if;
   if k = 0 then return 0; end if;
   got := array_fill(0, array[k]);
   select case when jsonb_typeof(data->'assignment'->'noLang') = 'object' then data->'assignment'->'noLang' else '{}'::jsonb end into nl from public.settings where id = 1;
+  select coalesce(jsonb_object_agg(p.id::text, (select coalesce(jsonb_agg(lower(btrim(x))), '[]'::jsonb) from unnest(p.languages) x)), '{}'::jsonb) into sp from public.profiles p where p.id = any(p_agents);
   for r in select l.id, lower(coalesce(btrim(c.language), '')) as prog, lower(coalesce(btrim(l.language), '')) as own
              from public.leads l left join public.campaigns c on c.id = l.campaign_id
             where (p_campaign is null or l.campaign_id = p_campaign) and not l.contact_only and not l.dnd
@@ -169,10 +198,13 @@ begin
                                else l.stage not in ('won','lost') end
             order by l.created_at loop
     best := null;
-    for i in 1..k loop
-      if (best is null or got[i] < got[best]) and not exists (
-        select 1 from jsonb_array_elements_text(case when jsonb_typeof(nl->(p_agents[i]::text)) = 'array' then nl->(p_agents[i]::text) else '[]'::jsonb end) y
-         where y <> '' and lower(y) in (r.prog, r.own)) then best := i; end if;
+    for pass in 1..2 loop   -- 1: people who speak it, 2: anyone who takes it
+      for i in 1..k loop
+        if (best is null or got[i] < got[best]) and (pass = 2 or coalesce(sp->(p_agents[i]::text), '[]'::jsonb) ? coalesce(nullif(r.prog, ''), r.own)) and not exists (
+          select 1 from jsonb_array_elements_text(case when jsonb_typeof(nl->(p_agents[i]::text)) = 'array' then nl->(p_agents[i]::text) else '[]'::jsonb end) y
+           where y <> '' and lower(y) in (r.prog, r.own)) then best := i; end if;
+      end loop;
+      exit when best is not null;
     end loop;
     continue when best is null;
     update public.leads set assigned_to = p_agents[best] where id = r.id;
