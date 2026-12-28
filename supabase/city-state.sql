@@ -183,56 +183,294 @@ update public.leads l set state = f.st from t_fill f where f.id = l.id and f.st 
 alter table public.leads enable trigger user;
 commit;
 
--- The WhatsApp bot's "Which town or city do you live in, and which state?" (whatsapp function, ask_screen step
--- "place"): whatsapp-webhook hands the reply here. A reply that names a place fills the lead's empty City and/or
--- State and returns them; anything else ("ok", "what is the fee?", a long message) returns null and is left for
--- the team. "Madurai", "Madurai, Tamil Nadu", "I am from Guntur", "Tamil Nadu" (state only), "Kodumudi" (a town
--- not in the list: City only) all count.
+-- ---------------------------------------------------------------------------------------------------------------
+-- The answer to "Where do you live?" on WhatsApp (29 Dec 2026: "Send payment link" had been filed as a town).
+-- These four functions can be run alone; the parts above do not have to be repeated.
+-- ---------------------------------------------------------------------------------------------------------------
+-- Is this text just a state ("Tamil Nadu", "AP", "karnataka state", "Karnatka"), not a town?
+create or replace function public.place_is_state(p text) returns boolean
+language sql stable set search_path = public as $$
+  select exists (select 1 from public.city_states cs
+    where cs.name = btrim(regexp_replace(lower(coalesce(p, '')), '(^|\s)state(\s|$)', ' ', 'g'))
+      and (replace(cs.name, ' ', '') = replace(lower(cs.state), ' ', '') or cs.name in ('ap','a p','tn','t n','ts','tg','ka','kl','mh','wb','uk','usa','uae',
+        'andhra','andra','tamil','tamilnad','tamizhnadu','telengana','telungana','telugana','telanagana','telagana','karnatak','maharastra','orissa',
+        'andhrapradesh','andrapradesh','andra pradesh','tamil nadu india','தமிழ்நாடு','தமிழ் நாடு','ఆంధ్రప్రదేశ్','ఆంధ్ర ప్రదేశ్','తెలంగాణ','ಕರ್ನಾಟಕ','കേരളം')))
+    -- "Karnatka", "Maharashtara", "Tamil Naadu", "Gujrat": written wrongly, about as long as the right name, and no town we know
+    or (length(btrim(p)) between 6 and 20
+        and exists (select 1 from regexp_replace(lower(p), '\mstate\M|\s', '', 'g') n,
+                      unnest('{tamilnadu,andhrapradesh,telangana,karnataka,kerala,maharashtra,puducherry,gujarat,rajasthan,uttarpradesh,madhyapradesh,westbengal,odisha,chhattisgarh,jharkhand,uttarakhand,himachalpradesh,haryana,punjab}'::text[]) s
+                     where length(n) >= 6 and left(n, 1) = left(s, 1) and abs(length(n) - length(s)) <= 2 and public.similarity(n, s) >= 0.5)
+        and not exists (select 1 from public.city_states cs where cs.name = lower(btrim(p))))
+$$;
+
+-- Is this word a slip of a town we know: about the same length and at least half alike ("Hydrabad"), or the town with an ending ("Salemla")?
+-- Not a first name: "Srinivas" is not Srinivaspur, "Ramesh" not Rameswaram.
+create or replace function public.place_alike(p text) returns boolean
+language sql stable set search_path = public as $$
+  select exists (select 1 from public.city_states cs where length(p) >= 5 and left(cs.name, 1) = left(p, 1)
+    and ((abs(length(cs.name) - length(p)) <= 1 and public.similarity(cs.name, p) >= case when length(p) = 5 then 0.6 else 0.5 end)
+      or (length(cs.name) >= 4 and left(p, length(cs.name)) = cs.name and substr(p, length(cs.name) + 1) in ('la','le','lo','il','yil','alli','nalli','dalli','யில்','ில்','లో','ನಲ್ಲಿ','ಲ್ಲಿ','ಯಲ್ಲಿ','में'))))
+$$;
+revoke all on function public.place_alike(text) from public, anon, authenticated;
+grant execute on function public.place_alike(text) to service_role;
+
+-- What place a chat reply names, as {"city": …, "state": …}, or null when it is not an answer to "where do you live?".
+-- Reads only. Strict on purpose: what it accepts is filed away as "answered" (whatsapp-webhook, auto_answer), so a tap on
+-- "Send payment link", a question or "tell me in Kannada" must never pass as a town. What it refuses is not lost: it is
+-- handled like any other message, and the team reads it.
+create or replace function public.place_read(p_text text, p_name text default '') returns jsonb
+language plpgsql stable set search_path = public as $$
+declare
+  own text[]; t text; k text; s text; w text; part text; c text; st text; town text; one text; other text; nst text; names text[]; prev text; found text;
+  odd int := 0; places int := 0; explicit boolean := false; pin boolean; cut boolean; named boolean := false;
+  -- about something else: the training, money, a call, a question, a wish, a language, work, time
+  topic constant text := '\m(training|trainings|traning|trainer|course|courses|class|classes|batch|batches|banch|seat|seats|reserve|book|booking|join|joining|joint|attend|register\w*|registration|'
+    || 'fee|fees|price|rate|cost|amount|money|rs(?! ?puram)|rupees|discount|emi|offer|free|pay|paid|payment|link|qr|code|scan|loan|gold|jewel\w*|certificate|certificates|exam|syllabus|appraisal|audit|'
+    || 'call|calling|contact|number|phone|mobile|whatsapp|message|msg|address|adress|adres|addres|location|loction|venue|office|center|centre|institute|google|map|maps|video|photo|'
+    || 'detail|details|info|information|date|dates|timing|timings|time|duration|days|day|month|week|year|years|today|tomorrow|tommorow|tommarow|morning|afternoon|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday|'
+    || 'what|when|which|where|why|how|who|whether|any|available|possible|if|or not|interested|intrested|interest|want|wanted|need|needed|prefer|require|required|looking|send|share|tell|give|help|inform|explain|speak|talk|translate|reply|'
+    || 'auditor|appraiser|apprizer|jeweller|goldsmith|banker|manager|student|farmer|driver|teacher|engineer|officer|owner|shop|company|bank|finance|muthoot|iifl|sbi|hdfc|icici|axis|hostel|home|house|room|rent|rented|abroad|gulf|job|jobs|work|salary|vacancy|placement|business|age|limit|limt|qualification|eligibility|experience|language|telugu|hindi|english|malayalam|marathi|urdu|bengali|bangali|punjabi|gujarath?i|odia|oriya|assamese|bhojpuri|mar[vw]adi|kashmiri|konkani|tulu|'
+    || 'not|dont|don''t|cannot|can|cant|will|would|should|could|busy|later|cancel|stop|wrong|sorry|thank|thanks|thankyou|next|soon|'
+    || 'kya|kab|kaha|kahan|kitna|kitne|chahiye|bolo|batao|bataye|bhejo|bhejiye|karna|karo|'
+    || 'ennadhu|enna|eppo|epo|enga(?! oo?ru?\M)|enge|evlo|evalo|evvalavu|venum|vendum|sollu|sollunga|solunga|pesunga|panunga|'
+    || 'enti|em|ela|entha|enta|eppudu|ekkada|cheppu|cheppandi|chepandi|pampandi|kavala|unte|unda|undha|untunda|leda|ledha|ledu|vasthanu|vastha|'
+    || 'yenu|enu|yaava|yava|yavaga|yelli|elli|estu|eshtu|beku|heli|helu|dalli|kalisi|ideya|idiya|'
+    || 'january|jan|february|feb|march|april|june|july|august|aug|september|sept|october|oct|november|nov|december|dec|\d+k|\d+ ?(am|pm|kms?|lakhs?|hours?|hrs?|persons?|members?)|'
+    || 'branch|branches|programs?|programme|workshops?|seminar|sessions?|event|schedule|slots?|start|starts|started|starting|conduct\w*|happen\w*|confirm\w*|complet\w*|finish\w*|online|offline|centers|centres|'
+    || 'food|hotel|accommodation|accomodation|distance|far|nearest(?! (town|city|place|village|district))|reach|reached|reaching|visit|(come|comes|coming|came)(?! from)|going|change|shift|msme|ggf|govt|government|goverment|recruitment|vacancies|charge|charges|total|'
+    || 'person|persons|people|anywhere|everywhere|other|another|also|too|trip|myself(?!.*\mfrom\M)|maker|wife|tutor|delivery|full|'
+    || 'y?ek+a?da|y?ep+u?du|yenth?a|yela|yemi|yenti|v?undh?(i|aa?)|v?untund[ai]|ledaa|leva|kuda|kooda|ka+va+la|kaava+li|kavaa+li|pettandi|jarug\w*|ra+val[ai]|vasth?(a|e|anu)|avu(nu|th?und[ai])|vaddu|oddu|ka+dh?u|ralenu|dooram|duram|vallaki|y?evaru|y?enduku|nerchuk\w*|chudandi|ekkuva|thakkuva|'
+    || 'y?ep+a?di|y?ep+[ao]|y?ep+[ao](th|dh)u|yev(a|va)?lo|y?ev(a|va)?la?vu|yenga(?! oo?ru?\M)|y?engay?e|y?engey|engu|yenna|y?ethanai?|iruk+a+|iruk+u|iruk+uma|irka|venuma|venda+m?|varuma|varanum\w*|varalama|varamudiy\w*|varuven|varen|varala|mudiy\w+|kidaik+\w+|nadak+\w+|theriy\w+|poganum|pa+r?kalam|yaa?ru?|illa|illai|illaya|fulla|'
+    || 'yaa?vaga?|y?ellide|y?esh?tu|hegey?|yen|yake|ya+v?udu|ide|idhe|idya|idhya|idiyaa|iddiya|beda|illaa|a+gut+a|bekagide|bar[ae]?beku|baru?th?(ini|ene)|got+il+a|gothilla|hel(ri|tira)|ho+w?u?da|dooru|mathra|matra|'
+    || 'undoo?|undu|undakumo|varumo|evide\w*|eppol|eppozha\w*|y?ethra\w*|engane\w*|enthu|enthanu|kittum\w*|nalkumo|venam|aano|parayu|parayamo|ariy(illa|umo)|varunnu|pattumo|pattilla|vachu|'
+    || 'hoga|hogi|na+hin?|nhi|milega|milegi|kidhar|kitni|kaise|kyun?|kaun\w*|konsa|chaiye|aana|a+unga|bataiye|bata do|dijiye|theek|thik|ach+a|kuthe|kadhi|kiti|pahije|hoil|hoel|yenar|paisa|paise|hobe|kobe|kothay|kyare|kyan)\M|^(you|u(?! ?p\M)|your|ur (from|in))\M|^no\M(?! ?\d)|^(jai|jay)\M(?! nagar)|\S (ok|okay|okk)$'
+    || '|^(my )?name\M(?!.*\m(place|city|town|village|district|native|from|state)\M)';
+  -- small words around a place in English and the four languages ("naan Salem la irukken", "nenu Guntur lo untanu", "main Pune se hoon")
+  filler constant text := '^(i|we|am|im|the|a|of|to|from|in|at|on|my|me|our|here|near|and|sir|mam|madam|maam|ma''am|ji|bro|anna|akka|andi|garu|amma|yes|ya|yeah|ok|okay|okk|please|pls|plz|only|now|right|sure|fine|currently|present|presently|living|live|lives|staying|stay|stays|residing|'
+    || 'naan|nan|naa|la|le|il|irukken|iruken|irukkiren|irukiren|irukkom|irundhu|irunthu|enga|oor|ooru|ur|nenu|lo|nundi|nunchi|maa|ma|di|untanu|vuntanu|untunnanu|unnanu|untam|vuntam|nanu|naanu|namma|nam|alli|inda|iddini|iddene|iddeve|irodu|irtini|'
+    || 'main|mai|mein|men|hum|se|ka|ki|ke|hu|hun|hoon|hai|hain|rehta|rehti|rehte|rahta|rahti|rahte|'
+    || 'or|by|is|its|iam|i''m|frm|form|fom|come|native|hometown|belong|belongs|basically|originally|resident|residence|settled|settle|shifted|moved|working|located|nearby|close|around|itself|greater|central|region|outskirts|corporation|municipality|cantonment|cantt|suburbs?|block|zone|panchayat|jn|'
+    || 'than|tha|thaan|dhan|dhaan|dhanga|thaanga|nga|pa|da|en|engal|engaluku|irukkum|naanga|nanga|naanum|naangal|sontha|sondha|iruk+an|iruk+r?om|iruk+irom|iruk+eng|vasik+iren|pakkam|pakkathula|pakathula|arugil|aruge|kitta|ma+vattam|gramam|ir?undhu|erunthu|lerun(th|dh)u|'
+    || 'ne|ey|ye|memu|mana|v?(u|oo)ru|unna|unnam|unnamu|v?unnanu|vunnam|unta|vunta|v?untamu|v?untunnan?u?|untunnam|dh?agg?ara|daggar|dh?agg?arlo|pakkana|nuchi|zilla|jilla|jila|zila|gari|'
+    || 'nanna|nalli|n?inda|dinda|idini|iddivi|iruvudu|vasa|vaasa|hattira|hathira|hath?ra|pakka|jille|davaru|navaru|avru|ri|nam+a?du|nandh?u|njan|njaan|ente|veedu?|naadu|nadu|sthalam|aanu|ann?u|aan|ninnum?|aduthu?|thamas\w*|yil|'
+    || 'me|mi|mera|mere|meri|wala|wale|wali|gaon|gaa?v|gav|shahar|paas|pas|pass|na[jz]dik|ghar|bhai|haan?|jilha|madhe|madhye|mdhe|madhun|ja[vw]al|yethe|yethun|cha|chi|che|rehne|rahne|rahto|rahato|rhta|rhti|raha|rahi|bol|aahe|ahe|'
+    || 'நான்|நாங்கள்|என்|எங்கள்|நம்ம|சொந்த|ஊர்|மாவட்டம்|அருகில்|பக்கம்|பக்கத்தில்|தான்|சார்|மேடம்|ஐயா|அண்ணா|நன்றி|வணக்கம்|டவுன்|சிட்டி|நகரம்|மாநகர்|தாலுகா|வட்டம்|தமிழகம்|இந்தியா|இருக்கிறேன்|'
+    || 'నేను|మేము|మా|మాది|ఊరు|లో|లోని|నుంచి|నుండి|దగ్గర|జిల్లా|సార్|అండి|మేడమ్|మేడం|నమస్తే|నమస్కారం|సిటీ|టౌన్|పట్టణం|నగరం|మండలం|రాష్ట్రం|ఆంధ్ర|ఏపీ|ఉంటాను|ఉంటున్నాను|ఉన్నాను|'
+    || 'ನಾನು|ನಮ್ಮ|ನನ್ನ|ನಮ್ಮದು|ನಂದು|ಊರು|ಜಿಲ್ಲೆ|ತಾಲೂಕು|ತಾಲ್ಲೂಕು|ಹತ್ತಿರ|ನಲ್ಲಿ|ಅಲ್ಲಿ|ಇಂದ|ಸರ್|ಮೇಡಂ|ಮೇಡಮ್|ನಮಸ್ಕಾರ|ನಮಸ್ತೆ|ನಗರ|ಸಿಟಿ|ಟೌನ್|ರಾಜ್ಯ|ಗ್ರಾಮಾಂತರ|'
+    || 'मैं|मेरा|मी|से|में|मे|हूं|हूँ|है|रहता|रहती|राहतो|जिला|जिल्हा|शहर|जी|सर|नमस्ते|महाराष्ट्र|भारत|ഞാൻ|ആണ്|ജില്ല|സർ|കേരള)$';
+  -- words that belong to an address
+  local constant text := '^(village|villge|vill|town|city|district|districts|dist|distt|dt|taluk|taluka|tq|tk|mandal|mandalam|tehsil|taluq|rural|urban|state|india|post|po|ps|nagar|colony|layout|street|st|road|rd|cross|main|circle|area|side|east|west|north|south|new|old|upper|lower|via|at|near|tal|tah|jilla|zilla|block|pin|pincode|code|ncr|coastal)$';
+  -- how names of places end here; at least five letters
+  -- the sure ones among them, for a single word nobody knows ("Krishnapuram", "Kondapalli"); "Vivaram", "Mayur", "Anganwadi" are none
+  sure constant text := '^\S{5,}padu$|^\S{3,}(ampatti|ilpatti|pura|puram|palli|pally|palle|palayam|palya|palem|halli|hally|nagar|abad|patnam|pattinam|pattanam|kulam|kurichi|gudem|samudram|mangalam|pettai|kottai|cheruvu|புரம்|பட்டி|பாளையம்|நகர்|குளம்|கோட்டை|பேட்டை|పురం|పల్లి|పేట|పాలెం|నగర్|గూడెం|ಪುರ|ಹಳ್ಳಿ|ನಗರ|पुर|नगर|गांव|गाँव|गढ़)$';
+  ending constant text := '^\S{2,}(pur|pura|puram|puri|poor|patti|palli|pally|palle|palayam|palaya|palya|kulam|kottai|kottah|kota|kote|kudi|gudi|nagar|nagara|nagaram|halli|hally|[^aeio]ur|[^aeio]uru|[^aeio]oor|[^aeio]ooru|abad|garh|gaon|gaum|wadi|vadi|wada|vada|guda|gudem|gudam|gudda|pet|peta|petta|pettai|padu|cheri|chery|konda|giri|varam|palem|cherla|malai|patnam|pattinam|pattanam|mangalam|kere|gere|durga|kurichi|kovil|koil|ganj|lanka|samudram|kuppam|pakkam|bakkam|valasa|ladinne|மங்கலம்|புரம்|பட்டி|பாளையம்|நகர்|குடி|குளம்|கோட்டை|பேட்டை|ூர்|ఊరు|ూరు|పురం|పల్లి|పేట|పాలెం|నగర్|గూడెం|ಪುರ|ಹಳ್ಳಿ|ನಗರ|ೂರು|ಕೆರೆ|ಗೆರೆ|पुर|नगर|गांव|गाँव|बाद|गढ़|वाडी)$';
+  lookalike constant text := '^((aadh?i|adh?i|som+a?|mangala?|b+h?ud+h?a?|gur+u?|be+sth?a?|la(k|x)s?h?mi|s+h?u[kr]+h?r?a|s+h?[ae]ni)va+ram|v[aeiy]varam|vach+h?e?varam|parivaram|kalavaram|swayamvaram|sh?i[vw]aram|s+a+p+adu|\w*(ishta|ista|kashta|kasta|avasara|bhaya)padu|chepp?adu|pampp?adu|'
+    || '(may|ank|nup|noop|thak|kap|ma[nz]+|ma[jz]d|manj|mans|gh?af|z?ah|sh?ak|sab|arth|occ|incc?|murm|sulph|conc|[jz]ar|h[auo][jz]|dast|kohin|kohino|baha+d|majb|mash+h?|kas|bharp|sind|khaj|mas+r|tah)(oo|u)r|in+door|out+door|backdoor|carpet|trumpet|puppet|'
+    || 'ap+uram|an(da|tha)puram|dh?an+ya[vw]+ada|(enth?|endh?|eng|ung|nam+|nim+|sonth?|sondh?|y?ev+|ya+v+|pakkath?|adut+h?|veliy|nalug|mugg|aidug|k(oo|u)th?|pallet?t?|ver|verev|snehith|mith?r)(oo|u)ru?|sadh?guru|koduku|(maha|maa|ma)nagaram|'
+    || '(anga?n|bal|balu|samaj|mar)a?[vw]adi|(bhoj|mani|vaiya)puri|zindabad|manap+uram|bahe?a?rgaon|sabarimalai|'
+    || 'annamalai|el+umalai|ezhumalai|pazhamalai|seshagiri|vedagiri|yadagiri|arunagiri|(kanaka|naga|sri)durga|'
+    || 'srinivas(an|ulu)|kalyani|madhuri|mohana|nagaraj|narayanan|nirmala|ponnu(ku)?|prakasha?m?|ramesh?wari|sathyam?|satyaveni|siva(gami|kami|ganesh)|sriranga|hasan|hyderali|saleem|salim|munna|avinash|bhavana|bhupal|chandrappa|chin+asam[iy]|chin+amani|chin+[au]|chenna|jangam|dharmavathi|thangamani|'
+    || 'varala|coa?ching|station|kattayam|karunga|ka+va+li|meeru|chey+(i|ali|anu|andi)|channagid\w*|bangaru|bangaram|வெளியூர்|ಯಾವೂರು|ನಮ್ಮೂರು|ಐನೂರು|ಮುನ್ನೂರು|పల్లెటూరు|పొరుగూరు|जिंदाबाद|बर्बाद)$';
+  -- after "I am from …", or beside a state ("Kerala police", "Tamilnad mercantile"): no place either
+  noplace constant text := '^(face ?book|insta|instagram|youtube|google|internet|advertisement|others?|another|same|this|that|here|there|small|remote|outside|outstation|outskirts|foreign|abroad|different|'
+      || 'army|navy|military|police|railways?|govt|government|goverment|private|public|company|office|school|college|university|hospital|temple|church|mosque|hotel|lodge|hostel|apartments?|flats?|quarters?|rented|family|friends?|reference|side|place|'
+      || 'maker|wife|tutor|tuition|delivery|visit|made|food|alone|joint|poor|middle|agriculture|business|sales|software|commerce|science|medical|pharma\w*|textiles?|insurance|marketing|media|press|function|life|speaker|indian|'
+      || 'bajaj|canara|tanishq|malabar|joyalukkas|reliance|tata|titan|infosys|kotak|federal|rupeek|manap+uram|kosamattam|mercantile|students?|gramin|grameena?|velai|jewell?\w*|bank\w*)$';
+begin
+  -- a button of our messages, or what people type instead ("Send payment link", "Call me back", "Not interested"), is never a place
+  if public.wa_reply_action(p_text) is not null or p_text ~ '[\u061F\u2049\u203D\u2753\u2754]' then return null; end if;
+  t := regexp_replace(normalize(coalesce(p_text, ''), NFKC), '[\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]', '', 'g');   -- marks nobody sees
+  t := regexp_replace(regexp_replace(t, '\mA/P\M', 'At post', 'gi'), '[\u2190-\u2BFF\uFE00-\uFE0F\U0001F000-\U0001FAFF]+', ' ', 'g');
+  t := btrim(regexp_replace(regexp_replace(t, '\s*[\r\n]+\s*', ', ', 'g'), '\s+', ' ', 'g'), ' ,.;:!-_*"''');
+  if t = '' or length(t) > 80 or t ~ '[?？]' or t ~ '\d{7}' or t ~* '(https?://|www\.|@)' or t ~ '(^|\D)[1-8]\d{2} ?000(\D|$)' then return null; end if;
+  pin := t ~ '(^|\D)[1-8]\d{2} ?\d{3}(\D|$)';
+  if pin and t ~* '\m(paid|pay|payment|sent|rs(?! ?puram)|rupees|amount|fees?|otp|ref|reference|utr|txn|transaction|upi|id|balance|advance|total|loan|emi|lakhs?|order|token|bill|reg|regn|registration|roll|account|acc|policy|ifsc|(?<!pin ?)code)\M' then return null; end if;
+  if pin and t !~ '[^\d\s()+-]' and length(regexp_replace(t, '\D', '', 'g')) <> 6 then return null; end if;   -- "638 510 0000" is a phone number
+  if not pin and t ~ '^\d{1,2}([ .):-]|$)' then return null; end if;   -- "2", "5 Mumbai": a choice from one of our lists
+  -- "Hi sir, …", "I am from …", "my native place is …", "city: …"
+  t := regexp_replace(t, '^((hi|hii|hello|hai|dear|sir|madam|mam|ma''am|yes|ok|good (morning|afternoon|evening)|vanakkam|namaste|namaskaram|namaskara)[ ,!.]+)+', '', 'i');
+  t := regexp_replace(regexp_replace(t, '^(my )?name\s*[:=-]\s*[^,]+,\s*', '', 'i'), '\mdelhi ncr\M', 'Delhi', 'gi');   -- "Name: Palani, Place: Salem"
+  s := regexp_replace(t, '^((i|we)\s+(live|stay|reside|am living|am staying|am residing|living|staying)\s+(in|at|near)|((i am|i''m|im|iam|am|we are)\s+)?(living|staying|residing|located|settled)\s+(in|at|near)|(i am|i''m|im|iam|am|we are)\s+(coming\s+)?from|coming from|'
+    || '((my|our)\s+)?(home|native|hometown|home town|native place|native village|living place)(\s+(place|town|village|is|at|in))*\s*[:=-]?)\s+', '', 'i');
+  if s <> t then explicit := t !~* '^((my|our)\s+)?home\s+(?!(place|town|village|is|at|in)\M)'; t := s; end if;
+  t := regexp_replace(t, '^((i am|i''m|im|iam|am|we are)\s+)?(from|in|at)\s+', '', 'i');
+  t := regexp_replace(t, '^(((my|our)\s+)?(city|town|place|district|village|area)(\s+name)?(\s+is\s+|\s*[:=-]\s*|\s+)|((my|our)\s+)?(location|address|adress)(\s+is\s+|\s*[:=-]\s*)|(my|our)\s+(location|address|adress)\s+)', '', 'i');
+  t := regexp_replace(regexp_replace(t, '\mth?am[iy](l|zh)\s*na+d+h?u?\M', 'Tamil Nadu', 'gi'), '\ma+ndh?a?ra\s*pra\w+\M', 'Andhra Pradesh', 'gi');   -- "Tamil Naadu", "Andhara Pradesh"
+  t := regexp_replace(t, '^(maa?dh?i|naa?dh?i|nam+a?du|nandh?u|na|na uru|na ooru|எங்க ஊர்|ippo|ippothu|ippudu|prasth?uth?am|abhi)\s+', '', 'i');   -- "maadi Guntur", "nandu Mysore": ours / mine is …, now
+  t := regexp_replace(t, '(\s(ir?un(th|dh|t|d)u|l?erun(th|dh)u|nun(ch|d)i|nuchi|n?inda|ninnum?))\s+(varr?en|varr?om|pes\w+|vasth?\w+|matlad\w+|baru?th?\w+|mathad\w+|varunnu)$', '\1', 'i');   -- "Salem la irundhu varen": I come from …
+  t := btrim(regexp_replace(t, '(\s+place|([ ,.]+(sir|madam|mam|ma''am|ji|anna|akka|bro|andi|thank you( so much| very much)?|thankyou|thanks))+)$', '', 'i'), ' ,.;:!-_');
+  -- "Renigunta AP", "Atmakur TS": in capitals after any word ("whats ap" is none), in small letters after a town we know
+  s := lower(substring(t from '(?i)^(.*\S)[\s(-]+(?:ap|tn|ts|tg|mh|kl)\)?$'));
+  if (s is not null or t ~ '[a-z]{3}[\s(-]+KA\)?$') and (t ~ '[^\s,(-]{4,}[\s(-]+(AP|TN|TS|TG|MH|KL)\)?$' or t ~ '[a-z]{3}[\s(-]+KA\)?$' or exists (select 1 from public.city_states cs where cs.name = s)) then
+    t := regexp_replace(t, '[\s(-]+(\S\S)\)?$', ', \1');
+  end if;
+  -- "A.P." = AP, "U.A.E" = UAE; "K.K. Nagar" = K K Nagar, "Dt.Salem" = Dt Salem; any other dot stands between two parts ("Chennai. Tamilnadu")
+  t := regexp_replace(t, '(?<![[:alnum:].])([[:alpha:]])\.\s?([[:alpha:]])(\.\s?([[:alpha:]]))?(?![[:alnum:]])(?!\.?\s*[[:alpha:]])', '\1\2\4', 'g');
+  t := regexp_replace(t, '(?<![[:alnum:]])([[:alpha:]]{1,2})\.\s*(?=[[:alpha:]])', '\1 ', 'g');
+  t := regexp_replace(t, '\s+((city|town|place|native|village|vill|taluk|taluka|tq|tk|mandal|dist|distt|district|dt|state|pin ?code|pin)\s*[:=])', ', \1', 'gi');   -- "Place: Chennai State: Tamilnadu"
+  k := btrim(regexp_replace(lower(t), '[][\s,.;:!()/&|_*#+=<>~`"“”‘’–—-]+', ' ', 'g'));
+  if k = '' then return null; end if;
+  -- "It's Chennai": only when a known place follows
+  s := regexp_replace(k, '^(it''s|it s|its|it is)\s+', '');
+  if s <> k and exists (select 1 from public.city_states cs where s = cs.name or s like cs.name || ' %' and length(cs.name) >= 5) then k := s; t := regexp_replace(t, '^(it[''’]?s|it is)\s+', '', 'i'); end if;
+  if not pin and k ~ ('(^|\s)(எங்கே|எங்க|எங்கு|எப்போது|எப்போ|எப்ப|எப்படி|எவ்வளவு|எத்தனை|என்ன|கட்டணம்|பீஸ்|பயிற்சி|முகவரி|வேண்டும்|வேண்டாம்|வேணும்|இல்லை|உண்டா|'
+     || 'ఎక్కడ|ఎప్పుడు|ఎంత|ఎలా|ఏమి|ఏంటి|ఫీజు|అడ్రస్|చిరునామా|ట్రైనింగ్|శిక్షణ|కోర్సు|బ్యాచ్|వివరాలు|డీటెయిల్స్|కావాలి|వద్దు|ఉందా|లేదా|లేదు|'
+     || 'ಎಲ್ಲಿ|ಯಾವಾಗ|ಎಷ್ಟು|ಹೇಗೆ|ಏನು|ಶುಲ್ಕ|ಫೀಸ್|ತರಬೇತಿ|ವಿಳಾಸ|ವಿವರ|ಬೇಕು|ಬೇಡ|ಇಲ್ಲ|ಇದೆಯಾ|എവിടെ|എപ്പോൾ|എത്ര|എന്താ|ഫീസ്|വേണം|വേണ്ട|ഇല്ല|'
+     || 'कहां|कहाँ|कब|कितना|कितनी|कैसे|क्या|फीस|पता|चाहिए|नहीं|कुठे|कधी|किती|काय|पाहिजे|नाही|ಜೈ|జై|जय)(\s|$)') then return null; end if;
+  if (not pin and (k ~ '^(is|are|was|do|does|did|has|have|it|its|this|that|there)\M' or k ~ topic)) or k ~ '\mth?am+i+(l|zh)+(?!(l|zh|a)* ?n[ade])' or k ~ '(^|\s)(தமிழ்(?! ?நாடு)|తెలుగు|ಕನ್ನಡ|हिंदी|हिन्दी|मराठी|മലയാളം)' or (k ~ '\mkannada\M' and k !~ '\m(dakshina|uttara|north|south) kannada\M') or (k ~ '\S kavali\M' and k !~ '\m(nellore|district|dist|dt) kavali\M') then return null; end if;
+  -- "My name is Ravi from Chennai"
+  t := regexp_replace(t, '^(my name is|myself|i am|i''m|iam|im|name)[ :-]+(\S+ ){1,6}from +', '', 'i');
+  k := btrim(regexp_replace(lower(t), '[][\s,.;:!()/&|_*#+=<>~`"“”‘’–—-]+', ' ', 'g'));
+
+  own := array(select n from regexp_split_to_table(lower(coalesce(p_name, '')), '[^[:alpha:]]+') n where length(n) >= 3);
+  if not exists (select 1 from regexp_split_to_table(k, '\s+') x where length(x) > 1 and x !~ filler and x !~ '^\d+$' and x <> all(own))
+     and ((select count(*) from regexp_split_to_table(k, '\s+') x where x = any(own)) > 1 or (k ~ '^(i am|iam|i m|i''m|im|am|nenu|naan|nan|naanu|nanu|main) ' and exists (select 1 from regexp_split_to_table(k, '\s+') x where x = any(own)))) then return null; end if;
+
+  -- "Chennaila irukken", "Vijayawadalo untanu", "Thrissuril", "சென்னையில்": "in" written together with a town we know
+  foreach w in array regexp_split_to_array(k, ' ') loop
+    s := substring(w from '^(\S{4,}?)(?:la|le|lo|il|yil|n?alli|dalli|யில்|ில்|லில்|లో|ನಲ್ಲಿ|ಯಲ್ಲಿ|ದಲ್ಲಿ|ಲ್ಲಿ|में)$');
+    if s is not null and exists (select 1 from public.city_states cs where cs.name = s) and not exists (select 1 from public.city_states cs where cs.name = w) then
+      t := replace(lower(t), w, s); k := replace(k, w, s); end if;
+  end loop;
+
+  st := public.state_guess(t);
+  if st is not null and not pin and k !~ '\m(district|dist|distt|dt|jilla|zilla|taluk|taluka|taluq|mandal)\M' and not exists (select 1 from public.city_states cs where (' ' || k || ' ') like ('% ' || cs.name || ' %'))
+     and not exists (select 1 from regexp_split_to_table(lower(t), '\s*[,/;|&-]\s*') p where btrim(p, ' .0123456789') !~ lookalike and public.place_alike(btrim(p, ' .0123456789'))) then st := null; end if;
+  -- known places inside the text: the longest one is the town, names of states count only as the state
+  select array_agg(cs.name order by length(cs.name) desc) into names from public.city_states cs where (' ' || k || ' ') like ('% ' || cs.name || ' %') and length(cs.name) >= 3;
+  select x into town from unnest(names) x where not public.place_is_state(x) order by (x = any(own)), position('from ' || x in k) > 0 desc, length(x) desc limit 1;   -- "Kalyan, Hyderabad" from Kalyan: Hyderabad
+  if town is not null and town <> k and not pin and k ~ '^([a-hj-z] \S+|\S+ [a-z])$' then return null; end if;
+  -- "Naan Anna Nagar la irukken": a place of two words counts with its own state, unless they name one themselves
+  if town is not null and (st is null or (town like '% %' and t !~ ',' and not exists (select 1 from unnest(names) x where public.place_is_state(x)))) then
+    select cs.state into st from public.city_states cs where cs.name = town limit 1;
+  end if;
+  if st is null and town is null then   -- "Main Uttar Pradesh se hu"
+    select cs.state into st from public.city_states cs where cs.name = any(coalesce(names, '{}')) and public.place_is_state(cs.name) limit 1;
+  end if;
+  -- a state they name themselves
+  select public.state_guess(x) into nst from (select unnest(names) x union all select regexp_split_to_table(t, '\s*(,|/|;|\||\s-|-\s|\.|\s+and\s+|\s+or\s+)\s*')) y
+    where public.place_is_state(x) order by public.state_guess(x) = st desc limit 1;
+  -- "Chennai 2027", "Chennai 15000", "Chennai 10.30", "Mumbai 9/1/2027", "Chennai 6 to 9", "Mumbai on 9"; two towns in two states: "Hyderabad or Vijayawada", "Chennai/Bangalore", "Bangalore to Chennai", "Chennai Bangalore", or three with commas
+  if town is not null and not pin and ((t ~* '\sto\s' and k !~ '\m(from|native|shifted|moved)\M' and (select count(*) from unnest(names) x where not public.place_is_state(x) and position(x in town) = 0) > 0) or (t !~ ',' and t ~* '(^|\D)\d{4,5}(\D|$)|\d\s*([./:–-]|to)\s*\d|\m(on|at|by)\s+\d')
+     or (k !~ '\m(near|native|living|working|staying|from)\M' and (select count(*) from unnest(names) x where not public.place_is_state(x) and x <> all(own) and position(x in town) = 0
+          and not exists (select 1 from public.city_states a join public.city_states b on a.state = b.state where a.name = x and b.name = town)) >= case when t ~* '\s(or|and|to|instead of)\s|[/&]' or t !~ '[,;|.–-]' then 1 else 2 end)) then return null; end if;
+  -- the words that are neither a known place, part of the person's name, an address word nor a small word
+  s := ' ' || k || ' ';
+  foreach w in array coalesce(names, '{}') loop if w like '% %' then s := replace(s, ' ' || w || ' ', ' '); places := places + 1; end if; end loop;
+  if exists (select 1 from public.city_states cs where cs.name = k) then places := places + 1; s := ''; end if;   -- "KA", "AP", "Anna Nagar"
+  foreach w in array regexp_split_to_array(btrim(s), '\s+') loop
+    continue when w = '' or w ~ '^\d+$' or length(w) = 1 or w ~ filler or w ~ local;
+    -- the town's own state, short or misspelt: "Lucknow UP", "Jaipur Raj", "Mandya Karnatka", "Thrissur Kerela"
+    continue when town is not null and st is not null and (w ~ '^(up|mp|hp|cg|uk|jh|jk|hr|pb|rj|gj|od|br|dl|ga|py|pardesh|utt?h?[ae]r|gujrath|orr?iss?a|th?ami(l|zh)+\w*)$' or (length(w) >= 3 and left(lower(st), length(w)) = w)
+      or exists (select 1 from unnest(string_to_array(lower(st), ' ') || replace(lower(st), ' ', '')) n where left(n, 1) = left(w, 1) and public.similarity(n, w) >= 0.39));
+    if w = any(coalesce(names, '{}')) or exists (select 1 from public.city_states cs where cs.name = w) then places := places + 1;
+    elsif exists (select 1 from regexp_split_to_table(lower(coalesce(p_name, '')), '[^[:alpha:]]+') n where n = w and length(n) >= 3) then continue;
+    elsif length(w) >= 5 and w ~ ending and w !~ lookalike then places := places + 1; one := w;
+    else odd := odd + 1; one := w; end if;
+  end loop;
+
+  -- nothing but the person's own name ("Vemulapalli"), or a short word that only resembles a town ("Durga" – Durgi)
+  if names is null and nst is null and not pin and (places + odd = 0 or k ~ '\s(nagar|nagara|colony|layout|street|road)$' or (length(one) = 5 and st is not null and not exists (select 1 from public.city_states cs where public.similarity(cs.name, one) >= 0.6))) then return null; end if;
+
+  if town is null and one ~ noplace then return null; end if;
+
+  if st is null then
+    -- a place we don't know: one word that ends like a place, or one word after "I live in …"
+    if places + odd <> 1 or one is null or length(one) < 4 or not (explicit or (places = 1 and length(one) >= 7 and one ~ sure)) then return null; end if;
+    return jsonb_build_object('city', initcap(one), 'state', null);
+  end if;
+  -- a sentence around a place is no answer; one odd word is fine ("Vijayawada benz circle", "Ravi Salem"), more only with a PIN code
+  if odd > 0 and not pin and not explicit and t !~ '[,;/|]|\s[–-]|[–-]\s|\.\s' and coalesce(position('from ' || town in k), 0) = 0
+     and (town is not null or (names is not null and one ~ '[^a-z]' and not exists (select 1 from unnest(names) n where public.place_is_state(n) and k like '% ' || n)))
+     and k !~ '\m(village|villge|town|district|dist|distt|taluk|taluka|taluq|mandal|nagar|colony|layout|street|road|rd|cross|circle|junction)\M' then return null; end if;
+  if odd > 1 and not pin and not (places > 0 and t ~ ',') then return null; end if;
+  if odd > 3 then return null; end if;
+
+  -- the City: the first part (between commas) that names a town, without the state and the PIN code
+  foreach part in array regexp_split_to_array(t, '\s*(,|/|;|\||\s-|-\s|\.|\s+and\s+|\s+or\s+)\s*') loop
+    c := btrim(regexp_replace(part, '(^|\D)[1-8]\d{2} ?\d{3}(\D|$)', '\1 \2', 'g'), ' ,.;:!-_()');
+    c := regexp_replace(c, '^((i am|i''m|im|iam|am)\s+)?(from|in|at|near)\s+', '', 'i');
+    c := regexp_replace(c, '^((native|city|town|place|village|vill|at post|at|post|po|taluka?|taluq|tal|tq|tk|mandal|dist|distt|district|dt|state|pin ?code|pin)\M\.?\s*[:=-]*\s*)+(?=\S)', '', 'i');   -- "Dist Salem", "State: Tamilnadu", "At post Karad"
+    cut := false;
+    loop      -- "Udupi Karnataka", "Hyderabad Telangana state", "Goa Margao": the state goes to its own column
+      prev := c;
+      c := regexp_replace(c, '\s+(state|india)$|^state\s+', '', 'i');
+      if c ~ '\s' then
+        if public.place_is_state(regexp_replace(c, '^.*?(\S+\s+\S+)$', '\1')) and c ~ '\S+\s+\S+\s+\S+$' then c := regexp_replace(c, '\s+\S+\s+\S+$', '');
+        elsif public.place_is_state(regexp_replace(c, '^.*\s', '')) then c := regexp_replace(c, '\s+\S+$', '');
+        elsif public.place_is_state(substring(c from '^\S+\s+\S+')) and c ~ '^\S+\s+\S+\s+\S' then c := regexp_replace(c, '^\S+\s+\S+\s+', '');
+        elsif public.place_is_state(regexp_replace(c, '\s.*$', '')) and not public.place_is_state(c) then c := regexp_replace(c, '^\S+\s+', ''); end if;
+      end if;
+      exit when c = prev;
+      cut := true;
+    end loop;
+    cut := cut or c ~* '[\s(](district|dist|distt|dt|taluk|taluka|taluq|mandal)\.?\)?$';   -- "Krishna district", "Krishna (dt)"
+    c := coalesce(nullif(btrim(regexp_replace(c, '\s*\([^)]*\)?\s*$', '')), ''), c);
+    c := regexp_replace(c, '\s+(town|village|villge|district|dist|distt|dt|taluk|taluka|taluq|tq|tk|po|mandal|mandalam|jilla|zilla|area|side)\.?$', '', 'i');
+    -- "Hunsur taluk Mysore" → Hunsur, "Kadapa district Proddatur" → Proddatur, "100 feet road Vijayawada" → Vijayawada
+    c := regexp_replace(regexp_replace(c, '\s+(taluka?|taluq|tq|tk|mandal|mandalam)\M.*$', '', 'i'), '^\S+ (district|distt?|dt|jilla|zilla) (?=\S)|^.*\m(street|road|rd|cross) (?=\S{4})', '', 'i');
+    if c ~* '\s+city$' and exists (select 1 from public.city_states cs where cs.name = lower(regexp_replace(c, '\s+city$', '', 'i'))) then c := regexp_replace(c, '\s+city$', '', 'i'); end if;
+    if cut or public.place_is_state(c) then named := true; end if;
+    continue when town <> lower(c) and lower(c) = any(own);
+    continue when c !~ '[^\s\d]{2}' or public.place_is_state(c);
+    s := btrim(regexp_replace(lower(c), '[][\s,.;:!()/&|_*#+=<>~`"“”‘’–—-]+', ' ', 'g'));
+    -- "New", "Dist", "North Street", "Naan", the person's own name: nothing here says which town
+    continue when not exists (select 1 from unnest(names) n where (' ' || s || ' ') like '% ' || n || ' %') and not exists (select 1 from regexp_split_to_table(s, '\s+') x where length(x) > 1 and x !~ '^\d+$' and x !~ filler and x !~ local);
+    continue when s is distinct from town and regexp_split_to_array(s, '\s+') <@ own and (town is not null or cut);
+    continue when s ~ '\m(street|st|road|rd|cross|salai)$' and t ~ ',' and not exists (select 1 from unnest(names) n where n like '% %' and (' ' || s || ' ') like '% ' || n || ' %');   -- "Trichy Road, Coimbatore"
+    if town <> all(own) and regexp_split_to_array(s, '\s+') && own and (' ' || s || ' ') like ('% ' || town || ' %') then found := town; exit; end if;   -- "Kalyan Hyderabad" from Kalyan
+    -- as typed when every word belongs to an address, else only the town we know
+    if not exists (select 1 from regexp_split_to_table(s, '\s+') x where x <> '' and x !~ '^\d+$' and not exists (select 1 from unnest(names) n where n like '% %' and (' ' || n || ' ') like '% ' || x || ' %')
+                     and (x ~ filler or not (x ~ local or x = any(coalesce(names, '{}')) or (length(x) >= 5 and x ~ ending and x !~ lookalike))))
+       or (s !~ '\s' and (s = any(coalesce(names, '{}')) or (s !~ lookalike and (public.place_alike(s) or (cut and length(s) >= 4))))) 
+       or (pin and town is null and s ~ '^[^\s\d]{4,}( [^\s\d]{3,}){0,2}$' and s !~ '\m(street|road|cross|salai|flat|door|plot|house|floor|apartment|apartments|residency|pincode|code)\M') then found := c; exit; end if;
+    if town is not null and (' ' || s || ' ') like ('% ' || town || ' %') then found := town; exit; end if;
+    -- "Karkala, Karnataka": a town we don't know next to the state they name; the last one before the state, else the first after it
+    if (not named or other is null) and s ~ '^[^\s\d]{4,}( [^\s\d]{3,}){0,2}$' and s !~ '\m(street|road|cross|salai)$'
+       and not exists (select 1 from regexp_split_to_table(s, '\s+') x where x ~ filler or x = any(own)) then other := c; end if;
+  end loop;
+  if length(found) > 60 then found := null; end if;
+  c := coalesce(found, town, case when named then other end, case when st in ('Delhi', 'Puducherry', 'Chandigarh') then st end);   -- city and state in one
+  c := btrim(regexp_replace(c, '[\s–—-]+\d{0,3}$', ''), ' ,.;:!…"“”[]<>+');   -- "Chennai – TN", "Chennai 40"
+  -- the state they name wins ("Telangana, Narsapur"); of two places ("Dubai, native Salem", "Hosur, Bangalore") that of the one we file
+  s := lower(c); w := null;
+  select cs.state into w from public.city_states cs where cs.name = s;
+  if nst is not null and w is distinct from 'Outside India' then st := nst;
+  elsif w is not null and (not pin or t ~* '\m(native|now|but|working|living|staying|residing|settled|presently|currently)\M') then st := w; end if;
+  if nst = 'Andhra Pradesh' and w = 'Telangana' and lower(c) ~ '^(hyd|hyderabad|secunderabad|warangal|hanamkonda|karimnagar|nizamabad|khammam|nalgonda|mahbubnagar|mahabubnagar|adilabad|medak)$' then st := w; end if;   -- "Hyderabad, AP" of the time before 2014
+  prev := c;
+  if length(c) > 3 or c = lower(c) then c := initcap(c); end if;
+  if prev <> upper(prev) then   -- "KK Nagar", "OMR Chennai" keep their capitals
+    for w in select x[1] from regexp_matches(prev, '\m([A-Z]{2,3})\M', 'g') x loop c := regexp_replace(c, '\m' || initcap(w) || '\M', w, 'g'); end loop; end if;
+  return jsonb_build_object('city', c, 'state', st);
+end $$;
+revoke all on function public.place_is_state(text) from public, anon, authenticated;
+revoke all on function public.place_read(text, text) from public, anon, authenticated;
+grant execute on function public.place_is_state(text) to service_role;
+grant execute on function public.place_read(text, text) to service_role;
+
+-- The WhatsApp bot's "Where do you live?" (whatsapp function: ask_place, or ask_screen step "place"): whatsapp-webhook hands
+-- the reply here. A reply that names a place fills the lead's empty City and/or State and returns them; anything else ("ok",
+-- "what is the fee?", a tap on one of our buttons, a long message) returns null and is handled like any other message.
 create or replace function public.lead_place_answer(p_lead uuid, p_text text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare t text; st text; c text; parts text[]; l public.leads; first_is_state boolean;
+declare l public.leads; r jsonb; was text;
 begin
-  t := btrim(regexp_replace(coalesce(p_text, ''), '\s+', ' ', 'g'));
-  t := btrim(regexp_replace(t, '[.!🙏🙂😊👍]+$', ''));
-  if t = '' or length(t) > 70 or t ~ '[?？]' or t ~ '^\d{1,2}$' or t ~* '(https?://|www\.)' then return null; end if;
-  -- "I am from Madurai", "my native is Salem", "staying in Hosur"
-  t := regexp_replace(t, '^((hi|hello|hai|dear|sir|madam|mam|ma''am|good (morning|afternoon|evening)|vanakkam|namaste|namaskaram)[ ,!.]+)+', '', 'i');
-  t := regexp_replace(t, '^((i am|i''m|im|iam|we are)\s+)?((from|staying (in|at)|living (in|at)|located (in|at)|in)\s+)', '', 'i');
-  t := regexp_replace(t, '^(my\s+)?(city|town|place|native( place)?|district|village|location)(\s+is|\s*:)?\s*', '', 'i');
-  t := btrim(regexp_replace(t, '([ ,.]+(sir|madam|mam|ma''am|ji|anna|akka|bro))+$', '', 'i'), ' ,.-');
-  if t = '' then return null; end if;
-  st := public.state_guess(t);
-  -- a sentence that mentions a place ("what is the fee for Chennai") is not an answer; a short one keeps only the state
-  if st is not null and lower(t) ~ '(^|\s)(please|pls|call|me|want|need|send|details?|course|fees?|class|training|join|interested|when|what|how|batch|dates?|time|price|cost|online|job|salary|tell|know|can|now)(\s|$)' then
-    if array_length(regexp_split_to_array(t, '\s+'), 1) > 4 then return null; end if;
-    parts := array[''];
-  end if;
   select * into l from public.leads where id = p_lead;
   if not found then return null; end if;
-  if st is null then
-    -- a town we don't know: only a short answer made of letters, not a word like "ok" or "details", and not their name
-    if t !~ '^[[:alpha:][:space:].''-]{3,30}$' or array_length(regexp_split_to_array(t, '\s+'), 1) > 3
-       or lower(t) ~ '(^|\s)(please|pls|plz|call|me|my|want|need|send|details?|course|fees?|class|training|join|interested|when|what|how|where|batch|dates?|time|ok|okay|yes|no|not|thanks?|you|i|am|is|the|to|for|about|more|info|kindly|tell|know|can|will|now|today|tomorrow|later|price|cost|online|offline|job|salary|sure|done)(\s|$)'
-       or lower(t) ~ '^(ok|okay|okk|yes|yeah|ya|no|hi|hello|hai|thanks|thank you|thank u|tq|sure|fine|good|hmm+|details|detail|info|information|fee|fees|price|call me|interested|not interested|send|send details|later|wait|sir|madam|mam|done|noted|welcome)$'
-       or exists (select 1 from regexp_split_to_table(lower(coalesce(l.name, '')), '[^[:alpha:]]+') w where length(w) >= 3 and lower(t) ~ ('(^|\s)' || w || '(\s|$)'))
-    then return null; end if;
-  end if;
-  if parts is null then parts := regexp_split_to_array(t, '\s*(,|\n|/|;| - |\s+and\s+)\s*'); end if;
-  c := nullif(btrim(parts[1]), '');
-  -- "Tamil Nadu" or "Tamil Nadu, Madurai": the first part is the state, so the city is the next part (if any)
-  first_is_state := exists (select 1 from public.city_states cs where cs.name = lower(c)
-                     and (replace(cs.name, ' ', '') = replace(lower(cs.state), ' ', '') or length(cs.name) <= 3
-                          or cs.name in ('andhra','andra','tamil','tamilnad','tamizhnadu','telengana','telungana','telugana','telanagana','telagana','karnatak','maharastra','orissa','andhrapradesh','andrapradesh','andra pradesh','tamil nadu india','தமிழ்நாடு','தமிழ் நாடு','ఆంధ్రప్రదేశ్','ఆంధ్ర ప్రదేశ్','తెలంగాణ','ಕರ್ನಾಟಕ','കേരളം')));
-  if first_is_state then c := nullif(btrim(coalesce(parts[2], '')), ''); end if;
-  if c is not null and (length(c) > 40 or c ~ '\d{3}') then c := btrim(regexp_replace(c, '\s*\d{3} ?\d{3}\s*', ' ', 'g')); end if;
+  r := public.place_read(p_text, l.name);
+  if r is null or coalesce(r->>'city', r->>'state') is null then return null; end if;
+  was := concat_ws('|', btrim(l.city), btrim(l.state));
   update public.leads set
-      city = case when coalesce(btrim(city), '') = '' and c is not null then left(c, 60) else city end,
-      state = case when coalesce(btrim(state), '') = '' and st is not null then st else state end
+      city = case when coalesce(btrim(city), '') = '' and r->>'city' is not null then left(r->>'city', 60) else city end,
+      state = case when coalesce(btrim(state), '') = '' and r->>'state' is not null then r->>'state' else state end
     where id = p_lead
     returning * into l;
-  insert into public.activities(lead_id, kind, text)
-    values (p_lead, 'note', format('WhatsApp answer “%s”: lives in %s', left(p_text, 40),
-            coalesce(nullif(concat_ws(', ', nullif(l.city, ''), l.state), ''), 'not clear')));
+  if concat_ws('|', btrim(l.city), btrim(l.state)) is distinct from was then   -- no note when both were known already
+    insert into public.activities(lead_id, kind, text)
+      values (p_lead, 'note', format('WhatsApp answer “%s”: lives in %s', left(p_text, 40),
+              coalesce(nullif(concat_ws(', ', nullif(l.city, ''), l.state), ''), 'not clear')));
+  end if;
   return jsonb_build_object('city', l.city, 'state', l.state);
 end $$;
 revoke all on function public.lead_place_answer(uuid, text) from public, anon, authenticated;

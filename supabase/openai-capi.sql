@@ -61,8 +61,8 @@ begin
   if not found or c.source_id is null or new.source_id is distinct from c.source_id then return new; end if;
   if 'Test lead' = any(coalesce(new.tags, '{}')) then return new; end if;
   opp := nullif(left(btrim(coalesce(new.extra->>'oppref', '')), 500), '');
-  url := coalesce(nullif(new.extra->>'page', ''), 'https://ggfacademy.github.io/dialbook/enquiry/vijayawada.html');
-  if url !~ '^https?://[^/]+' then url := 'https://ggfacademy.github.io/dialbook/enquiry/vijayawada.html'; end if;
+  url := coalesce(nullif(new.extra->>'page', ''), 'https://dialpro.globalgoldfoundation.com/enquiry/vijayawada.html');
+  if url !~ '^https?://[^/]+' then url := 'https://dialpro.globalgoldfoundation.com/enquiry/vijayawada.html'; end if;
   ev := jsonb_build_object(
     'id', 'dialbook_lead_' || new.id,
     'type', 'lead_created',
