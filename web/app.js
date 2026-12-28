@@ -273,7 +273,8 @@ const isUnreach=r=>UNREACH.test(r||'')&&!/wrong/i.test(r||'');
 const unreachFu=()=>sod(now())+7*DAY+10.5*36e5;
 async function markUnreach(ids){for(const c of chunk(ids,200))await rpc('leads_unreachable',{p_ids:c})}
 const campKind=c=>{const n=String(c?.name||'').toLowerCase();return /solar/.test(n)?'spi':/gjsci/.test(n)?'gjsci':/audit/.test(n)?'gaa':'gac'};
-async function tbLoad(){if(S.tb&&S.tbAt&&now()-S.tbAt<30*60e3)return S.tb;const {data,error}=await sb.from('training_batches').select('*').order('starts');if(!error){S.tb=data||[];S.tbAt=now()}return S.tb||[]}
+async function tbLoad(max=30*60e3){if(S.tb&&S.tbAt&&now()-S.tbAt<max)return S.tb;const {data,error}=await sb.from('training_batches').select('*').order('starts');if(!error){S.tb=data||[];S.tbAt=now()}else if(!S.tb)throw error;return S.tb}
+const tbFresh=()=>Promise.race([tbLoad(0).catch(()=>{}),new Promise(r=>setTimeout(r,4000))]);   // for a window that sends something: the list as it is now, but never more than 4 seconds of waiting
 // batches that haven't started yet: the lead's own program, or for "venue too far" the same course in the other cities that teach in its language
 function lostOffers(l,reason){const c=camp(l?.campaign_id);if(!c)return [];const t0=sod(now()),far=/far|venue|distance|travel|location/i.test(reason||''),k=campKind(c);
   return (S.tb||[]).filter(x=>tbDay(x.starts)>t0).map(x=>({...x,i:tbInfo(x)})).filter(x=>far?x.i.kind===k&&!!x.i.camp&&x.i.camp.id!==c.id&&(!c.language||!x.i.camp.language||x.i.camp.language===c.language):x.i.camp?.id===c.id).slice(0,far?4:3)}
@@ -1045,15 +1046,16 @@ document.addEventListener('click',async e=>{
 // Designs of a batch: everyone can look, download and send them; managers add and change them
 async function tbDesModal(uid){
   await tbLoad();const x=(S.tb||[]).find(b=>b.uid===uid);if(!x)return toast('That batch is no longer in the Training calendar');
-  const i=tbInfo(x),mgr=isMgr()&&tbDay(x.ends)>=sod(now()),H=DES.map(([k,t,w])=>{const u=desUrl(x,k),pay=k==='pay';if((!u&&!mgr)||(pay&&!i.camp))return '';
+  const i=tbInfo(x),mgr=isMgr()&&tbDay(x.ends)>=sod(now()),H=DES.map(([k,t,w])=>{const u=desUrl(x,k),pay=k==='pay';if((!u&&!mgr)||(pay&&(!i.camp||(!u&&tbDay(x.starts)<=sod(now())))))return '';
     if(k==='pamphlet'&&i.kind==='gac'&&/Chennai|Trichy/.test(i.city))w='To send in a chat, and in the Tamil message of the next day';
     const tag=u?'a':'div',n=u?desName(x,k):'';
     return `<div class="ds"><${tag} class="ds-i${pay?' qr':''}${u?'':' none'}"${u?` href="${esc(u)}" target="_blank" rel="noopener" title="Open"`:''}>${u?`<img src="${esc(u)}" alt="${esc(t)}" loading="lazy">`:ic(pay?'qr':'image')}</${tag}><b>${esc(t)}</b><span class="small muted">${esc(w)}</span>${desOld(x,k)?'<span class="small tb-miss">Added before the batch was moved. Check the dates on it.</span>':''}
-      <span class="ds-b">${u?`<a class="btn sm" href="${esc(desDl(u,n))}" download="${esc(n)}">${ic('down')}Download</a>`:''}${mgr?`<button class="btn sm${u?' ghost':''}" data-act="${pay?'tbPay':'tbDesUp'}" data-id="${esc(i.camp?.id||'')}" data-v="${esc(uid)}" data-k="${k}">${u?'Change':'Add'}</button>`:''}</span></div>`}).join('');
+      <span class="ds-b">${u?`<a class="btn sm" href="${esc(desDl(u,n))}" download="${esc(n)}">${ic('down')}Download</a>`:''}${mgr&&(!pay||tbDay(x.starts)>sod(now()))?`<button class="btn sm${u?' ghost':''}" data-act="${pay?'tbPay':'tbDesUp'}" data-id="${esc(i.camp?.id||'')}" data-v="${esc(uid)}" data-k="${k}">${u?'Change':'Add'}</button>`:''}${u&&mgr&&!pay?`<button class="btn sm ghost" data-act="tbDesDel" data-v="${esc(uid)}" data-k="${k}">Remove</button>`:''}</span></div>`}).join('');
   modal(`<h2>Designs</h2><p class="small muted" style="margin-top:-6px">${esc(i.course)}${i.city?' · '+esc(i.city):''} · ${esc(tbFmt(x.starts,x.ends))}</p>${H?`<div class="ds-g">${H}</div>`:'<p class="muted" style="margin-top:14px">There are no designs for this batch yet.</p>'}
   ${mgr?'<p class="small muted" style="margin-top:14px">JPG or PNG, up to 5 MB. Dialpro uses them until the batch starts, then it goes on with the designs of the next batch.</p>':''}<div class="row" style="margin-top:12px"><button class="btn" data-act="closeMd">Close</button></div>`);
-  $('#md .modal').classList.add('ds-m')}
-document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbDes],[data-act=tbDesUp],[data-act=tbPay]');if(!t)return;const uid=t.dataset.v,k=t.dataset.k;
+  $('#md .modal').classList.add('ds-m');$('#md .modal').dataset.uid=uid}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbDes],[data-act=tbDesUp],[data-act=tbPay],[data-act=tbDesDel]');if(!t)return;const uid=t.dataset.v,k=t.dataset.k;
+  if(t.dataset.act==='tbDesDel')return arm(t,async()=>{await rpc('training_batch_design',{p_uid:uid,p_kind:k,p_url:''});toast(k==='poster'?'Removed. Announcements of this batch that are still going out keep the old poster until you add a new one.':'Removed');S.tbAt=0;if($('#md .ds-m')?.dataset.uid===uid)await tbDesModal(uid);if(S.view==='training')V.training.load()},'Click again to remove');
   if(t.dataset.act==='tbDes')return tbDesModal(uid).catch(fail);
   if(t.dataset.act==='tbPay')return qrModal(t.dataset.id,uid).catch(fail);
   const inp=document.createElement('input');inp.type='file';inp.accept='image/jpeg,image/png';
@@ -1064,8 +1066,9 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act=tbDes]
     try{const path=`designs/${Date.now()}-${k}-${f.name.replace(/[^\w.\-]+/g,'_').slice(-60)}`;
       const {error}=await sb.storage.from('wa-media').upload(path,f,{contentType:f.type,upsert:false});if(error)throw error;
       await rpc('training_batch_design',{p_uid:uid,p_kind:k,p_url:sb.storage.from('wa-media').getPublicUrl(path).data.publicUrl});
-      toast(k==='poster'?'Poster saved. New enquiries get it in their first WhatsApp message, and so do announcements of this batch that are still going out.':'Saved');
-      S.tbAt=0;if(t.isConnected)await tbDesModal(uid);if(S.view==='training')V.training.load()}
+      const b=(S.tb||[]).find(x=>x.uid===uid),nx=b&&tbOf(tbInfo(b).camp?.id)[0];
+      toast(k!=='poster'?'Saved':nx&&nx.uid===uid?'Poster saved. New enquiries get it in their first WhatsApp message, and so do announcements of this batch that are still going out.':'Poster saved.'+(b&&tbDay(b.starts)>sod(now())?' New enquiries get it when the batch before this one has started.':''));
+      S.tbAt=0;if($('#md .ds-m')?.dataset.uid===uid)await tbDesModal(uid);if(S.view==='training')V.training.load()}
     catch(er){fail(er);t.disabled=false;t.innerHTML=was}};
   inp.click()});
 V.training={mount(){
@@ -1438,7 +1441,7 @@ document.addEventListener('input',e=>{if(e.target.id==='bdf-vlocal'){const c=$('
 V.campaigns={mount(){
   return head('Campaigns','Group leads by product or ad. Each campaign has its own call script and can use its own AI agent.',isMgr()?`<button class="btn primary" data-act="campEdit">${ic('plus')}New campaign</button>`:'')+`<div id="vb">${loadingHTML}</div>`;
 },async load(){
-  const rv=S.rv;const [st]=await Promise.all([rpc('campaign_stats',{}),tbLoad().catch(()=>{})]);if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;
+  const rv=S.rv;const [st]=await Promise.all([rpc('campaign_stats',{}),tbFresh()]);if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;
   if(!S.campaigns.length){vb.innerHTML=`<div class="empty"><h3>No campaigns yet</h3><p>Create one for each product or lead source you call for, then add its call script.</p></div>`;return}
   const cs=[...S.campaigns].sort((x,y)=>(courseOf(x)||'\uffff').localeCompare(courseOf(y)||'\uffff'));
   vb.innerHTML=`<div class="grid2">${cs.map(c=>{const s=st[c.id]||{n:0,called:0,intr:0,won:0,due:0};
@@ -1473,7 +1476,7 @@ function qrSvg(q){const n=q.getModuleCount(),z=4,w=n+2*z;let d='';for(let r=0;r<
 const cvBlob=cv=>new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('Could not make the picture')),'image/png'));
 function dlBlob(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 async function qrModal(id,uid){
-  const c=camp(id);if(!c)return;await tbLoad();const bs=tbOf(id),b=bs.find(x=>x.uid===uid)||bs[0],cal=!!payOf(id);S.qr=null;S.qrB=b?.uid||'';
+  const c=camp(id);if(!c)return;await tbLoad();const bs=tbOf(id),b=uid?bs.find(x=>x.uid===uid):bs[0],cal=!!payOf(id);if(uid&&!b)return toast('That batch has started or is no longer in the calendar, so its payment code can’t be changed.');S.qr=null;S.qrB=b?.uid||'';
   if(cal&&!b)return modal(`<h2>Payment QR</h2><p class="muted small">${esc(c.name)}</p><p style="margin-top:12px">No batch of this program is coming up in the Training calendar. Add the next batch to the Google Calendar first. Dialpro shows it within 30 minutes, and then you can add its payment code here.</p>
     <p class="small muted">Until then this program's payment messages wait, so nobody gets the code of a finished batch.</p><div class="row" style="margin-top:14px"><button class="btn" data-act="closeMd">Close</button></div>`);
   modal(`<h2>Payment QR</h2><p class="muted small">${esc(c.name)}</p>
@@ -1483,8 +1486,8 @@ async function qrModal(id,uid){
   <div id="qrOut" style="margin-top:16px"></div><p class="small muted" id="qrSeq" style="margin-top:14px"></p>`);
   if(b)$('#qrBatch').onchange=e=>qrModal(id,e.target.value).catch(fail);
   $('#qrForm').onsubmit=e=>{e.preventDefault();const v=($('#qrLink').value||'').trim(),k=qrCur(id);
-    if(!/^(https?:\/\/|upi:)\S+$/i.test(v)){toast('Paste the full payment link, starting with https://');return}qrShow(id,v,v===k.link&&!!k.qr)};
-  {const k=qrCur(id);qrShow(id,k.link,!!(k.link&&k.qr))}
+    if(!/^(https?:\/\/|upi:)\S+$/i.test(v)){toast('Paste the full payment link, starting with https://');return}qrShow(id,v,v===k.link&&!!k.qr&&!desOld(k.b,'pay'))};
+  {const k=qrCur(id);qrShow(id,k.link,!!(k.link&&k.qr)&&!desOld(k.b,'pay'))}
   const el=$('#qrSeq');if(!payFlow(id)){el.textContent='This program has no payment WhatsApp message yet (Automations → Payment details), so the QR is only kept here for downloads.';return}
   el.textContent=!b?'Sent automatically in the payment WhatsApp message when a lead of this program moves to Payment.':b===bs[0]?`Payment messages of this program carry this code until ${fmtD(tbDay(b.starts)-1)}. Without a code they wait.`:`Payment messages of this program carry this code from ${fmtD(tbDay(bs[bs.indexOf(b)-1].starts))}, when the batch before it has started.`}
 async function qrShow(id,link,saved){const out=$('#qrOut');if(!out)return;const c=camp(id),k=qrCur(id);
@@ -1493,7 +1496,7 @@ async function qrShow(id,link,saved){const out=$('#qrOut');if(!out)return;const 
   try{const q=await qrCode(link),cv=await qrCanvas(q,720,qrCap(c,k.b));if(!out.isConnected)return;S.qr={id,link,q};
     out.innerHTML=`<div class="row" style="gap:16px;align-items:flex-start;flex-wrap:wrap"><img src="${cv.toDataURL('image/png')}" alt="Payment QR code" style="width:200px;height:200px;border:1px solid var(--line);border-radius:10px;background:#fff">
     <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px">
-      ${saved?`<div class="small"><b>Saved</b>${k.at?' on '+esc(fmtD(k.at)):''}${k.b?' for '+esc(tbFmt(k.b.starts,k.b.ends)):''}</div>`:`<div class="small"><b>Not saved yet.</b> Scan it with your phone first and check it opens the right payment page.</div><div><button class="btn primary" data-act="qrUse" data-id="${id}">Use this QR</button></div>`}
+      ${saved?`<div class="small"><b>Saved</b>${k.at?' on '+esc(fmtD(k.at)):''}${k.b?' for '+esc(tbFmt(k.b.starts,k.b.ends)):''}</div>`:`<div class="small"><b>${desOld(k.b,'pay')&&link===k.link?'The batch was moved, and the saved picture has the old dates.':'Not saved yet.'}</b> Scan it with your phone first and check it opens the right payment page.</div><div><button class="btn primary" data-act="qrUse" data-id="${id}">Use this QR</button></div>`}
       <div class="small muted mono" style="word-break:break-all">${esc(link)}</div>
       <div><div class="small muted" style="margin-bottom:6px">Download</div><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-act="qrDl" data-v="png">${ic('down')}PNG for print</button><button class="btn sm" data-act="qrDl" data-v="svg">${ic('down')}SVG for designers</button><button class="btn sm" data-act="qrDl" data-v="wa">${ic('down')}WhatsApp picture</button></div></div>
       ${saved&&k.b?`<div><button class="btn sm ghost" data-act="qrDel" data-id="${id}">Remove this code</button></div>`:''}
@@ -2820,7 +2823,7 @@ document.addEventListener('click',async e=>{
     case'aiStart':{const n=Math.max(1,+$('#aiN').value||1);S.ai={camp:$('#aiCamp').value,queue:$('#aiQueue').value,n};t.disabled=true;$('#aiMsg').textContent='Starting calls…';
       try{const r=await fn({action:'call',filter:{campaign:S.ai.camp||null,queue:S.ai.queue},limit:n});$('#aiMsg').textContent=`${r.queued} calls started.${r.errors.length?' '+r.errors.length+' failed: '+r.errors.slice(0,2).join('; '):''}`;V.ai.load()}catch(err){$('#aiMsg').textContent=err.message}t.disabled=false;break}
     case'campEdit':campModal(id);break;
-case'campQr':qrModal(id);break;case'qrUse':qrUse(id,t);break;case'qrDel':arm(t,()=>qrDel(id),'Click again to remove');break;case'qrDl':qrDl(v);break;
+case'campQr':qrModal(id).catch(fail);break;case'qrUse':qrUse(id,t);break;case'qrDel':arm(t,()=>qrDel(id),'Click again to remove');break;case'qrDl':qrDl(v);break;
     case'campDel':arm(t,async()=>{await R(sb.from('campaigns').delete().eq('id',id));await loadBase();closeModal();toast('Campaign deleted. Its leads were kept.');render()});break;
     case'lfDates':S.lf.from='';S.lf.to='';S.page=0;S.sel.clear();render();break;
     case'ltab':{const tb=LTABS().find(x=>x[0]===v);if(!tb)break;S.lf={...S.lf,fu:'',prio:'',stage:'',scr:'',...tb[2]};S.page=0;S.sel.clear();render();break}
@@ -3042,54 +3045,71 @@ const fileKind=n=>/\.(png|jpe?g|webp|gif)$/i.test(n)?'image':/\.(mp4|3gp)$/i.tes
 const fileShort=n=>String(n).replace(/^\d{13}-/,'');
 async function waAttachModal(){
   const l=S.wa.threadLead;if(!l)return;S.wa.att=null;
-  await tbLoad().catch(()=>{});if(l!==S.wa.threadLead)return;
-  const own=[...desPics(l.campaign_id,['poster','pamphlet','pamphlet2','pay','reminder']),...certLinks(l).map(u=>({name:'Certificate sample',file:'Certificate sample – '+decodeURIComponent(u.split('/').pop()),url:u}))],pw=payOf(l.campaign_id);
+  let up='';
   modal(`<h2>Send a file</h2><p class="small muted" style="margin-top:-6px">Pick a file, add a line if you like, and send. It goes from the selected company number.</p>
-  ${own.length?`<p class="small" style="margin:12px 0 6px"><b>For this course</b>${pw?.b&&!pw.qr?` <span class="muted">(no payment code for ${esc(pw.when)} yet)</span>`:''}</p>${picRow('waAtt',own)}`:''}
+  <div id="waOwn">${loadingHTML}</div>
   <p class="small" style="margin:12px 0 4px"><b>Files library</b> <span class="muted">(brochures, posters, forms – shared with the team)</span></p><div class="list" id="waLib">${loadingHTML}</div>
   <label class="field" style="margin-top:12px"><span>Upload a new file (PDF, photo or video, up to 16 MB)</span><input class="input" type="file" id="waUp" accept="image/*,application/pdf,video/mp4,.doc,.docx,.xls,.xlsx,.ppt,.pptx"></label>
   <label class="field" style="margin-top:10px"><span>Message with the file (optional)</span><input class="input" id="waCap" placeholder="e.g. Here is the brochure for the ${esc(courseOf(camp(l.campaign_id))||'course')}"></label>
   <div class="row" style="margin-top:12px"><button class="btn primary" data-act="waAttSend">Send file</button><button class="btn" data-act="closeMd">Cancel</button><span class="small muted" id="waAttMsg"></span></div>`);
-  waLibLoad();
   $('#waUp').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>16*1024*1024){toast('That file is bigger than 16 MB.');e.target.value='';return}
     $('#waAttMsg').textContent='Uploading…';
     try{const path=Date.now()+'-'+f.name.replace(/[^\w.\-]+/g,'_').slice(-80);const {error}=await sb.storage.from('wa-media').upload(path,f,{contentType:f.type||undefined,upsert:false});
       if(error)throw /not found|bucket/i.test(error.message)?new Error('File sending needs a one-time update: ask your admin to run supabase/wa-media.sql in Supabase.'):error;
-      $('#waAttMsg').textContent='Uploaded.';await waLibLoad(path)}catch(err){$('#waAttMsg').textContent='';fail(err)}};
+      $('#waAttMsg').textContent='Uploaded.';up=path;await waLibLoad(path)}catch(err){$('#waAttMsg').textContent='';fail(err)}};
+  const bx=$('#waOwn');await tbFresh();if(!bx.isConnected)return;
+  const own=[...desPics(l.campaign_id,['poster','pamphlet','pamphlet2','pay','reminder']),...certLinks(l).map(u=>({name:'Certificate sample',file:'Certificate sample – '+decodeURIComponent(u.split('/').pop()),url:u}))],pw=payOf(l.campaign_id);
+  bx.innerHTML=own.length?`<p class="small" style="margin:12px 0 6px"><b>For this course</b>${pw?.b&&!pw.qr?` <span class="muted">(no payment code for ${esc(pw.when)} yet)</span>`:''}</p>${picRow('waAtt',own)}`:'';
+  waLibLoad(up);
 }
 async function waLibLoad(sel){const box=$('#waLib');if(!box)return;
   const {data,error}=await sb.storage.from('wa-media').list('',{limit:200,sortBy:{column:'created_at',order:'desc'}});
   if(error){box.innerHTML=`<p class="small muted">${/not found|bucket/i.test(error.message)?'Not switched on yet: ask your admin to run supabase/wa-media.sql.':esc(error.message)}</p>`;return}
   const files=(data||[]).filter(f=>f.id!==null&&f.name&&!f.name.startsWith('.')),pub=n=>sb.storage.from('wa-media').getPublicUrl(n).data.publicUrl;   // id null = a folder (designs, qr)
   // Posters and ads of batches that are over carry old dates, codes and phone numbers: folded away, not deleted
-  const live=new Set((S.tb||[]).filter(b=>tbDay(b.starts)>sod(now())).flatMap(b=>DES.map(([k])=>desUrl(b,k)))),old=f=>sel!==f.name&&!live.has(pub(f.name))&&(/^\d{13}-(poster|ad)-/.test(f.name)||(/msme[ _-]?(gac|gaa|spi)/i.test(f.name)&&now()-ts(f.created_at)>14*DAY));
+  const live=new Set((S.tb||[]).filter(b=>tbDay(b.starts)>sod(now())).flatMap(b=>DES.map(([k])=>desUrl(b,k)))),old=f=>sel!==f.name&&!live.has(pub(f.name))&&(/^\d{13}-(poster|ad)-/.test(f.name)||(/msme[ _-]?(gac|gaa|spi)/i.test(f.name)&&/\.(jpe?g|png|webp)$/i.test(f.name)&&!/brochure|certificate|specimen|form/i.test(f.name)&&now()-ts(f.created_at)>14*DAY));
   const row=f=>{const url=pub(f.name),k=fileKind(f.name);
     return `<label class="li" style="gap:8px"><input type="radio" name="waAtt" value="${esc(url)}" data-n="${esc(fileShort(f.name))}" ${sel===f.name?'checked':''}> <span class="grow">${ic(k==='image'?'image':k==='video'?'video':'file')}${esc(fileShort(f.name))}</span><a class="btn sm ghost" href="${esc(url)}" target="_blank" rel="noopener">View</a>${isMgr()?`<button class="btn sm ghost" type="button" data-act="waLibDel" data-v="${esc(f.name)}" aria-label="Delete">${ic('x')}</button>`:''}</label>`},a=files.filter(f=>!old(f)),z=files.filter(old);
-  box.innerHTML=files.length?a.map(row).join('')+(z.length?`<details class="lib-old"><summary>Posters and ads of earlier batches (${z.length})</summary><div class="list">${z.map(row).join('')}</div></details>`:'')
+  box.innerHTML=files.length?a.map(row).join('')+(z.length?`<details class="lib-old"><summary>Other posters and ads (${z.length}). Check the dates before you send one</summary><div class="list">${z.map(row).join('')}</div></details>`:'')
     :'<p class="small muted">No files yet. Upload the brochure below; it stays here for everyone.</p>'}
 // A payment template is about the city in its text ("… Mumbai batch"), whatever program the lead is in; the others are about the lead's program
+// The pictures the template window offers for a message, the one it chooses, and a line when it can not choose the right one
+function tplPics(t,l){const own=t.header_url||'',cid=tplProg(t,l),p=payOf(cid),nb=tbOf(cid)[0],
+    want=/promo|tamil/i.test(t.name)?'pamphlet':'poster',best=L=>L.find(f=>f.k===want)||L.find(f=>f.k==='poster'||f.k==='pamphlet');
+  if(/job|placement|hybrid/i.test(t.name)||/placement drive|hybrid mode/i.test(t.body||''))return {pics:[],pick:own,note:''};   // job posts and the hybrid adverts keep their own picture
+  if(!S.tb)return {pics:[],pick:'',note:`Dialpro could not load the list of batches, so it does not know the right ${isPayTpl(t)?'payment code':'picture'}. Close this window and open it again.`};
+  if(isPayTpl(t)){const pick=(p?p.qr:cid?cDet(camp(cid)).pay_qr||(tplCity(t)?own:''):'')||'',add=isMgr()?' Add it in Campaigns → Payment QR.':' Ask your manager to add it (Campaigns → Payment QR).';
+    return {pics:desPics(cid,['pay']),pick,note:pick?'':p?(p.b?`The batch of ${p.when} has no payment code yet.`:'No batch of this program is planned yet, so there is no payment code.')+add:cid?'This program has no payment code yet.'+add
+      :'This message does not fit the program of this lead, so Dialpro does not know the right payment code. Choose the payment message of the right city, or set the lead’s program first.'}}
+  if(!cid){const k=tplKind(t),pics=k?S.campaigns.filter(c=>c.active&&!isOthersCamp(c)&&campKind(c)===k).map(c=>{const b=tbOf(c.id)[0],f=b&&best(desPics(c.id,['poster','pamphlet']).filter(f=>f.b===b));return f&&{...f,name:tbInfo(b).city}}).filter(Boolean).sort((a,b)=>a.b.starts<b.b.starts?-1:1):[];
+    return pics.length?{pics,pick:'',note:'Choose the city this person asks about.'}:{pics,pick:own,note:''}}   // the course is known, the city is not
+  const pics=desPics(cid,['poster','pamphlet','pamphlet2','reminder']),f=best(pics.filter(f=>f.b===nb));
+  if(f||!p)return {pics,pick:f?f.url:own,note:''};
+  // nothing for the coming batch yet: the sample certificate, as in the first message of the welcome flow
+  const u=certLinks({campaign_id:cid}).find(u=>/\.(jpe?g|png)(\?|$)/i.test(u))||'';
+  return {pics:[...(u?[{k:'cert',name:'Certificate sample',url:u}]:[]),...pics],pick:u,note:`There is no poster ${nb?`for the batch of ${p.when} `:''}yet${u?', so the sample certificate goes with this message':''}. You can pick another picture.`}}
 const isPayTpl=t=>t?.header_type==='image'&&/^payment/i.test(t.name||'');
-const tplProg=(t,l)=>{if(!isPayTpl(t))return l?.campaign_id||'';
-  const x=String(t.body||'').replace(/TDC,?\s+Chennai/gi,''),k=v=>/solar/i.test(v)?1:/audit/i.test(v)?2:/gjsci/i.test(v)?3:0,city=Object.values(TB_CITY).filter(c=>x.includes(c));   // "Director, MSME TDC Chennai" is not the city
-  if(!city.length)return l?.campaign_id||'';
-  const m=S.campaigns.filter(c=>city.some(y=>c.name.includes(y))&&k(c.name)===k(x));return (m.find(c=>c.active)||m[0])?.id||''};
+const tplKind=t=>{const x=`${t.name} ${t.body||''}`.toLowerCase();return /solar|^spi/.test(x)?'spi':/gjsci/.test(x)?'gjsci':/gold[ _]audit|^gaa/.test(x)?'gaa':/appraisal|^gac|^msmegac/.test(x)?'gac':/\b25,?000/.test(x)?'gaa':/\b15,?000/.test(x)?'gac':/\b9,?000/.test(x)?'spi':''};   // the course: by its name, else by the fee
+const tplCity=t=>{const x=String(t.body||'').replace(/(TDC,?|payable at)\s+Chennai/gi,''),L=[...new Set(Object.values(TB_CITY))].filter(c=>x.includes(c));return L.length===1?L[0]:''};   // "Director, MSME TDC Chennai" is not the city
+const tplProg=(t,l)=>{const own=camp(l?.campaign_id),k=tplKind(t),y=tplCity(t),fits=c=>!isOthersCamp(c)&&(!k||campKind(c)===k)&&(!y||c.name.includes(y));
+  if(own&&fits(own))return own.id;
+  const m=y?S.campaigns.filter(fits):[];return (m.find(c=>c.active)||m[0])?.id||''};
 async function waTemplateModal(){
   const accId=$('#waAcc')?.value||S.wa.sendAcc;const acc=S.wa.accounts.find(a=>a.id===accId);const l=S.wa.threadLead;
   const list=S.wa.templates.filter(t=>t.account_id===accId&&!tplOff(t)&&!t.unsupported);   // not carousels Dialpro can't send
   if(!list.length)return modal(`<h2>No templates yet</h2><p class="muted">${acc&&acc.provider==='meta'?'Make one in Settings → WhatsApp → Templates → New template. It can be sent once Meta approves it.':acc&&acc.provider==='twilio'?'Create and get templates approved in your provider, then press “Sync templates” in Settings → WhatsApp.':'Add message templates for this number in Settings → WhatsApp.'}</p>`);
-  await tbLoad().catch(()=>{});if(l!==S.wa.threadLead)return;
-  modal(`<h2>Send a template</h2><label class="field" style="margin-top:12px"><span>Template</span><select class="input" id="tplSel">${list.map(t=>opt(t.id,`${t.name} (${t.language})${t.status&&t.status!=='APPROVED'?' · '+t.status:''}`)).join('')}</select></label><div id="tplBody" style="margin-top:12px"></div><div class="row" style="margin-top:12px"><button class="btn primary" data-act="waTplSend">Send template</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
+  modal(`<h2>Send a template</h2><label class="field" style="margin-top:12px"><span>Template</span><select class="input" id="tplSel">${list.map(t=>opt(t.id,`${t.name} (${t.language})${t.status&&t.status!=='APPROVED'?' · '+t.status:''}`)).join('')}</select></label><div id="tplBody" style="margin-top:12px">${loadingHTML}</div><div class="row" style="margin-top:12px"><button class="btn primary" data-act="waTplSend" disabled>Send template</button><button class="btn" data-act="closeMd">Cancel</button></div>`);
   const draw=()=>{const t=list.find(x=>x.id===$('#tplSel').value);const n=t.params||0;const first=(l?.name||'').split(' ')[0];
     // the picture: the payment code or a design of the coming batch; the template's own picture is often one of an earlier batch
-    const img=t.header_type==='image',pay=isPayTpl(t),cid=tplProg(t,l),p=pay?payOf(cid):null,pics=!img||/job|placement/i.test(`${t.name} ${t.body}`)?[]:desPics(cid,pay?['pay']:['poster','pamphlet','pamphlet2','reminder']);
-    const pick=p?(p.qr||''):(pics.find(f=>f.k===(/promo|tamil/i.test(t.name)?'pamphlet':'poster'))||pics[0])?.url||t.header_url||'';
-    $('#tplBody').innerHTML=(img?`${p&&!p.qr?`<p class="wa-note wa-paused">${ic('qr')}<span>${p.b?`The batch of ${esc(p.when)} has no payment code yet.`:'No batch of this program is planned yet, so there is no payment code.'} ${isMgr()?'Add it in Campaigns → Payment QR.':'Ask your manager to add it (Campaigns → Payment QR).'}</span></p>`:''}${pics.length?`<div class="field"><span>Picture</span>${picRow('tplPic',pics,pick)}</div>`:''}<details class="tpl-own"${pics.length||p?'':' open'}><summary>Use another picture (link)</summary><input class="input mono" id="tplHUrl" aria-label="Link to the picture" value="${esc(pick)}"></details>`
+    const img=t.header_type==='image',{pics,pick,note}=img?tplPics(t,l):{pics:[],pick:'',note:''};
+    $('#tplBody').innerHTML=(img?`${note?`<p class="wa-note wa-paused">${ic(isPayTpl(t)?'qr':'image')}<span>${esc(note)}</span></p>`:''}${pics.length?`<div class="field"><span>Picture</span>${picRow('tplPic',pics,pick)}</div>`:''}<details class="tpl-own"${pics.length||note?'':' open'}><summary>Use another picture (link)</summary><input class="input mono" id="tplHUrl" aria-label="Link to the picture" value="${esc(pick)}"></details>`
       :t.header_type?`<label class="field"><span>${esc(t.header_type[0].toUpperCase()+t.header_type.slice(1))} link</span><input class="input mono" id="tplHUrl" value="${esc(t.header_url||'')}"></label>`:'')+(n?`<div class="grid2">${Array.from({length:n},(_,i)=>`<label class="field"><span>Value {{${i+1}}}</span><input class="input tplP" data-i="${i}" value="${esc(i===0?first:i===1?(S.cfg.company||''):'')}"></label>`).join('')}</div>`:'')+`<p class="small muted" style="margin-top:10px">Preview</p>${img?'<div class="tpl-pic" id="tplPic"></div>':''}<div class="ai-out" id="tplPrev"></div>`;
     if(S.wa.pause&&t.category==='MARKETING')$('#tplBody').insertAdjacentHTML('afterbegin',`<p class="wa-note wa-paused">${ic('pause')}<span>${S.wa.pause>now()+365*DAY?'This person turned off marketing messages, so WhatsApp will not deliver this one.':'WhatsApp blocked the last marketing message to this person, and more than half of the next ones are blocked too.'} Send a payment template, or call them.</span></p>`);
     const prev=()=>{const ps=$$('.tplP').map(x=>x.value);$('#tplPrev').textContent=String(t.body||t.name).replace(/\{\{(\d+)\}\}/g,(m,k)=>ps[k-1]||m)};
     $$('.tplP').forEach(x=>x.oninput=prev);prev();
     const h=$('#tplHUrl'),go=$('[data-act=waTplSend]'),pic=()=>{const u=h.value.trim(),ok=/^https:\/\//i.test(u),bx=$('#tplPic');go.disabled=!ok;if(!bx)return;bx.innerHTML=ok?`<img src="${esc(u)}" alt="Picture of the message">`:'<span class="small muted">No picture yet</span>';const im=bx.querySelector('img');if(im)im.onerror=()=>{bx.innerHTML=`<span class="small tb-miss">This picture can't be opened any more. ${pics.length?'Pick one above.':'Paste the link of another one.'}</span>`}};
     go.disabled=false;if(h){h.oninput=()=>{$$('input[name=tplPic]').forEach(r=>r.checked=r.value===h.value.trim());pic()};$$('input[name=tplPic]').forEach(r=>r.onchange=()=>{h.value=r.value;pic()});pic()}};
+  const bx=$('#tplBody');await tbFresh();if(!bx.isConnected)return;
   $('#tplSel').onchange=draw;draw();
 }
 async function waTemplateSend(btn){
@@ -3622,7 +3642,7 @@ function auMore(id){
     case'summary':return {how:`The numbers: payment pending, interested, due today and overdue leads, new leads not called yet, and yesterday’s calls.${firstAdmin()?` ${esc(firstAdmin().name)} gets none, because the messages are sent from that login, but can read them all in Team chat.`:''}`};
     case'fb':return {how:'Leads come in with the ad and the form name. In Settings you choose the pages, and the program of each form.',go:['src','Lead sources in Settings']};
     case'cal':return {how:'A new batch shows here within half an hour. Write the title like “MSME GAC CHN” or “MSME GAA MUMBAI”: without MSME and the city, no reminders go out.',nav:['training','Open the Training calendar']};
-    case'sync':return {how:'When a batch starts, the messages move on to the next batch in the calendar. If there is none, the old dates keep going out, so add the next batch in time. Add a poster to every batch: without one, the city’s standard poster goes out, with its old dates. The venue is not taken from the calendar: when the hall changes, change it in Campaigns too. A new city, or a program with a new name, must be set up first.',nav:['training','Open the Training calendar']};
+    case'sync':return {how:'When a batch starts, the messages move on to the next batch in the calendar. If there is none, the first message says “To be announced” instead of the dates, so add the next batch in time. Add a poster to every batch: without one, its pamphlet or the sample certificate goes out instead. The venue is not taken from the calendar: when the hall changes, change it in Campaigns too. A new city, or a program with a new name, must be set up first.',nav:['training','Open the Training calendar']};
     case'link':return {how:'It never changes a program that is already set. Leads older than 2 days are only sorted: they get no welcome messages.'};
     case'pause':return {how:'WhatsApp limits how many marketing messages a person gets from all businesses together. Sending again right away fails most of the time, so Dialpro waits a week, or until the person writes to you. People who turned off marketing messages in WhatsApp get none of them any more.'};
     case'meta':return {how:'Qualified means: a caller has spoken to them, they are Interested, and they said yes to the fee and to these dates or the next batch. For WhatsApp ads Meta hears only of the new chat, qualified and paid. For a paid student the fee is sent too, never your notes.'};
