@@ -193,6 +193,7 @@ begin
   end if;
   return tot;
 end $$;
+revoke execute on function public.notnow_reopen_run() from anon, authenticated, public;   -- only the daily job uses it
 
 -- tag the leads already lost as "Not interested now"
 update public.leads set tags = coalesce(tags, '{}') || 'Not now'::text
