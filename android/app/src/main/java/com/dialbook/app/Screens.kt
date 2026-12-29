@@ -203,11 +203,16 @@ private fun LeadActivity.transferImpl(leadId: String, leadName: String) {
                 .setPositiveButton("Transfer") { _, _ ->
                     val note = reason.text.toString().trim()
                     if (note.length < 2) { toast("Add a short reason"); return@setPositiveButton }
-                    if (!Kept.due(this, "transfer $leadId", 5_000)) return@setPositiveButton   // already on its way
+                    if (!Kept.due(this, "transfer $leadId", 60_000)) return@setPositiveButton   // already on its way
                     toast("Transferring…")
-                    io({ Api.rpc(this, "transfer_lead", JSONObject().put("p_lead", leadId).put("p_to", to.optString("id")).put("p_note", note)) }, {
-                        Kept.changed(); toast("Transferred to ${to.optString("name")}"); finish()
-                    }, { e -> Kept.dueAgain(this, "transfer $leadId"); toast(if (e is ApiError && e.code == 404) "Ask your admin to run supabase/transfer.sql" else (e.message ?: "Could not transfer")) })
+                    io({
+                        Kept.changed()
+                        try { Api.rpc(this, "transfer_lead", JSONObject().put("p_lead", leadId).put("p_to", to.optString("id")).put("p_note", note)) }
+                        catch (e: Exception) { Kept.dueAgain(this, "transfer $leadId"); throw e }
+                        Kept.changed()
+                    }, {
+                        toast("Transferred to ${to.optString("name")}"); finish()
+                    }, { e -> toast(if (e is ApiError && e.code == 404) "Ask your admin to run supabase/transfer.sql" else (e.message ?: "Could not transfer")) })
                 }.setNegativeButton("Cancel", null).show()
         }.setNegativeButton("Cancel", null).show()
     })
@@ -243,6 +248,9 @@ class OutcomeActivity : BaseActivity() {
     private var scrBox: LinearLayout? = null
     private var dates = ""; private var fee = ""
     private var dates0 = ""; private var fee0 = ""
+    /** What this lead still has to be asked is on the screen (or can't be loaded): only then can Interested, Payment pending or Converted be saved. */
+    private var asked = false
+    private val opened = android.os.SystemClock.elapsedRealtime()
     private fun asksScreening(d: JSONObject?) = d != null && d.optString("stage") in setOf("interested", "negotiation")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -288,6 +296,9 @@ class OutcomeActivity : BaseActivity() {
             val d = picked ?: run { toast("Pick an outcome first"); return@button }
             val askReason = needsReason(d)
             if (askReason && lostReason.isEmpty()) { toast("Pick why the lead is lost"); return@button }
+            if (hot(d) && !asked && android.os.SystemClock.elapsedRealtime() - opened < 15_000) {   // a dead line never blocks saving
+                toast("One moment, the questions for this lead are still loading"); return@button
+            }
             val asking = progLead.isNotEmpty() && progBox.visibility == android.view.View.VISIBLE && progWrap?.visibility == android.view.View.VISIBLE
             if (asking && !askReason && d.optBoolean("connected")) {
                 if (program == null) { toast("Pick the program they want, or Not sure yet"); return@button }
@@ -300,6 +311,9 @@ class OutcomeActivity : BaseActivity() {
             val scrSet = scrLead.isNotEmpty() && scrBox?.visibility == android.view.View.VISIBLE && (dates != dates0 || fee != fee0)
             val scrArgs = JSONObject().put("p_lead", scrLead).put("p_dates", dates).put("p_fee", fee)
             val reason = lostReason; val forLead = progLead   // as they are now: the screen can still be tapped while this is saved
+            fun state() = listOf(picked?.optString("id"), followUp / 60_000, notes.text.toString().trim(), program ?: "", lostReason,
+                if (dates != dates0 || fee != fee0) "$dates $fee" else "").toString()
+            val sent = state()
             saving(save, "Saving…", "The outcome for $leadName was not saved", {
                 Api.rpc(this, "set_call_outcome", args)
                 if (scrSet) {
@@ -316,8 +330,9 @@ class OutcomeActivity : BaseActivity() {
                 }
                 Kept.changed(); Notify.cancel(this, callId)
             }, {
-                toast("Saved"); finish()
-            })
+                if (state() == sent) { toast("Saved"); finish() }
+                else toast("Saved, but you changed something since: tap Save outcome again")
+            }, "Saved")
         }
         c.add(save, 16)
         c.add(button("Later", ACCENT, false) { finish() }, 10)
@@ -365,7 +380,7 @@ class OutcomeActivity : BaseActivity() {
             val id = l.optString("id")
             if (id.isNotEmpty() && id != "null") {
                 val camp = l.optString("campaign_id")
-                if (camp.isEmpty() || camp == "null") { progLead = id; programChoices(progBox) { program = it } }
+                if (camp.isEmpty() || camp == "null") { progLead = id; programChoices(progBox, { asked = true }) { program = it } }
                 if (!l.optBoolean("no_screening")) {
                     scrLead = id
                     dates0 = l.optString("screen_dates").let { if (it == "null") "" else it }
@@ -375,7 +390,8 @@ class OutcomeActivity : BaseActivity() {
                     if (asksScreening(picked)) scrBox?.visibility = android.view.View.VISIBLE
                 }
             }
-        }, { /* offline: no question */ })
+            if (progLead.isEmpty()) asked = true
+        }, { asked = true /* offline: no question */ })
     }
 
     private fun screeningChoices(box: LinearLayout) {

@@ -197,6 +197,43 @@ class PreviewTest {
         assertTrue("saved, screen closed", oc.isFinishing)
     }
 
+    /** The outcomes are there at once, the lead's questions a moment later: an Interested lead is not saved without them. */
+    @Test fun waitsForTheQuestions() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Prefs(app).dispositions = dispos; slow = 1_500
+        val oc = Robolectric.buildActivity(OutcomeActivity::class.java, Intent(app, OutcomeActivity::class.java)
+            .putExtra("call_id", "k2").putExtra("lead_name", "Madhavan R").putExtra("lead_id", "l2").putExtra("seconds", 60L)).setup().get()
+        pass(300)
+        val v = oc.window.decorView
+        assertTrue("the outcomes are there at once", clickText(v, "●  Interested"))
+        val save = find(v, "Save outcome")!!
+        save.performClick(); pass(200)
+        assertEquals("the questions are still loading", 0, count("rpc/set_call_outcome"))
+        slow = 0; pass(4_500)
+        save.performClick(); pass(300)
+        assertEquals("no program picked yet", 0, count("rpc/set_call_outcome"))
+        assertTrue(clickText(v, "Gold Appraisal Training - Hyderabad"))
+        save.performClick(); pass(1_000)
+        assertEquals(1, count("rpc/set_call_outcome")); assertEquals(1, count("rpc/set_lead_program"))
+        assertTrue(oc.isFinishing)
+    }
+
+    /** Another outcome tapped while the first one is being saved is not lost: the screen stays and saves again. */
+    @Test fun changedWhileSaving() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val oc = Robolectric.buildActivity(OutcomeActivity::class.java, Intent(app, OutcomeActivity::class.java)
+            .putExtra("call_id", "k1").putExtra("lead_name", "Karthik Raja").putExtra("lead_id", "l1").putExtra("seconds", 184L)).setup().get()
+        pass(1_500)
+        val v = oc.window.decorView
+        clickText(v, "●  Did not pick"); val save = find(v, "Save outcome")!!
+        slow = 800; save.performClick(); pass(100)
+        clickText(v, "●  Call back later"); pass(1_500)
+        assertEquals(1, count("rpc/set_call_outcome")); assertFalse("the screen stays", oc.isFinishing)
+        assertEquals("Save outcome", save.text.toString())
+        save.performClick(); pass(1_500)
+        assertEquals(2, count("rpc/set_call_outcome")); assertTrue(oc.isFinishing)
+    }
+
     /** The home screen opened again and again asks nothing twice; after something was saved it asks for the list again. */
     @Test fun homeAsksOnce() {
         many = true

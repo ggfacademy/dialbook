@@ -190,19 +190,22 @@ class MainActivity : BaseActivity() {
     /** A list of the home screen: the last one is there at once, the CRM's new answer replaces it when it differs. */
     private fun keptList(list: LinearLayout, name: String, problem: String, load: () -> String, show: (JSONArray) -> Unit) {
         var shown: String? = null
-        fun put(body: String) { if (body != shown) { shown = body; list.tag = Any(); list.removeAllViews(); show(JSONArray(body)) } }
+        fun put(body: String) { if (body != shown) { shown = body; list.tag = Any(); first = maxOf(20, list.childCount); list.removeAllViews(); show(JSONArray(body)) } }
         val last = Kept.last(this, name)
         if (last != null) put(last) else list.add(text("Loading…", 14f, MUTED))
         io({ Kept.get(this, name, 20_000, false, load) }, { put(it) }, { e ->
+            if (e is ApiError && e.code == 401) { route(); return@io }   // signed out: the sign-in form
             if (shown == null) list.removeAllViews()
             list.addView(text((if (shown == null) "" else "Not up to date. ") + (e.message ?: problem), 15f, DANGER), 0)
         })
     }
 
     /** Long lists (up to 200 cards) are drawn 20 at a time, so the first ones are there at once and the phone never stands still.
-     *  A newer list (keptList gives the list a new tag) stops the rest of the old one. */
+     *  A newer list (keptList gives the list a new tag) stops the rest of the old one. It starts with as many cards as the old one had,
+     *  so the place in the list stays the same. */
+    private var first = 20
     private fun inSteps(list: LinearLayout, steps: List<() -> Unit>, from: Int = 0) {
-        val to = minOf(from + 20, steps.size); val mine = list.tag
+        val to = minOf(from + (if (from == 0) first else 20), steps.size); val mine = list.tag
         for (i in from until to) steps[i]()
         if (to < steps.size) list.post { if (list.tag === mine) inSteps(list, steps, to) }
     }
@@ -394,8 +397,8 @@ class MainActivity : BaseActivity() {
                 k.setOnClickListener { startActivity(Intent(this, ChatActivity::class.java).putExtra("channel", ch).putExtra("title", name)) }
                 list.add(k, if (i == 0) 0 else 8)
             }
-            chatUnread = total
-        }, { e -> list.removeAllViews(); list.add(text(if (e is ApiError && e.code == 404) "Team chat is not switched on yet. Ask your admin to run supabase/team-chat.sql." else (e.message ?: "Could not load chats"), 15f, DANGER)) })
+            chatUnread = total; Kept.forget(this, "unread")   // counted just now: an older number must not come back
+        }, { e -> if (e is ApiError && e.code == 401) { route(); return@io }; list.removeAllViews(); list.add(text(if (e is ApiError && e.code == 404) "Team chat is not switched on yet. Ask your admin to run supabase/team-chat.sql." else (e.message ?: "Could not load chats"), 15f, DANGER)) })
     }
 
     private fun pendingScreen() {

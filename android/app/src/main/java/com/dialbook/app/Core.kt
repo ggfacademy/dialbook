@@ -183,6 +183,7 @@ object Api {
     @Synchronized
     private fun refreshToken(ctx: Context) {
         val p = Prefs(ctx)
+        if (p.refresh.isEmpty()) throw ApiError("Please sign in again.", 401)
         val body = JSONObject().put("refresh_token", p.refresh).toString()
         val req = Request.Builder().url("${p.url}/auth/v1/token?grant_type=refresh_token")
             .header("apikey", p.anonKey).post(body.toRequestBody(JSON)).build()
@@ -302,7 +303,7 @@ object Api {
  *  answer (or the problem) of the first one. */
 object Kept {
     private class Answer(val asked: Long, val came: Long, val body: String)
-    private class Problem(val came: Long, val e: Exception)
+    private class Problem(val asked: Long, val came: Long, val e: Exception)
     private val answers = ConcurrentHashMap<String, Answer>()
     private val problems = ConcurrentHashMap<String, Problem>()
     private val locks = ConcurrentHashMap<String, Any>()
@@ -322,11 +323,11 @@ object Kept {
             val a = answers[k]
             if (a != null && (fixed || a.asked > savedAt) && (a.came > t || t - a.asked < maxAgeMs)) return a.body
             val p = problems[k]
-            if (p != null && p.came > t) throw p.e   // the one we waited for did not get through
+            if (p != null && p.came > t && (fixed || p.asked > savedAt)) throw p.e   // the one we waited for did not get through
             val asked = now()
             val body = try {
                 load().also { if (it.trimStart().startsWith("<")) throw ApiError("No answer from the CRM. Check your internet.", 0) }   // a web page (a hotel's or operator's sign-in page)
-            } catch (e: Exception) { problems[k] = Problem(now(), e); throw e }
+            } catch (e: Exception) { problems[k] = Problem(asked, now(), e); throw e }
             if (answers.size > 60) answers.clear()
             answers[k] = Answer(asked, now(), body)
             return body
