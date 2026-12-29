@@ -1997,17 +1997,16 @@ html[data-look="soft"][data-tint="rose"]:root{--l-nav-on:#fbe7ee;--l-accent:#b24
   --t-np:linear-gradient(165deg,#e0a487 0%,#c9678a 48%,#9c3f5e 100%);--t-deep:#9c3f5e;--t-glow:rgba(156,63,94,.25);--t-ti:linear-gradient(160deg,#e3a98c,#c9678a);--g-base:#f6ebec;
   --g-wash:radial-gradient(1000px 700px at 6% -8%,#ffd6e0 0%,rgba(255,214,224,0) 62%),radial-gradient(900px 650px at 102% 2%,#f6e0c8 0%,rgba(246,224,200,0) 58%),radial-gradient(1000px 760px at 88% 104%,#ffe6d3 0%,rgba(255,230,211,0) 60%),radial-gradient(760px 620px at -4% 102%,#ead8ff 0%,rgba(234,216,255,0) 56%)}
 }
-/* colour button and picker */
-.tint-dot{display:inline-block;width:12px;height:12px;border-radius:50%;box-shadow:0 0 0 2px #fff,0 0 0 3px rgba(0,0,0,.08);flex:none}
-html[data-look="soft"] .side-foot .tint-btn{display:flex;align-items:center;justify-content:center;gap:8px}
-html[data-look="soft"] .side-foot .tint-btn[hidden]{display:none}
-html[data-look="ws"] #tintBtn{display:none}
+/* the "Look and colour" window */
 .tint-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
 .tint-opt{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px;border:1px solid var(--l-line);border-radius:16px;background:var(--l-surface);font:inherit;color:inherit;cursor:pointer;text-align:left}
 .tint-opt:hover{border-color:var(--l-line-strong)}
 .tint-opt.on{border-color:var(--l-accent);box-shadow:0 0 0 2px var(--l-accent-soft)}
 .tint-sw{position:relative;display:block;width:100%;height:72px;border-radius:12px;overflow:hidden}
 .tint-sw i{position:absolute;right:10px;bottom:10px;width:26px;height:26px;border-radius:50%;box-shadow:0 0 0 3px rgba(255,255,255,.85)}
+.tint-sw.t-ws{background:#e9e9e6}.tint-sw.t-ws::before{content:"";position:absolute;inset:8px auto 8px 8px;width:16px;border-radius:8px;background:#17181b}
+.tint-sw.t-phone{background:#f6f9fb;box-shadow:inset 0 0 0 1px #e3eaef}.tint-sw.t-phone::before,.tint-sw.t-phone::after{content:"";position:absolute;border-radius:6px}.tint-sw.t-phone::before{inset:8px auto 8px 8px;width:22px;background:linear-gradient(170deg,#118571,#1C75C9)}.tint-sw.t-phone::after{inset:8px 8px auto 38px;height:18px;background:linear-gradient(105deg,#118571,#1C75C9)}
+@media (min-width:640px){.tint-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .tint-sw.t-blue{background:radial-gradient(120px 80px at 0% 0%,#c9d8ff,transparent 70%),radial-gradient(120px 90px at 100% 0%,#e4d6ff,transparent 70%),radial-gradient(140px 90px at 80% 120%,#cdeeff,transparent 70%),#e8edf8}
 .tint-sw.t-lavender{background:radial-gradient(120px 80px at 0% 0%,#d9ccff,transparent 70%),radial-gradient(120px 90px at 100% 0%,#f3d3ff,transparent 70%),radial-gradient(140px 90px at 80% 120%,#d6defc,transparent 70%),#ece8f8}
 .tint-sw.t-teal{background:radial-gradient(120px 80px at 0% 0%,#bfeee6,transparent 70%),radial-gradient(120px 90px at 100% 0%,#cde8ff,transparent 70%),radial-gradient(140px 90px at 80% 120%,#fff0d2,transparent 70%),#e5f1ef}
@@ -2471,6 +2470,75 @@ html[data-look="ws"] .pk-t input:checked+.pk-i::after{background-color:#121315;b
 html[data-look="ws"] .btc:not(:first-child) .btc-miss{color:var(--l-danger)}
 @media (max-width:900px){.tb-side>.small{max-width:none;text-align:left}}
 @media (max-width:560px){.ds-g{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 10px}}
+/* ===== "Green and blue": the colours of the phone app as a colour choice of the Soft look (owner's wish, 29 Dec 2026).
+   Header band and menu run from green to blue, call buttons are green, cards are plain white. Light mode, like the other colours. ===== */
+@media not (prefers-color-scheme: dark){
+html[data-look="soft"][data-tint="phone"]:root{--p-band:linear-gradient(105deg,#118571 0%,#177CA0 55%,#1C75C9 100%);--p-menu:linear-gradient(170deg,#118571 0%,#1C75C9 88%);--p-blue:#1C75C9;--p-ink:#155E9C;--p-call:#15804F;--p-red:#BD3434;
+  --l-bg:#F6F9FB;--l-fg:#1F2937;--l-line:#E3EAEF;--l-nav-on:#fff;--l-accent:#1B75C0;--l-accent-soft:#E5F2FB;--l-accent-ink:#155E9C;--l-primary:#1C75C9;--l-primary-hover:#1663AE;--l-chart-a:#1C75C9;--l-chart-b:#8CC3EA;--l-bar-quiet:#D9E8F4;--l-bar-faint:#EEF5FA;--s-blue:#1C75C9;--s-blue2:#3B93DC;--s-sky:#DCEEFA;--c-blue:#3B93DC;--c-green:#15804F;--c-orange:#D9E8F4;
+  --t-np:linear-gradient(165deg,#118571 0%,#1C75C9 72%);--t-deep:#155E9C;--t-glow:rgba(21,94,156,.22);--t-ti:linear-gradient(160deg,#2EA58D,#118571);
+  --g-base:#F6F9FB;--g-wash:none;--g-bg:#fff;--g-bg2:#fff;--g-solid:#fff;--g-field:#fff;--g-line:#E3EAEF;--g-edge:transparent;--g-shadow:0 1px 2px rgba(20,50,80,.04),0 6px 18px rgba(20,50,80,.05);--g-blur:none}
+/* the title band of every page */
+html[data-look="soft"][data-tint="phone"] .page-head,html[data-look="soft"][data-tint="phone"] .dash-top{background:var(--p-band);color:#fff;border-radius:18px;padding:16px 20px;align-items:center;box-shadow:0 8px 22px rgba(21,94,156,.16)}
+html[data-look="soft"][data-tint="phone"] .page-head h1,html[data-look="soft"][data-tint="phone"] .dash-top h1,html[data-look="soft"][data-tint="phone"] .dash-word .ring-o{color:#fff}
+html[data-look="soft"][data-tint="phone"] .page-head p.muted,html[data-look="soft"][data-tint="phone"] .dash-top .sub{color:#fff}
+html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) .btn:not(.primary):not(.go):not(.call),html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) .chip-toggle:not([aria-pressed="true"]){background:rgba(8,47,90,.24);border-color:rgba(255,255,255,.34);color:#fff}
+html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) .btn:not(.primary):not(.go):not(.call):hover,html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) .chip-toggle:not([aria-pressed="true"]):hover{background:rgba(8,47,90,.38)}
+html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) :is(.btn.primary,.btn.go,.chip-toggle[aria-pressed="true"]){background:#fff;border-color:#fff;color:var(--p-ink)}
+html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) .btn.call:not(.primary):not(.go):not(.ghost){background:#fff;border-color:#fff;color:var(--p-call)}
+html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) :is(.btn.primary,.btn.go,.btn.call:not(.ghost)):hover{background:#EAF4FB;border-color:#EAF4FB}
+html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) .input{background-color:#fff;border-color:#fff;color:var(--l-fg)}
+html[data-look="soft"][data-tint="phone"] :is(.page-head,.dash-top) :is(.btn,.input,.chip-toggle):focus-visible{outline:2px solid #fff;outline-offset:2px}
+html[data-look="soft"][data-tint="phone"] .page-head .ch-tag{background:#fff;color:#1F2937}
+/* the lead page starts with the band too: name, tags and stages */
+html[data-look="soft"][data-tint="phone"] #dwHead{background:var(--p-band);color:#fff;margin:calc(-18px - env(safe-area-inset-top,0px)) -20px 14px;padding:calc(18px + env(safe-area-inset-top,0px)) 20px 16px;border-radius:0 0 18px 18px}
+html[data-look="soft"][data-tint="phone"] .lead-pane #dwHead{margin:0 0 14px;padding:16px 18px;border-radius:18px}
+html[data-look="soft"][data-tint="phone"] #dwHead :is(.dw-title h1,.dw-prog),html[data-look="soft"][data-tint="phone"] #dwHead>.small.muted{color:#fff}html[data-look="soft"][data-tint="phone"] #dwHead .card{color:var(--l-fg)}
+html[data-look="soft"][data-tint="phone"] #dwHead .tg{background:#fff;border-color:#fff}html[data-look="soft"][data-tint="phone"] #dwHead .tg:not([class*="tg-"]){color:#4B5563}
+html[data-look="soft"][data-tint="phone"] #dwHead .sa{background:rgba(8,47,90,.22);color:#fff}html[data-look="soft"][data-tint="phone"] #dwHead .sa.done{background:rgba(8,47,90,.44)}html[data-look="soft"][data-tint="phone"] #dwHead .sa.cur{background:#fff;color:var(--p-ink)}html[data-look="soft"][data-tint="phone"] #dwHead .sa.next:hover{background:rgba(8,47,90,.36)}
+html[data-look="soft"][data-tint="phone"] #dwHead .sa-lost:not(.on){background:rgba(8,47,90,.24);border-color:rgba(255,255,255,.34);color:#fff}
+html[data-look="soft"][data-tint="phone"] .drawer>.x{background:#fff;color:var(--l-fg);border-radius:999px}
+/* calling is green everywhere, as on the phone */
+html[data-look="soft"][data-tint="phone"] :is(.tc-call,.card.prof .pa-call,.np-call i),html[data-look="soft"][data-tint="phone"] .btn.call:not(.primary):not(.go):not(.ghost){background:var(--p-call);border-color:var(--p-call);color:#fff}
+html[data-look="soft"][data-tint="phone"] .btn.call:not(.primary):not(.go):not(.ghost):hover{background:#116B42;border-color:#116B42}
+html[data-look="soft"][data-tint="phone"] .bchart .b-c{fill:#5BA5DB}html[data-look="soft"][data-tint="phone"] .bchart .b-nc{fill:#D5E7F5}html[data-look="soft"][data-tint="phone"] .bchart .bg.cur .b-c{fill:var(--p-blue)}html[data-look="soft"][data-tint="phone"] .bchart .bg.cur .b-nc{fill:#B5D5EE}
+html[data-look="soft"][data-tint="phone"] .hb-cl.cur,html[data-look="soft"][data-tint="phone"] .hb-go{background:var(--p-blue)}
+/* sheets: the lead page and the pop-ups */
+html[data-look="soft"][data-tint="phone"] .drawer{background:#F6F9FB;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-look="soft"][data-tint="phone"] .drawer .card,html[data-look="soft"][data-tint="phone"] .card.prof{background:#fff}
+html[data-look="soft"][data-tint="phone"] .modal{background:#fff;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-look="soft"][data-tint="phone"] .tkc.first::before{background:linear-gradient(160deg,#EEF8F5,#E5F2FB)}
+html[data-look="soft"][data-tint="phone"] .ltb td.acts-td{background:#fff;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-look="soft"][data-tint="phone"] .ltb tbody tr.click:hover,html[data-look="soft"][data-tint="phone"] .ltb tbody tr.click:hover td.acts-td{background:#F1F7FB}
+html[data-look="soft"][data-tint="phone"] .ltb tbody tr.rsel td,html[data-look="soft"][data-tint="phone"] .ltb tbody tr.on td{background:var(--l-accent-soft)}
+html[data-look="soft"][data-tint="phone"] .stage-arrows.big .sa{background:#EEF4F8}
+html[data-look="soft"][data-tint="phone"] .wa-wrap.tc :is(.wa-thread,.wa-head,.wa-comp){background-color:#fff}html[data-look="soft"][data-tint="phone"] .wa-wrap.tc .bub-in{background:#EEF4F8}
+@media (min-width:761px){
+  html[data-look="soft"][data-tint="phone"] .side{background:var(--p-menu);border-color:transparent;box-shadow:0 10px 28px rgba(21,94,156,.2);color:#fff}
+  html[data-look="soft"][data-tint="phone"] .side .nav-group{color:#fff}
+  html[data-look="soft"][data-tint="phone"] .side .nav-btn{color:#fff}html[data-look="soft"][data-tint="phone"] .side .nav-btn svg{color:#fff}
+  html[data-look="soft"][data-tint="phone"] .side .nav-btn:hover{background:rgba(255,255,255,.16)}
+  html[data-look="soft"][data-tint="phone"] .side .nav-btn[aria-current="page"]{background:#fff;color:var(--p-ink)}html[data-look="soft"][data-tint="phone"] .side .nav-btn[aria-current="page"] svg{color:var(--l-accent)}
+  html[data-look="soft"][data-tint="phone"] .side .nav-btn .badge{background:var(--p-red);color:#fff}
+  html[data-look="soft"][data-tint="phone"] .side-foot{border-top-color:rgba(255,255,255,.3);color:#fff}html[data-look="soft"][data-tint="phone"] .side-foot :is(.who,.small){color:#fff}
+  html[data-look="soft"][data-tint="phone"] .side-foot .btn{background:rgba(255,255,255,.94);border-color:transparent;color:var(--p-ink)}html[data-look="soft"][data-tint="phone"] .side-foot .btn:hover{background:#fff}
+  html[data-look="soft"][data-tint="phone"] .side .av{background:#fff;color:var(--p-ink)}
+  html[data-look="soft"][data-tint="phone"] .side :is(.nav-btn,.btn,.who):focus-visible{outline:2px solid #fff;outline-offset:-3px}
+  html[data-look="soft"][data-tint="phone"] .brand-logo{background:#fff;box-shadow:0 0 0 3px #fff}
+}
+@media (max-width:760px){
+  html[data-look="soft"][data-tint="phone"] main{padding-top:0}
+  html[data-look="soft"][data-tint="phone"] .page-head,html[data-look="soft"][data-tint="phone"] .hb-row,html[data-look="soft"][data-tint="phone"] .dash-top{margin:0 -16px 14px;border-radius:0 0 18px 18px;padding:calc(16px + env(safe-area-inset-top,0px)) 16px 16px;row-gap:12px}
+  /* Dashboard: today's follow-ups and the title share one band, so its colour runs only from left to right */
+  html[data-look="soft"][data-tint="phone"] .hb-row,html[data-look="soft"][data-tint="phone"] .dash-top{background:linear-gradient(90deg,#118571,#1C75C9);box-shadow:none}
+  html[data-look="soft"][data-tint="phone"] .hb-row{margin-bottom:0;padding-bottom:0;border-radius:0}html[data-look="soft"][data-tint="phone"] .hb-row+.dash-top{padding-top:14px}
+  html[data-look="soft"][data-tint="phone"] .hb-row:has(>.hb[hidden]),html[data-look="soft"][data-tint="phone"] .hb-row:has(>.hb:empty){display:none}
+  html[data-look="soft"][data-tint="phone"] .hb-row:has(>.hb[hidden])+.dash-top,html[data-look="soft"][data-tint="phone"] .hb-row:has(>.hb:empty)+.dash-top{padding-top:calc(16px + env(safe-area-inset-top,0px))}
+  html[data-look="soft"][data-tint="phone"] .tabbar{background:var(--p-blue);border-top:0}
+  html[data-look="soft"][data-tint="phone"] .tabbar button{color:#fff}html[data-look="soft"][data-tint="phone"] .tabbar button[aria-current="page"]{background:#fff;color:var(--p-ink)}
+  html[data-look="soft"][data-tint="phone"] .tabbar .badge,html[data-look="soft"][data-tint="phone"] .tabbar button[aria-current="page"] .badge{background:var(--p-red);color:#fff}
+}
+}
+/* ===== end of "Green and blue" ===== */
 </style>
 <link rel="icon" type="image/png" href="media/ggf-emblem-64.png">
 <link rel="apple-touch-icon" href="media/ggf-emblem-180.png">
@@ -2481,7 +2549,7 @@ html[data-look="ws"] .btc:not(:first-child) .btc-miss{color:var(--l-danger)}
   <aside class="side" aria-label="Main navigation">
     <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></span><span id="brandName">Dialbook</span><img id="brandLogo" class="brand-logo" src="media/ggf-emblem.png" alt="Global Gold Foundation" hidden></div>
     <nav id="sideNav"></nav>
-    <div class="side-foot"><span class="who" id="meName"></span><span class="small" id="meRole"></span><button class="btn sm look-btn tint-btn" id="tintBtn" data-act="tintPick" hidden>Colour</button><button class="btn sm look-btn" id="lookBtn" data-act="lookTog">Look</button><button class="btn sm" data-act="logout">Sign out</button></div>
+    <div class="side-foot"><span class="who" id="meName"></span><span class="small" id="meRole"></span><button class="btn sm look-btn" id="lookBtn" data-act="lookPick">Look</button><button class="btn sm" data-act="logout">Sign out</button></div>
   </aside>
   <main id="main"></main>
   <nav class="tabbar" id="tabNav" aria-label="Main navigation"></nav>

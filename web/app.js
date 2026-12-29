@@ -3,20 +3,23 @@
 'use strict';
 /* The website build this page was loaded from (set by .github/workflows/build.yml as app.js?v=N) */
 const BUILD=((document.currentScript&&document.currentScript.src||'').match(/[?&]v=(\d+)/)||[])[1]||'';
-/* Two looks (owner's choice, 25 Dec 2026): Workspace (grey, black and lime) and Soft (light blue-grey, blue). Saved on each
-   device; the menu's "Look" button switches. Only the colours and shapes change: every page, button and rule stays the same. */
+/* Two looks (owner's choice, 25 Dec 2026): Workspace (grey, black and lime) and Soft (light blue-grey, with a choice of colours).
+   The menu's "Look" button opens the list. Only the colours and shapes change: every page, button and rule stays the same. */
 const LOOKS={ws:'Workspace',soft:'Soft'};
 const lookGet=()=>{try{const v=localStorage.getItem('dbLook');return LOOKS[v]?v:'ws'}catch(e){return 'ws'}};
 function lookApply(v){document.documentElement.dataset.look=v;const tc={ws:['#e9e9e6','#0f1012'],soft:['#eef2f7','#11161f']}[v];
+  if(v==='soft'&&tintGet()==='phone')tc[0]='#118571';   // the phone's status bar continues the title band
   document.querySelectorAll('meta[name="theme-color"]').forEach((m,i)=>m.setAttribute('content',tc[/dark/.test(m.media||'')?1:0]))}
-lookApply(lookGet());
-// Colour of the Soft look (blue, lavender, teal, rose gold): also one team setting (data.tint), with a copy on this device
-const TINTS={blue:'Blue',lavender:'Lavender',teal:'Teal',rose:'Rose gold'};
-const TINT_SW={blue:'#3466e0',lavender:'#7a5af0',teal:'#0b7f75',rose:'#b24a6c'};
+// Colour of the Soft look: also one team setting (data.tint), with a copy on this device. "phone" = the colours of the phone app
+const TINTS={blue:'Blue',lavender:'Lavender',teal:'Teal',rose:'Rose gold',phone:'Green and blue'};
+const TINT_SW={blue:'#3466e0',lavender:'#7a5af0',teal:'#0b7f75',rose:'#b24a6c',phone:'linear-gradient(135deg,#118571,#1C75C9)'};
 const tintGet=()=>{try{const v=localStorage.getItem('dbTint');return TINTS[v]?v:'blue'}catch(e){return 'blue'}};
-const tintApply=v=>{document.documentElement.dataset.tint=v};
+const tintApply=v=>{document.documentElement.dataset.tint=v;lookApply(lookGet())};
 const tintSave=v=>{try{localStorage.setItem('dbTint',v)}catch(e){}};
 tintApply(tintGet());
+// The choices of the "Look and colour" window: [look, colour, name, what it is]
+const LOOK_SETS=[['ws','','Workspace','Grey, black and lime'],['soft','phone','Green and blue','Like the phone app'],['soft','blue','Soft blue','Frosted glass, blue'],['soft','lavender','Lavender','Frosted glass, violet'],['soft','teal','Teal','Frosted glass, green'],['soft','rose','Rose gold','Frosted glass, rose']];
+const lookNow=()=>LOOK_SETS.find(([l,t])=>l===lookGet()&&(l==='ws'||t===tintGet()))||LOOK_SETS[0];
 // The look is one setting for the whole team (Settings → data.look, changed by an admin). This device keeps a copy so the page opens in the right look.
 const lookSave=v=>{try{localStorage.setItem('dbLook',v)}catch(e){}};
 function lookCompany(){if(!S.cfg)return;const v=S.cfg&&LOOKS[S.cfg.look]?S.cfg.look:'ws';if(v!==lookGet())lookSave(v);if(document.documentElement.dataset.look!==v)lookApply(v);
@@ -2598,8 +2601,7 @@ function renderNav(){
   $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(n=>btn(n)).join('')}<div class="nav-group">Manage</div>${fanItems().map(n=>btn(n,1)).join('')}<button class="nav-btn nav-more" data-act="fanTog" aria-label="More pages" aria-haspopup="menu" aria-expanded="false">${ic('more')}<span>More</span></button>`;
   $('#tabNav').innerHTML=TABS.map(v=>{const[,l,i]=NAV.find(n=>n[0]===v);return `<button data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${v==='dialer'?'Call':v==='followups'?'Follow-ups':l}</span>${badge(v)}</button>`}).join('')+`<button data-act="moreNav"${TABS.includes(S.view)?'':' aria-current="page"'}>${ic('more')}<span>More</span>${S.tcUnread?`<span class="badge" style="background:var(--s2)">${S.tcUnread>99?'99+':S.tcUnread}</span>`:''}</button>`;
   $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm',S.me.id)}<span>${esc(S.me.name||'')}</span>`:'';if(S.me){$('#meName').dataset.act='memberEdit';$('#meName').dataset.id=S.me.id}$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);$('#meName').title=S.me?`${S.me.name||''} · ${$('#meRole').textContent} · your photo and details`:'';document.documentElement.dataset.view=S.view;lookCompany();
-  {const tb=$('#tintBtn');if(tb){tb.hidden=!isAdmin()||lookGet()!=='soft';tb.innerHTML=`<i class="tint-dot" style="background:${TINT_SW[tintGet()]}"></i><span>Colour: ${TINTS[tintGet()]}</span>`;tb.title='Choose the colour for everyone'}}
-  {const lb=$('#lookBtn');if(lb){lb.hidden=!isAdmin();lb.innerHTML=`${ic('image')}<span>Look: ${LOOKS[lookGet()]}</span>`;lb.title=`Switch everyone to the ${LOOKS[lookGet()==='ws'?'soft':'ws']} look`}}
+  {const lb=$('#lookBtn');if(lb){lb.hidden=!isAdmin();lb.innerHTML=`${ic('image')}<span>Look: ${lookNow()[2]}</span>`;lb.title='Choose the look and colour for everyone'}}
 }
 let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();if(v.load)v.load().catch(fail)}
 function go(v,o={}){if(v!=='leads'&&S.openLead&&!$('#dw')?.innerHTML){tStop('dw');S.openLead=null;S.lead=null}if(v!=='settings'){S.sd=null;S.sdirty=false}if(v!=='leads')S.sel.clear();S.view=v;render();window.scrollTo(0,0);
@@ -2763,7 +2765,7 @@ document.addEventListener('click',async e=>{
     case'tcUnfile':{if(S.tc.file?.prev)URL.revokeObjectURL(S.tc.file.prev);S.tc.file=null;tcShareBar();break}
     case'fltTog':{S.fltOpen=!S.fltOpen;const tb=t.closest('.toolbar');tb.classList.toggle('open',S.fltOpen);t.setAttribute('aria-expanded',String(S.fltOpen));break}
     case'setTab':{S.setTab=v;const b=$('.set-body');if(b)b.dataset.cur=v;$$('.set-tabs button').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));window.scrollTo(0,0);break}
-    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&navOk(k)).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}${isAdmin()&&lookGet()==='soft'?`<button class="li btn" style="justify-content:flex-start" data-act="tintPick"><i class="tint-dot" style="background:${TINT_SW[tintGet()]}"></i>Colour: ${TINTS[tintGet()]}</button>`:''}${isAdmin()?`<button class="li btn" style="justify-content:flex-start" data-act="lookTog">${ic('image')}Look: ${LOOKS[lookGet()]} (tap to switch everyone to ${LOOKS[lookGet()==='ws'?'soft':'ws']})</button>`:''}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
+    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&navOk(k)).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}${isAdmin()?`<button class="li btn" style="justify-content:flex-start" data-act="lookPick">${ic('image')}Look: ${lookNow()[2]}</button>`:''}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
     case'authMode':S.authMode=v;showAuth();break;
     case'authForgot':{const email=($('#aEmail')?.value||'').trim(),m=$('#aMsg');if(!email){m.className='small prio-hot';m.textContent='Type your email above, then press Forgot password.';break}
       m.className='small muted';m.textContent='Please wait…';const {error}=await sb.auth.resetPasswordForEmail(await loginMail(email),{redirectTo:location.origin+location.pathname});
@@ -2773,13 +2775,10 @@ document.addEventListener('click',async e=>{
       document.querySelectorAll('[data-act="nlF"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===f)));box.style.opacity='.5';
       try{const {data,error}=await nlQuery(c.agent,c.dcol,f);if(error)throw error;if(S.nlF!==f)break;box.innerHTML=nlCards(data||[],c.dcol,f==='all'?'':'No leads here yet.')}catch(err){toast('Could not load these leads: '+err.message)}
       box.style.opacity='';break}
-    case'tintPick':{if(!isAdmin())break;const cur=tintGet();modal(`<h2>Colour</h2><p class="small muted">The colour of the Soft look. It changes for everyone in the team.</p><div class="tint-grid">${Object.entries(TINTS).map(([k,l])=>`<button class="tint-opt${k===cur?' on':''}" data-act="tintSet" data-v="${k}" aria-pressed="${k===cur}"><span class="tint-sw t-${k}"><i style="background:${TINT_SW[k]}"></i></span><b>${l}</b>${k===cur?'<span class="small muted">In use</span>':''}</button>`).join('')}</div>`);break}
-    case'tintSet':{if(!isAdmin())break;const nx=TINTS[t.dataset.v]?t.dataset.v:'blue';t.disabled=true;
-      try{const {data:cur}=await R(sb.from('settings').select('data').eq('id',1).single());const d=cur.data||{};d.tint=nx;await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.cfg.tint=nx}catch(err){t.disabled=false;toast('Could not change the colour: '+err.message);break}
-      tintSave(nx);tintApply(nx);closeModal();render();toast(`${TINTS[nx]} for everyone`);break}
-    case'lookTog':{if(!isAdmin())break;const nx=lookGet()==='ws'?'soft':'ws';t.disabled=true;
-      try{const {data:cur}=await R(sb.from('settings').select('data').eq('id',1).single());const d=cur.data||{};d.look=nx;await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.cfg.look=nx}catch(err){t.disabled=false;toast('Could not change the look: '+err.message);break}
-      lookSave(nx);lookApply(nx);closeModal();render();toast(`${LOOKS[nx]} look for everyone`);break}
+    case'lookPick':{if(!isAdmin())break;const cur=lookNow();modal(`<h2>Look and colour</h2><p class="small muted">It changes for everyone in the team. Pages, buttons and data stay the same.</p><div class="tint-grid">${LOOK_SETS.map(x=>{const [l,t,n,d]=x,on=x===cur;return `<button class="tint-opt${on?' on':''}" data-act="lookSet" data-look="${l}" data-tint="${t}" aria-pressed="${on}"><span class="tint-sw t-${t||l}"><i style="background:${t?TINT_SW[t]:'#cdf265'}"></i></span><b>${n}</b><span class="small muted">${on?'In use':d}</span></button>`}).join('')}</div>`);break}
+    case'lookSet':{if(!isAdmin())break;const x=LOOK_SETS.find(([l,c])=>l===t.dataset.look&&c===t.dataset.tint);if(!x||x===lookNow()){closeModal();break}const [nx,tn,name]=x;t.disabled=true;
+      try{const {data:cur}=await R(sb.from('settings').select('data').eq('id',1).single());const d=cur.data||{};d.look=nx;if(tn)d.tint=tn;await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.cfg.look=nx;if(tn)S.cfg.tint=tn}catch(err){t.disabled=false;toast('Could not change the look: '+err.message);break}
+      lookSave(nx);if(tn)tintSave(tn);lookApply(nx);tintApply(tintGet());closeModal();render();toast(`${name} for everyone`);break}
     case'logout':closeModal();closeDrawer();await sb.auth.signOut();S.me=null;showAuth();break;
     case'range':S.range=v;render();break;
     case'lrBy':S.lr.by=v;if(S.lr.data)lrShow(S.lr.data);break;
