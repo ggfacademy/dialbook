@@ -17,6 +17,9 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +30,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 class PreviewApp : Application() {
     override fun onCreate() { super.onCreate(); WorkManagerTestInitHelper.initializeTestWorkManager(this) }
@@ -53,10 +58,22 @@ class PreviewTest {
       {"id":"not_interested","name":"Not interested","connected":true,"stage":"lost","fu":false},{"id":"no_answer","name":"Did not pick","connected":false,"stage":"","fu":true},
       {"id":"busy","name":"Busy / Cut the call","connected":false,"stage":"","fu":true},{"id":"unreachable","name":"Switched off","connected":false,"stage":"","fu":true}]"""
 
+    /** Everything the app asked the CRM for; [failOnce] fails one time, every answer takes [slow] ms, [many] = a caller with 120 open leads. */
+    private val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+    @Volatile private var failOnce = ""
+    @Volatile private var slow = 0L
+    @Volatile private var many = false
+    private fun count(part: String) = synchronized(asked) { asked.count { it.contains(part) } }
+
     @Before fun setUp() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path ?: ""
+                asked.add(path)
+                if (failOnce.isNotEmpty() && path.contains(failOnce)) {
+                    failOnce = ""
+                    return MockResponse().setResponseCode(500).setBody("""{"message":"Please try again"}""").setHeadersDelay(slow, TimeUnit.MILLISECONDS)
+                }
                 val body = when {
                     path.startsWith("/rest/v1/profiles") -> """[{"id":"u1","name":"Priya Dharshini","active":true,"role":"telecaller","languages":["Tamil"]},
                         {"id":"u2","name":"Sathish Damodaran","active":true,"role":"admin"},{"id":"u3","name":"Kavya Reddy","active":true,"role":"telecaller"},{"id":"u4","name":"Arun Prakash","active":true,"role":"manager"}]"""
@@ -76,6 +93,7 @@ class PreviewTest {
                     path.startsWith("/rest/v1/leads") && path.contains("id=eq.l2") -> "[" + "{" + leads.substringAfter("{\"id\":\"l2\"").substringBefore("},").let { "\"id\":\"l2\"$it" } + "}]"
                     path.startsWith("/rest/v1/leads") && path.contains("id=eq.") -> "[" + leads.substringAfter("[").substringBefore("},") + "}]"
                     path.startsWith("/rest/v1/leads") && path.contains("next_follow_up_at=lt") -> leads.replace(Regex(""",\s*\{"id":"l[245]"[^}]*\}"""), "")
+                    path.startsWith("/rest/v1/leads") && many -> (1..120).joinToString(",", "[", "]") { """{"id":"m$it","name":"Lead number $it","phone":"+91 90000 00${100 + it}","city":"Chennai","stage":"new","priority":"","call_count":0,"next_follow_up_at":null}""" }
                     path.startsWith("/rest/v1/leads") -> leads
                     path.startsWith("/rest/v1/calls") -> """[{"id":"k9","outcome":"callback","started_at":"${at(-24.0)}","duration":245,"source":"phone","note":"Asked for weekend timings","recording_path":"x"}]"""
                     path.startsWith("/rest/v1/campaigns") && path.contains("active=eq.true") -> """[{"id":"c1","name":"Gold Appraisal Training - Chennai"},{"id":"c2","name":"Gold Appraisal Training - Hyderabad"},
@@ -83,10 +101,11 @@ class PreviewTest {
                     path.startsWith("/rest/v1/campaigns") -> """[{"name":"Gold Appraisal – Chennai","script":""}]"""
                     else -> "[]"
                 }
-                return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                return MockResponse().setHeader("Content-Type", "application/json").setBody(body).setHeadersDelay(slow, TimeUnit.MILLISECONDS)
             }
         }
         server.start()
+        Kept.clear(); pass(100)
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE,
             Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_AUDIO)
@@ -147,5 +166,63 @@ class PreviewTest {
         settle(); clickText(oc3.window.decorView, "●  Interested"); settle(); shot(oc3, "5c-call-outcome-interested-needs-program")
         val chat = Robolectric.buildActivity(ChatActivity::class.java, Intent(app, ChatActivity::class.java).putExtra("channel", "team").putExtra("title", "Everyone")).setup().get()
         shot(chat, "8-chat-thread")
+    }
+
+    /** Lets time pass, on the phone's own clock too. */
+    private fun pass(ms: Long) { repeat((ms / 50).toInt()) { Thread.sleep(50); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50)) } }
+
+    private fun find(root: View, label: String): TextView? {
+        if (root is TextView && root.text.toString() == label) return root
+        if (root is ViewGroup) for (i in 0 until root.childCount) find(root.getChildAt(i), label)?.let { return it }
+        return null
+    }
+
+    /** Ten taps on "Save outcome" save once. When it did not work, the button is back and works again. */
+    @Test fun savesOnlyOnce() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val oc = Robolectric.buildActivity(OutcomeActivity::class.java, Intent(app, OutcomeActivity::class.java)
+            .putExtra("call_id", "k1").putExtra("lead_name", "Karthik Raja").putExtra("lead_id", "l1").putExtra("seconds", 184L)).setup().get()
+        pass(1_500); clickText(oc.window.decorView, "●  Call back later")
+        val save = find(oc.window.decorView, "Save outcome")!!
+        slow = 600; failOnce = "set_call_outcome"
+        repeat(10) { save.performClick() }
+        assertEquals("Saving…", save.text.toString())
+        pass(1_500)
+        assertEquals("one request for ten taps", 1, count("rpc/set_call_outcome"))
+        assertEquals("the button is back after a failure", "Save outcome", save.text.toString())
+        assertFalse(oc.isFinishing)
+        repeat(10) { save.performClick() }
+        pass(1_500)
+        assertEquals(2, count("rpc/set_call_outcome"))
+        assertTrue("saved, screen closed", oc.isFinishing)
+    }
+
+    /** The home screen opened again and again asks nothing twice; after something was saved it asks for the list again. */
+    @Test fun homeAsksOnce() {
+        many = true
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup()
+        pass(1_500)
+        val parts = listOf("/rest/v1/leads", "rpc/today_progress", "rpc/team_unread", "/rest/v1/profiles?select=*")
+        assertEquals("each question once", listOf(1, 1, 1, 1), parts.map { count(it) })
+        repeat(5) { home.pause().resume(); pass(300) }
+        assertEquals("opened again: nothing new to ask", listOf(1, 1, 1, 1), parts.map { count(it) })
+        val v = home.get().window.decorView
+        assertEquals("all 120 cards are there", 120, (1..120).count { find(v, "Lead number $it") != null })
+        clickText(v, "New"); pass(1_000)
+        assertEquals("another filter is another question", 2, count("/rest/v1/leads"))
+        Kept.changed(); pass(100)
+        home.pause().resume(); pass(1_000)
+        assertEquals("asked again after saving", 3, count("/rest/v1/leads"))
+        assertEquals(2, count("rpc/today_progress"))
+        assertEquals(120, (1..120).count { find(home.get().window.decorView, "Lead number $it") != null })
+    }
+
+    /** The chat looks for new messages every 4 seconds, but never while the last answer is still on its way. */
+    @Test fun chatWaitsForTheAnswer() {
+        slow = 5_000
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Robolectric.buildActivity(ChatActivity::class.java, Intent(app, ChatActivity::class.java).putExtra("channel", "team").putExtra("title", "Everyone")).setup()
+        pass(12_000)
+        assertTrue("asked ${count("/rest/v1/team_messages")} times", count("/rest/v1/team_messages") in 1..3)
     }
 }

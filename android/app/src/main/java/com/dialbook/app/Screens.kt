@@ -41,83 +41,94 @@ class LeadActivity : BaseActivity() {
         val hb = column(0); h.add(hb, 12)
         val c = shell(h)
         val box = column(0); c.add(box)
-        box.add(text("Loading…", 14f, MUTED))
+        // Back from a phone call: the lead is there at once, as it was; the CRM's answer replaces it when something is new.
+        var shown = ""
+        fun put(both: String) { if (both != shown) { shown = both; JSONObject(both).let { show(it.getJSONArray("lead"), it.getJSONArray("calls"), box, hb) } } }
+        val last = Kept.last(this, "lead $leadId")
+        if (last != null) put(last) else box.add(text("Loading…", 14f, MUTED))
         io({
-            val l = JSONArray(Api.get(this, "/rest/v1/leads?select=*&id=eq.$leadId"))
-            val calls = JSONArray(Api.get(this, "/rest/v1/calls?select=*&lead_id=eq.$leadId&order=started_at.desc&limit=20"))
-            val dispos = Api.loadDispositions(this)
-            Triple(l, calls, dispos)
-        }, { (arr, calls, dispos) ->
-            val settings = try { JSONObject(Prefs(this).settingsJson) } catch (e: Exception) { JSONObject() }
-            box.removeAllViews()
-            if (arr.length() == 0) { box.add(text("This lead is not assigned to you any more.", 15f, MUTED)); return@io }
-            val l = arr.getJSONObject(0)
-            val name = l.optString("name").ifEmpty { "Unnamed" }
-            val phone = l.optString("phone")
-            val city = l.optString("city").let { if (it == "null") "" else it }
-            hb.removeAllViews()
-            val who = row()
-            who.addView(avatar(name, 56, GOLD))
-            val wc = column(0).apply { setPadding(dp(14), 0, 0, 0) }
-            wc.add(text((if (l.optString("priority") == "hot") "🔥 " else "") + name, 22f, android.graphics.Color.WHITE, true))
-            wc.add(text(phone + (if (city.isNotEmpty()) " · $city" else ""), 15f, ON_NAVY), 2)
-            wc.add(pill(l.optString("stage").replace('_', ' ').replaceFirstChar { it.uppercase() }, NAVY, GOLD_HI), 8, 0f, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
-            who.add(wc, 0, 1f)
-            hb.add(who)
+            Api.loadSettings(this)
+            Kept.get(this, "lead $leadId", 0) {
+                val (l, calls) = Api.both({ Api.get(this, "/rest/v1/leads?select=*&id=eq.$leadId") },
+                    { Api.get(this, "/rest/v1/calls?select=*&lead_id=eq.$leadId&order=started_at.desc&limit=20") })
+                JSONObject().put("lead", JSONArray(l)).put("calls", JSONArray(calls)).toString()
+            }
+        }, { put(it) }, { e ->
+            if (shown.isEmpty()) box.removeAllViews()
+            box.addView(text((if (shown.isEmpty()) "" else "Not up to date. ") + (e.message ?: "Could not load this lead"), 15f, DANGER), 0)
+        })
+    }
 
-            val tiles = row().apply { gravity = android.view.Gravity.FILL_VERTICAL }
-            tiles.add(tile(R.drawable.ic_call, "Call", android.graphics.Color.WHITE, CALL) { startCall(phone) }, 0, 1f)
-            tiles.add(tile(R.drawable.ic_chat, "WhatsApp", CALL, CALL_SOFT) { openWhatsApp(phone) }, 8, 1f)
-            tiles.add(tile(R.drawable.ic_chat, "Company WA", ACCENT, ACCENT_SOFT) { openWeb("wa:$leadId") }, 8, 1f)
-            tiles.add(tile(R.drawable.ic_transfer, "Transfer", NAVY, android.graphics.Color.parseColor("#E6EAF4")) { transfer(name) }, 8, 1f)
-            box.add(tiles)
-            box.add(text("WhatsApp opens your own WhatsApp. Company WA sends templates from the company number, saved in the CRM.", 12f, MUTED), 6)
-            val more = row()
-            more.add(button("💬  Team chat", NAVY, false) { shareLeadInChat(leadId, name) }, 0, 1f)
-            more.add(button("📄  Send form", ACCENT, false) { if (noForm) toast("This course has no application form") else sendApplicationForm(name, phone, course, formKind) }, 8, 1f)
-            box.add(more, 10)
-            box.add(button("🎓  Send certificate sample", NAVY, false) { sendCertificate(name, phone, course, certBy, specimen) }, 8)
-            val fu = Fmt.parse(l.optString("next_follow_up_at"))
-            if (fu > 0) {
-                val late = fu < System.currentTimeMillis()
-                val k = card(); val r = row()
-                r.addView(icon(R.drawable.ic_clock, if (late) DANGER else ACCENT, 22))
-                r.add(column(0).apply {
-                    setPadding(dp(12), 0, 0, 0)
-                    add(text(if (late) "Follow-up overdue" else "Next follow-up", 12f, MUTED, true))
-                    add(text(Fmt.when_(fu), 16f, if (late) DANGER else FG, true), 2)
-                }, 0, 1f)
-                k.add(r); box.add(k, 14)
+    private fun show(arr: JSONArray, calls: JSONArray, box: LinearLayout, hb: LinearLayout) {
+        val settings = try { JSONObject(Prefs(this).settingsJson) } catch (e: Exception) { JSONObject() }
+        val dispos = try { JSONArray(Prefs(this).dispositions) } catch (e: Exception) { JSONArray() }
+        box.removeAllViews(); hb.removeAllViews()
+        if (arr.length() == 0) { box.add(text("This lead is not assigned to you any more.", 15f, MUTED)); return }
+        val l = arr.getJSONObject(0)
+        val name = l.optString("name").ifEmpty { "Unnamed" }
+        val phone = l.optString("phone")
+        val city = l.optString("city").let { if (it == "null") "" else it }
+        val who = row()
+        who.addView(avatar(name, 56, GOLD))
+        val wc = column(0).apply { setPadding(dp(14), 0, 0, 0) }
+        wc.add(text((if (l.optString("priority") == "hot") "🔥 " else "") + name, 22f, android.graphics.Color.WHITE, true))
+        wc.add(text(phone + (if (city.isNotEmpty()) " · $city" else ""), 15f, ON_NAVY), 2)
+        wc.add(pill(l.optString("stage").replace('_', ' ').replaceFirstChar { it.uppercase() }, NAVY, GOLD_HI), 8, 0f, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+        who.add(wc, 0, 1f)
+        hb.add(who)
+
+        val tiles = row().apply { gravity = android.view.Gravity.FILL_VERTICAL }
+        tiles.add(tile(R.drawable.ic_call, "Call", android.graphics.Color.WHITE, CALL) { startCall(phone) }, 0, 1f)
+        tiles.add(tile(R.drawable.ic_chat, "WhatsApp", CALL, CALL_SOFT) { openWhatsApp(phone) }, 8, 1f)
+        tiles.add(tile(R.drawable.ic_chat, "Company WA", ACCENT, ACCENT_SOFT) { openWeb("wa:$leadId") }, 8, 1f)
+        tiles.add(tile(R.drawable.ic_transfer, "Transfer", NAVY, android.graphics.Color.parseColor("#E6EAF4")) { transfer(name) }, 8, 1f)
+        box.add(tiles)
+        box.add(text("WhatsApp opens your own WhatsApp. Company WA sends templates from the company number, saved in the CRM.", 12f, MUTED), 6)
+        val more = row()
+        more.add(button("💬  Team chat", NAVY, false) { shareLeadInChat(leadId, name) }, 0, 1f)
+        more.add(button("📄  Send form", ACCENT, false) { if (noForm) toast("This course has no application form") else sendApplicationForm(name, phone, course, formKind) }, 8, 1f)
+        box.add(more, 10)
+        box.add(button("🎓  Send certificate sample", NAVY, false) { sendCertificate(name, phone, course, certBy, specimen) }, 8)
+        val fu = Fmt.parse(l.optString("next_follow_up_at"))
+        if (fu > 0) {
+            val late = fu < System.currentTimeMillis()
+            val k = card(); val r = row()
+            r.addView(icon(R.drawable.ic_clock, if (late) DANGER else ACCENT, 22))
+            r.add(column(0).apply {
+                setPadding(dp(12), 0, 0, 0)
+                add(text(if (late) "Follow-up overdue" else "Next follow-up", 12f, MUTED, true))
+                add(text(Fmt.when_(fu), 16f, if (late) DANGER else FG, true), 2)
+            }, 0, 1f)
+            k.add(r); box.add(k, 14)
+        }
+        if (l.optString("note").isNotEmpty()) {
+            val k = card(); k.add(section("Notes")); k.add(text(l.optString("note"), 15f), 6); box.add(k, 12)
+        }
+        val scriptBox = column(0); box.add(scriptBox, 12)
+        loadScript(scriptBox, l, settings)
+        box.add(section("Recent calls"), 20)
+        if (calls.length() == 0) box.add(text("No calls yet.", 14f, MUTED), 6)
+        for (i in 0 until calls.length()) {
+            val o = calls.getJSONObject(i)
+            val k = card()
+            val outcome = o.optString("outcome")
+            val oname = if (outcome.isEmpty() || outcome == "null") "Outcome not logged" else dispoName(dispos, outcome)
+            k.add(text(oname, 15f, FG, true))
+            val src = when (o.optString("source")) { "phone" -> "Phone app"; "ai" -> "AI agent"; else -> "Logged by hand" }
+            val rec = if (!o.isNull("recording_path") || !o.isNull("recording_url")) " · recorded" else ""
+            k.add(text("${Fmt.when_(Fmt.parse(o.optString("started_at")))} · ${Fmt.dur(o.optLong("duration"))} · $src$rec", 13f, MUTED), 2)
+            val note = o.optString("note"); if (note.isNotEmpty() && note != "null") k.add(text(note, 14f), 4)
+            // on the person's own calls; managers and admins on every call (set_call_outcome refuses the rest)
+            val me = Prefs(this)
+            if ((outcome.isEmpty() || outcome == "null") && (o.optString("agent_id") == me.userId || me.role == "manager" || me.role == "admin")) {
+                val callId = o.getString("id"); val d = o.optLong("duration"); val dir = o.optString("direction")
+                k.add(button("Add outcome", ACCENT) {
+                    startActivity(Intent(this, OutcomeActivity::class.java).putExtra("call_id", callId).putExtra("lead_name", name)
+                        .putExtra("lead_id", leadId).putExtra("seconds", d).putExtra("direction", dir))
+                }, 8)
             }
-            if (l.optString("note").isNotEmpty()) {
-                val k = card(); k.add(section("Notes")); k.add(text(l.optString("note"), 15f), 6); box.add(k, 12)
-            }
-            val scriptBox = column(0); box.add(scriptBox, 12)
-            loadScript(scriptBox, l, settings)
-            box.add(section("Recent calls"), 20)
-            if (calls.length() == 0) box.add(text("No calls yet.", 14f, MUTED), 6)
-            for (i in 0 until calls.length()) {
-                val o = calls.getJSONObject(i)
-                val k = card()
-                val outcome = o.optString("outcome")
-                val oname = if (outcome.isEmpty() || outcome == "null") "Outcome not logged" else dispoName(dispos, outcome)
-                k.add(text(oname, 15f, FG, true))
-                val src = when (o.optString("source")) { "phone" -> "Phone app"; "ai" -> "AI agent"; else -> "Logged by hand" }
-                val rec = if (!o.isNull("recording_path") || !o.isNull("recording_url")) " · recorded" else ""
-                k.add(text("${Fmt.when_(Fmt.parse(o.optString("started_at")))} · ${Fmt.dur(o.optLong("duration"))} · $src$rec", 13f, MUTED), 2)
-                val note = o.optString("note"); if (note.isNotEmpty() && note != "null") k.add(text(note, 14f), 4)
-                // on the person's own calls; managers and admins on every call (set_call_outcome refuses the rest)
-                val me = Prefs(this)
-                if ((outcome.isEmpty() || outcome == "null") && (o.optString("agent_id") == me.userId || me.role == "manager" || me.role == "admin")) {
-                    val callId = o.getString("id"); val d = o.optLong("duration"); val dir = o.optString("direction")
-                    k.add(button("Add outcome", ACCENT) {
-                        startActivity(Intent(this, OutcomeActivity::class.java).putExtra("call_id", callId).putExtra("lead_name", name)
-                            .putExtra("lead_id", leadId).putExtra("seconds", d).putExtra("direction", dir))
-                    }, 8)
-                }
-                box.add(k, 8)
-            }
-        }, { e -> box.removeAllViews(); box.add(text(e.message ?: "Could not load this lead", 15f, DANGER)) })
+            box.add(k, 8)
+        }
     }
 }
 
@@ -125,7 +136,7 @@ class LeadActivity : BaseActivity() {
 private fun LeadActivity.loadScript(box: LinearLayout, l: JSONObject, settings: JSONObject) {
     val campId = l.optString("campaign_id").let { if (it == "null") "" else it }
     io({
-        if (campId.isEmpty()) JSONArray() else JSONArray(Api.get(this, "/rest/v1/campaigns?select=*&id=eq.$campId"))
+        if (campId.isEmpty()) JSONArray() else JSONArray(Kept.get(this, "program $campId", 5 * 60_000L, true) { Api.get(this, "/rest/v1/campaigns?select=*&id=eq.$campId") })
     }, { arr ->
         val camp = if (arr.length() > 0) arr.getJSONObject(0) else JSONObject()
         val det = camp.optJSONObject("details") ?: JSONObject()
@@ -192,9 +203,11 @@ private fun LeadActivity.transferImpl(leadId: String, leadName: String) {
                 .setPositiveButton("Transfer") { _, _ ->
                     val note = reason.text.toString().trim()
                     if (note.length < 2) { toast("Add a short reason"); return@setPositiveButton }
+                    if (!Kept.due(this, "transfer $leadId", 5_000)) return@setPositiveButton   // already on its way
+                    toast("Transferring…")
                     io({ Api.rpc(this, "transfer_lead", JSONObject().put("p_lead", leadId).put("p_to", to.optString("id")).put("p_note", note)) }, {
-                        toast("Transferred to ${to.optString("name")}"); finish()
-                    }, { e -> toast(if (e is ApiError && e.code == 404) "Ask your admin to run supabase/transfer.sql" else (e.message ?: "Could not transfer")) })
+                        Kept.changed(); toast("Transferred to ${to.optString("name")}"); finish()
+                    }, { e -> Kept.dueAgain(this, "transfer $leadId"); toast(if (e is ApiError && e.code == 404) "Ask your admin to run supabase/transfer.sql" else (e.message ?: "Could not transfer")) })
                 }.setNegativeButton("Cancel", null).show()
         }.setNegativeButton("Cancel", null).show()
     })
@@ -270,7 +283,8 @@ class OutcomeActivity : BaseActivity() {
 
         val notes = input("Notes: what did they say?", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 3)
         c.add(notes, 16)
-        val save = button("Save outcome", ACCENT) {
+        lateinit var save: TextView
+        save = button("Save outcome", ACCENT) {
             val d = picked ?: run { toast("Pick an outcome first"); return@button }
             val askReason = needsReason(d)
             if (askReason && lostReason.isEmpty()) { toast("Pick why the lead is lost"); return@button }
@@ -285,28 +299,30 @@ class OutcomeActivity : BaseActivity() {
             val prog = program ?: ""
             val scrSet = scrLead.isNotEmpty() && scrBox?.visibility == android.view.View.VISIBLE && (dates != dates0 || fee != fee0)
             val scrArgs = JSONObject().put("p_lead", scrLead).put("p_dates", dates).put("p_fee", fee)
-            io({
+            val reason = lostReason; val forLead = progLead   // as they are now: the screen can still be tapped while this is saved
+            saving(save, "Saving…", "The outcome for $leadName was not saved", {
                 Api.rpc(this, "set_call_outcome", args)
                 if (scrSet) {
                     try { Api.rpc(this, "set_lead_screening", scrArgs) }
                     catch (e: ApiError) { if (e.code != 404) throw e }   // database not updated yet
                 }
                 if (askReason && leadId.isNotEmpty()) {
-                    try { Api.rpc(this, "set_lost_reason", JSONObject().put("p_lead", leadId).put("p_reason", lostReason)) }
+                    try { Api.rpc(this, "set_lost_reason", JSONObject().put("p_lead", leadId).put("p_reason", reason)) }
                     catch (e: ApiError) { if (e.code != 404) throw e }   // database not updated yet
                 }
-                if (prog.isNotEmpty() && progLead.isNotEmpty()) {
-                    try { Api.rpc(this, "set_lead_program", JSONObject().put("p_lead", progLead).put("p_campaign", prog)) }
+                if (prog.isNotEmpty() && forLead.isNotEmpty()) {
+                    try { Api.rpc(this, "set_lead_program", JSONObject().put("p_lead", forLead).put("p_campaign", prog)) }
                     catch (e: ApiError) { if (e.code != 404) throw e }   // database not updated yet
                 }
+                Kept.changed(); Notify.cancel(this, callId)
             }, {
-                Notify.cancel(this, callId); toast("Saved"); finish()
+                toast("Saved"); finish()
             })
         }
         c.add(save, 16)
         c.add(button("Later", ACCENT, false) { finish() }, 10)
 
-        io({ Api.loadDispositions(this) }, { arr ->
+        fun outcomes(arr: JSONArray) {
             list.removeAllViews(); dispoViews.clear()
             var r: LinearLayout? = null
             for (i in 0 until arr.length()) {
@@ -326,39 +342,40 @@ class OutcomeActivity : BaseActivity() {
             }
             if (arr.length() % 2 == 1) r?.add(android.view.View(this), 8, 1f)
             if (arr.length() == 0) list.add(text("Could not load outcomes. Check your internet and reopen this screen.", 14f, DANGER))
-        })
+        }
+        // The outcomes are there at once, from the phone's own copy; a change in the CRM's settings replaces them unless one is picked already.
+        val own = try { JSONArray(Prefs(this).dispositions) } catch (e: Exception) { JSONArray() }
+        if (own.length() > 0) outcomes(own)
+        io({ Api.loadDispositions(this) }, { arr -> if (own.length() == 0 || (picked == null && arr.toString() != own.toString())) outcomes(arr) })
 
         // A lead without a program (a new caller, a "Hello, can I get more info?" chat): ask which one they want.
         // Right after the "New number" screen it is asked again only for Interested, Payment pending or Converted.
-        io({
-            val lid = (intent.getStringExtra("lead_id") ?: "").ifEmpty {
-                JSONArray(Api.get(this, "/rest/v1/calls?select=lead_id&id=eq.$callId")).optJSONObject(0)?.optString("lead_id") ?: ""
-            }
-            val camp = if (lid.isEmpty() || lid == "null") "x"
-                else JSONArray(Api.get(this, "/rest/v1/leads?select=campaign_id&id=eq.$lid")).optJSONObject(0)?.optString("campaign_id") ?: "x"
-            if (camp.isEmpty() || camp == "null") lid else ""
-        }, { lid ->
-            if (lid.isNotEmpty()) { progLead = lid; programChoices(progBox) { program = it } }
-        }, { /* offline: no question */ })
-
-        // the lead's answers so far (from the lead form, or an earlier call), shown when Interested or Payment pending is picked
+        // The lead's answers so far (from the lead form, or an earlier call) are shown when Interested or Payment pending is picked.
         io({
             val lid = (intent.getStringExtra("lead_id") ?: "").ifEmpty {
                 JSONArray(Api.get(this, "/rest/v1/calls?select=lead_id&id=eq.$callId")).optJSONObject(0)?.optString("lead_id") ?: ""
             }
             if (lid.isEmpty() || lid == "null") JSONObject()
-            else JSONArray(Api.get(this, "/rest/v1/leads?select=id,screen_dates,screen_fee&id=eq.$lid")).optJSONObject(0) ?: JSONObject()
+            else try { JSONArray(Api.get(this, "/rest/v1/leads?select=id,campaign_id,screen_dates,screen_fee&id=eq.$lid")).optJSONObject(0) ?: JSONObject() }
+            catch (e: ApiError) {
+                if (e.code != 400) throw e   // database not updated yet: only the program
+                (JSONArray(Api.get(this, "/rest/v1/leads?select=id,campaign_id&id=eq.$lid")).optJSONObject(0) ?: JSONObject()).put("no_screening", true)
+            }
         }, { l ->
             val id = l.optString("id")
             if (id.isNotEmpty() && id != "null") {
-                scrLead = id
-                dates0 = l.optString("screen_dates").let { if (it == "null") "" else it }
-                fee0 = l.optString("screen_fee").let { if (it == "null") "" else it }
-                dates = dates0; fee = fee0
-                scrBox?.let { screeningChoices(it) }
-                if (asksScreening(picked)) scrBox?.visibility = android.view.View.VISIBLE
+                val camp = l.optString("campaign_id")
+                if (camp.isEmpty() || camp == "null") { progLead = id; programChoices(progBox) { program = it } }
+                if (!l.optBoolean("no_screening")) {
+                    scrLead = id
+                    dates0 = l.optString("screen_dates").let { if (it == "null") "" else it }
+                    fee0 = l.optString("screen_fee").let { if (it == "null") "" else it }
+                    dates = dates0; fee = fee0
+                    scrBox?.let { screeningChoices(it) }
+                    if (asksScreening(picked)) scrBox?.visibility = android.view.View.VISIBLE
+                }
             }
-        }, { /* offline or database not updated yet: no question */ })
+        }, { /* offline: no question */ })
     }
 
     private fun screeningChoices(box: LinearLayout) {
@@ -518,7 +535,8 @@ class UnknownCallActivity : BaseActivity() {
             if (fromPaper && paperChips.childCount > 0) paperScroll.visibility = android.view.View.VISIBLE
         }, { })
 
-        c.add(button("Add as lead", CALL) {
+        lateinit var addBtn: TextView
+        addBtn = button("Add as lead", CALL) {
             if (seconds > 0 && program == null && progBox.visibility == android.view.View.VISIBLE) {
                 toast("Pick the program they want, or Not sure yet"); return@button
             }
@@ -527,16 +545,18 @@ class UnknownCallActivity : BaseActivity() {
                 .put("p_started_at", Fmt.iso(start)).put("p_duration", seconds).put("p_external_id", externalId)
             program?.let { if (it.isNotEmpty()) args.put("p_campaign", it) }
             if (fromPaper) args.put("p_source", "NEWSPAPER").put("p_source_detail", paper.text.toString().trim())
-            io({
+            saving(addBtn, "Adding…", "$number was not added as a lead", {
                 val o = JSONObject(Api.rpc(this, "add_call_lead", args))
-                val callId = o.getString("call_id")
+                // the recording goes up in the background, so the next question is there at once
                 if (seconds > 0 && Prefs(this).recordingsEnabled && !o.optBoolean("duplicate")) {
-                    if (!Recordings.tryUpload(this, callId, start, seconds, digits)) Recordings.addPending(this, callId, start, seconds, digits)
+                    Recordings.addPending(this, o.getString("call_id"), start, seconds, digits)
+                    SyncWorker.runSoon(this, 0)
                 }
-                o
-            }, { o ->
+                Kept.changed()
                 Prefs(this).removeUnknown(externalId, digits)
                 Notify.cancelUnknown(this, externalId)
+                o
+            }, { o ->
                 toast("Added as a lead. Its calls are saved from now on.")
                 if (direction != "missed") {
                     startActivity(Intent(this, OutcomeActivity::class.java).putExtra("call_id", o.getString("call_id"))
@@ -545,7 +565,8 @@ class UnknownCallActivity : BaseActivity() {
                 }
                 finish()
             })
-        }, 12)
+        }
+        c.add(addBtn, 12)
         c.add(button("Personal call, don't save", ACCENT, false) {
             Prefs(this).addPersonal(digits)
             Prefs(this).removeUnknown(externalId, digits)

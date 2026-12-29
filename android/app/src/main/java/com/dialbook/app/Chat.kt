@@ -29,7 +29,7 @@ object TeamChat {
 
     /** Colleagues: id → name. former = also people who left, as "Name (left)", for the names on their messages and old private chats. */
     fun people(ctx: Context, former: Boolean = false): Map<String, String> {
-        val arr = JSONArray(Api.get(ctx, "/rest/v1/profiles?select=id,name,role,active&order=name.asc" + (if (former) "" else "&active=eq.true")))
+        val arr = JSONArray(Kept.get(ctx, "people $former", 2 * 60_000L, true) { Api.get(ctx, "/rest/v1/profiles?select=id,name,role,active&order=name.asc" + (if (former) "" else "&active=eq.true")) })
         return (0 until arr.length()).associate { arr.getJSONObject(it).let { o -> o.optString("id") to (o.optString("name") + (if (o.optBoolean("active", true)) "" else LEFT)) } }
     }
     const val LEFT = " (left)"
@@ -109,7 +109,10 @@ class ChatActivity : BaseActivity() {
     private var msgBox: EditText? = null
     private val PICK_FILE = 71
     private val handler = Handler(Looper.getMainLooper())
-    private val poll = object : Runnable { override fun run() { load(); handler.postDelayed(this, 4000) } }
+    private val poll = object : Runnable { override fun run() { if (!loading) load(); handler.postDelayed(this, 4000) } }
+    /** Never two requests for the messages at once, however slow the answer is. again = a message was sent meanwhile: look once more. */
+    private var loading = false
+    private var again = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -185,13 +188,17 @@ class ChatActivity : BaseActivity() {
     override fun onPause() { handler.removeCallbacks(poll); super.onPause() }
 
     private fun load() {
+        if (loading) { again = true; return }
+        loading = true
         val me = Prefs(this).userId
         io({
             val arr = JSONArray(Api.get(this, "/rest/v1/team_messages?select=*,lead:leads(id,name,phone)&channel=eq.${android.net.Uri.encode(channel)}&order=created_at.desc&limit=200"))
             if (arr.length() > 0 && arr.getJSONObject(0).optString("id") != lastId)
-                try { Api.rpc(this, "team_mark_read", JSONObject().put("p_channel", channel)) } catch (e: Exception) { }
+                try { Api.rpc(this, "team_mark_read", JSONObject().put("p_channel", channel)); Kept.forget(this, "unread") } catch (e: Exception) { }
             arr
         }, { arr ->
+            loading = false
+            if (again) { again = false; load() }
             val top = if (arr.length() > 0) arr.getJSONObject(0).optString("id") else "-"
             if (top == lastId) return@io
             lastId = top
@@ -235,7 +242,7 @@ class ChatActivity : BaseActivity() {
                 list.add(wrap, 6)
             }
             scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
-        }, { e -> if (lastId.isEmpty()) { list.removeAllViews(); list.add(text(if (e is ApiError && e.code == 404) "Team chat is not switched on yet. Ask your admin to run supabase/team-chat.sql." else (e.message ?: "Could not load messages"), 15f, DANGER)) } })
+        }, { e -> loading = false; again = false; if (lastId.isEmpty()) { list.removeAllViews(); list.add(text(if (e is ApiError && e.code == 404) "Team chat is not switched on yet. Ask your admin to run supabase/team-chat.sql." else (e.message ?: "Could not load messages"), 15f, DANGER)) } })
     }
 }
 
