@@ -4,7 +4,8 @@
 --  2. "Not interested now" leads are tagged "Not now". A daily job puts them back in their caller's Follow-ups 3 to 14 days
 --     before their program's next batch on the Training calendar: lost in the last 180 days, at most once every 60 days,
 --     at most 15 a day per caller. The caller gets a team-chat alert. No message goes to the customer.
---  3. ads_week_counts(): leads per Meta form and per WhatsApp program for a week, for Reports → Weekly ads counts.
+--     People who wrote "Not interested" to us themselves stay Lost (owner's decision, 29 Dec 2026).
+--  3. Reports → Weekly ads counts (ads_week_counts) is in dnd-and-web-counts.sql, together with the website enquiries.
 -- Run once in the Supabase SQL editor (safe to run again).
 
 -- no-answer reasons, including the call outcomes "Did not pick", "Busy / Cut the call", "Switched off / Not reachable"
@@ -108,6 +109,33 @@ begin
            order by c.active desc nulls last, c.name limit 1);
 end $$;
 
+-- Does the person say that they do not want the training? "Not interested" always counts; "not needed", "don't want" and
+-- the like only when the message is not about something else ("hostel not needed", "experience not required?").
+create or replace function public.wa_says_no(p text) returns boolean language sql immutable as $$
+  select length(coalesce(p, '')) between 1 and 199
+     and p ~* '(\m(not|n[o'']t) ?(at all |really |very |so |now |yet |any ?more )?(int[er]+e?st[a-z]*|need(ed)?|required)|\mint[er]+e?st(ed)? (illa|illai|ledu|nahin?)\M|\mno (longer|more) (needed|interested|required)|\mno (need|int[er]+e?st(ed)?)\M|\m(don.?t|do not) (want|need)\M|\m(vendam|venda|vaddu|beda)\M|\mnahin? chahiye|வேண்டாம்|வேணாம்|விருப்பம் ?இல்லை|விருப்பமில்லை|தேவை ?இல்லை|தேவையில்லை|వద్దు|ఆసక్తి లేదు|అవసరం లేదు|नहीं चाहिए|नही चाहिए|रुचि नहीं|ಬೇಡ|ಆಸಕ್ತಿ ಇಲ್ಲ)'
+     and (p ~* '(\m(not|n[o'']t|no) ?(at all |really |very |so |now |yet |any ?more |longer |more )?int[er]+e?st|int[er]+e?st(ed)? (illa|illai|ledu|nahin?)\M|விருப்பம் ?இல்லை|விருப்பமில்லை|ఆసక్తి లేదు|रुचि नहीं|ಆಸಕ್ತಿ ಇಲ್ಲ)'
+       or p !~* '(\?|\m(online|offline|hostel|room|stay|food|accom[a-z]*|experience|certificate|degree|qualification|loan|laptop|batch|month|next|later)\M)')
+$$;
+
+-- "Not interested", "no longer needed": written to us by the person themselves since their last enquiry, and nothing after it
+-- that shows interest again (YES, PAY, CALL, LATER, "I am interested, when is the next batch"). They stay Lost (owner, 29 Dec
+-- 2026); only leads that a caller marked come back. A caller who opened the lead again does not change that.
+create or replace function public.lead_said_no(p_lead uuid, p_since timestamptz) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.wa_messages m
+     where m.lead_id = p_lead and m.direction = 'in' and m.created_at >= p_since - interval '1 hour' and public.wa_says_no(m.body)
+       and not exists (select 1 from public.wa_messages y where y.lead_id = m.lead_id and y.direction = 'in' and y.created_at > m.created_at
+                          and (public.wa_reply_action(y.body) in ('yes', 'pay', 'call', 'later')
+                            -- "I am interested", "I want to join", or a question about the course; not a reason for the no ("fees too high", "joined another batch")
+                            or ((y.body ~* '\m(interested|intrested)\M|\m(want|like|wish|ready|going|will|can|shall|may|how|need) ([^ ]+ ){0,2}(join|attend|enrol|enroll|register|apply|admission|the course|this course)\M|\mjoin (pan+a|avv?ali|karna|hona|aaga|ma+dbeku)|\m(register|enrol|enroll|reserve|book) (my|me|a)\M|\m(course|fees?|batch|training|class|admission) (details?|dates?|timings?|process)\M|\msyllabus\M'
+                                 or (y.body ~* '\m(fees?|batch|batches|syllabus|course|class|classes|training|admission|seats?|details|dates?|payment)\M'
+                                     and y.body ~* '\?|\m(what|when|which|how|where|send|share|tell|give|need|know|please|pls|plz|inform|any|next|is|are|available|upcoming|evlo|eppo|entha|enta|eppudu|kitna|kab|eshtu|yavaga)\M'))
+                                and not public.wa_says_no(y.body) and y.body !~* '\m(not|no|never|stop|don.?t|didn.?t|do not|already|joined|was|high|higher|costly|expensive|too much|more for me|jy?ada|zyada|jaa?sth?i|ekkuva|adhigam|problem|cancel|why|remove|delete|wrong|spam|block)\M|\m(can.?t|cannot|unable to) (join|pay|afford|attend)\M|\m(an)?other (institut|academy|colleg|cent|place|compan|training)'))))
+$$;
+revoke execute on function public.lead_said_no(uuid, timestamptz) from anon, authenticated, public;
+
 -- the daily job. Settings → data.notNow can change it: {"on":true,"days":14,"cap":15,"gap":60,"age":180}
 -- A lead whose caller is paused in Settings → Lead assignment (or switched off) goes to whoever gets new leads for that
 -- language now, the same way as a new lead. "cap" counts each caller's own leads and the ones moved to them.
@@ -124,22 +152,17 @@ declare
   today date := (now() at time zone 'Asia/Kolkata')::date;
   h int := extract(hour from now() at time zone 'Asia/Kolkata');
   due timestamptz; snd uuid; o record; r record; nw uuid; tot int := 0;
+  done jsonb; cand jsonb; pick jsonb; num jsonb;   -- brought back today, who could come back, who does, and how many per caller
 begin
   if coalesce((cfg->>'on')::boolean, true) = false then return 0; end if;
   due := case when h between 9 and 18 then now() else public.ist_day_at(case when h >= 19 then 1 else 0 end) end;
   snd := (select id from public.profiles where role = 'admin' and active order by created_at limit 1);
-  create temp table if not exists nn_cand(id uuid, owner uuid, moved boolean, language text, source text, campaign_id uuid,
-    uid text, starts date, city text, lost_at timestamptz) on commit drop;
-  create temp table if not exists nn_pick(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text,
-    lost_on date) on commit drop;
-  create temp table if not exists nn_done(owner uuid, n int) on commit drop;
-  truncate nn_cand; truncate nn_pick; truncate nn_done;
   -- brought back earlier today (if the job is run again by hand), so the daily limit holds
-  insert into nn_done select l.assigned_to, count(*) from public.activities a join public.leads l on l.id = a.lead_id
-   where a.data ? 'notnow' and a.created_at >= public.ist_day_at(0, interval '0') group by 1;
-  insert into nn_cand
-  select l.id, l.assigned_to, (p.id is null or not p.active or l.assigned_to::text = any(paused)), l.language, l.source,
-         l.campaign_id, b.uid, b.starts, b.city, l.lost_at
+  select coalesce(jsonb_object_agg(x.o, x.c), '{}') into done
+    from (select l.assigned_to o, count(*) c from public.activities a join public.leads l on l.id = a.lead_id
+           where a.data ? 'notnow' and a.created_at >= public.ist_day_at(0, interval '0') and l.assigned_to is not null group by 1) x;
+  select coalesce(jsonb_agg(jsonb_build_object('id', l.id, 'owner', l.assigned_to, 'moved', p.id is null or not p.active or l.assigned_to::text = any(paused),
+           'language', l.language, 'source', l.source, 'campaign_id', l.campaign_id, 'uid', b.uid, 'starts', b.starts, 'city', b.city, 'lost_at', l.lost_at)), '[]') into cand
     from public.leads l
     left join public.profiles p on p.id = l.assigned_to
     cross join lateral (
@@ -153,36 +176,45 @@ begin
      and l.lost_at > now() - make_interval(days => age)
      and not coalesce(l.dnd, false) and not coalesce(l.contact_only, false) and l.campaign_id is not null
      and not exists (select 1 from public.activities a
-                      where a.lead_id = l.id and a.data ? 'notnow' and a.created_at > now() - make_interval(days => gap));
+                      where a.lead_id = l.id and a.data ? 'notnow' and a.created_at > now() - make_interval(days => gap))
+     and not public.lead_said_no(l.id, coalesce(l.last_enquiry_at, l.created_at));
   -- each caller's own leads, most recently lost first
-  insert into nn_pick
-  select x.id, x.owner, false, x.owner, x.uid, x.starts, x.city, (x.lost_at at time zone 'Asia/Kolkata')::date
-    from (select c.*, row_number() over (partition by c.owner order by c.lost_at desc) rn from nn_cand c where not c.moved) x
-   where x.rn <= cap - coalesce((select d.n from nn_done d where d.owner = x.owner), 0);
+  select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'owner', x.owner, 'moved', false, 'old_owner', x.owner, 'uid', x.uid, 'starts', x.starts, 'city', x.city,
+           'lost_on', (x.lost_at at time zone 'Asia/Kolkata')::date)), '[]') into pick
+    from (select c.*, row_number() over (partition by c.owner order by c.lost_at desc) rn
+            from jsonb_to_recordset(cand) as c(id uuid, owner uuid, moved boolean, uid text, starts date, city text, lost_at timestamptz) where not c.moved) x
+   where x.rn <= cap - coalesce((done->>(x.owner::text))::int, 0);
+  select coalesce(jsonb_object_agg(x.o, x.c), '{}') into num from (select n->>'owner' o, count(*) c from jsonb_array_elements(pick) n group by 1) x;
   -- leads of people who no longer take leads
-  for r in select * from nn_cand c where c.moved order by c.lost_at desc limit cap * 4 loop
+  for r in select * from jsonb_to_recordset(cand) as c(id uuid, owner uuid, moved boolean, language text, source text, campaign_id uuid, uid text, starts date, city text, lost_at timestamptz)
+            where c.moved order by c.lost_at desc limit cap * 4 loop
     nw := public.pick_assignee(r.language, r.source, r.campaign_id);
-    continue when nw is null
-      or (select count(*) from nn_pick where owner = nw) + coalesce((select d.n from nn_done d where d.owner = nw), 0) >= cap;
-    insert into nn_pick values (r.id, nw, true, r.owner, r.uid, r.starts, r.city, (r.lost_at at time zone 'Asia/Kolkata')::date);
+    continue when nw is null or coalesce((num->>(nw::text))::int, 0) + coalesce((done->>(nw::text))::int, 0) >= cap;
+    pick := pick || jsonb_build_object('id', r.id, 'owner', nw, 'moved', true, 'old_owner', r.owner, 'uid', r.uid, 'starts', r.starts, 'city', r.city,
+                                       'lost_on', (r.lost_at at time zone 'Asia/Kolkata')::date);
+    num := num || jsonb_build_object(nw::text, coalesce((num->>(nw::text))::int, 0) + 1);
   end loop;
-  update public.leads l set stage = 'followup', next_follow_up_at = due from nn_pick n where l.id = n.id and not n.moved;
+  update public.leads l set stage = 'followup', next_follow_up_at = due from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date)
+   where l.id = n.id and not n.moved;
   update public.leads l set stage = 'followup', next_follow_up_at = due, assigned_to = n.owner
-    from nn_pick n where l.id = n.id and n.moved;
+    from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date)
+   where l.id = n.id and n.moved;
   insert into public.activities(lead_id, kind, text, data)
-  select n.id, 'assign', '', jsonb_build_object('to', n.owner) from nn_pick n where n.moved;
+  select n.id, 'assign', '', jsonb_build_object('to', n.owner)
+    from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date) where n.moved;
   insert into public.activities(lead_id, kind, text, data)
   select n.id, 'note', 'Not interested now (lost on ' || to_char(n.lost_on, 'FMDD Mon') || '): back in Follow-ups for the '
          || n.city || ' batch starting ' || to_char(n.starts, 'FMDD Mon YYYY') || '. Please call once to offer it.'
          || case when n.moved then ' Moved here from ' || coalesce((select p.name from public.profiles p where p.id = n.old_owner), 'no one')
                  || ', who no longer takes leads.' else '' end,
          jsonb_build_object('notnow', n.uid)
-    from nn_pick n;
+    from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date);
   get diagnostics tot = row_count;
   if snd is not null then
     for o in select n.owner, count(*) c, (array_agg(n.id))[1] one,
                     string_agg(distinct n.city || ' (' || to_char(n.starts, 'FMDD Mon') || ')', ', ') b
-               from nn_pick n join public.profiles p on p.id = n.owner and p.active
+               from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date)
+               join public.profiles p on p.id = n.owner and p.active
               where n.owner <> snd group by n.owner loop
       insert into public.team_messages(channel, sender_id, body, lead_id)
       values (public.team_dm(snd, o.owner), snd,
@@ -202,45 +234,5 @@ update public.leads set tags = coalesce(tags, '{}') || 'Not now'::text
 -- every day at 9:37 am India time
 select cron.unschedule('notnow-reopen') where exists (select 1 from cron.job where jobname = 'notnow-reopen');
 select cron.schedule('notnow-reopen', '7 4 * * *', 'select public.notnow_reopen_run()');
-
--- Weekly ads counts: leads that came in during the week (new, or enquired again), per Meta form and per WhatsApp program,
--- and where they stand now. Contacted = an answered call by the team. Qualified = the QualifiedLead rule
--- (supabase/qualified-lead.sql), now or earlier. Paid = Converted. Lost = Lost now.
-create or replace function public.ads_week_counts(p_from timestamptz, p_to timestamptz) returns jsonb
-language plpgsql stable security definer set search_path = public as $$
-declare res jsonb;
-begin
-  if not public.is_mgr() then raise exception 'managers only'; end if;
-  with c as (
-    select l.id, l.stage, l.campaign_id, l.screen_dates, l.screen_fee,
-           l.created_at >= p_from and l.created_at < p_to is_new,
-           case when l.source = 'FACEBOOK' or exists (select 1 from public.lead_refs r where r.lead_id = l.id and r.ref like 'fb:%') then 'form'
-                when l.source in ('INTERAKT', 'WHATSAPP') or exists (select 1 from public.wa_ctwa w where w.lead_id = l.id) then 'wa'
-                else 'other' end kind,
-           nullif(btrim(l.extra->>'form'), '') form,
-           exists (select 1 from public.calls k where k.lead_id = l.id and k.connected and k.ai_call_id is null
-                      and coalesce(k.source, '') <> 'ai') spoke
-      from public.leads l
-     where not coalesce(l.contact_only, false)
-       and ((l.created_at >= p_from and l.created_at < p_to) or (l.last_enquiry_at >= p_from and l.last_enquiry_at < p_to))),
-  f as (
-    select c.kind,
-           case c.kind when 'form' then coalesce(c.form, 'Form name not recorded')
-                       when 'wa' then coalesce((select p.name from public.campaigns p where p.id = c.campaign_id), 'No program')
-                       else 'Other sources' end name,
-           c.is_new, c.spoke or c.stage = 'won' contacted,
-           c.stage = 'won' or (c.stage in ('interested', 'negotiation') and c.screen_dates in ('yes', 'next') and c.screen_fee = 'yes' and c.spoke)
-             or exists (select 1 from public.meta_capi_events e where e.lead_id = c.id and e.event = 'QualifiedLead') qualified,
-           c.stage = 'won' paid, c.stage = 'lost' lost
-      from c)
-  select jsonb_build_object('at', now(), 'rows', coalesce(jsonb_agg(jsonb_build_object('kind', kind, 'name', name, 'n', n, 'repeat', rep,
-           'contacted', ct, 'qualified', q, 'paid', pd, 'lost', ls) order by kind, n desc, name), '[]'::jsonb))
-    into res
-    from (select kind, name, count(*) n, count(*) filter (where not is_new) rep, count(*) filter (where contacted) ct,
-                 count(*) filter (where qualified) q, count(*) filter (where paid) pd, count(*) filter (where lost) ls
-            from f group by 1, 2) z;
-  return res;
-end $$;
-grant execute on function public.ads_week_counts(timestamptz, timestamptz) to authenticated;
 
 notify pgrst, 'reload schema';

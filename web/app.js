@@ -3,20 +3,23 @@
 'use strict';
 /* The website build this page was loaded from (set by .github/workflows/build.yml as app.js?v=N) */
 const BUILD=((document.currentScript&&document.currentScript.src||'').match(/[?&]v=(\d+)/)||[])[1]||'';
-/* Two looks (owner's choice, 25 Dec 2026): Workspace (grey, black and lime) and Soft (light blue-grey, blue). Saved on each
-   device; the menu's "Look" button switches. Only the colours and shapes change: every page, button and rule stays the same. */
+/* Two looks (owner's choice, 25 Dec 2026): Workspace (grey, black and lime) and Soft (light blue-grey, with a choice of colours).
+   The menu's "Look" button opens the list. Only the colours and shapes change: every page, button and rule stays the same. */
 const LOOKS={ws:'Workspace',soft:'Soft'};
 const lookGet=()=>{try{const v=localStorage.getItem('dbLook');return LOOKS[v]?v:'ws'}catch(e){return 'ws'}};
 function lookApply(v){document.documentElement.dataset.look=v;const tc={ws:['#e9e9e6','#0f1012'],soft:['#eef2f7','#11161f']}[v];
+  if(v==='soft'&&tintGet()==='phone')tc[0]='#118571';   // the phone's status bar continues the title band
   document.querySelectorAll('meta[name="theme-color"]').forEach((m,i)=>m.setAttribute('content',tc[/dark/.test(m.media||'')?1:0]))}
-lookApply(lookGet());
-// Colour of the Soft look (blue, lavender, teal, rose gold): also one team setting (data.tint), with a copy on this device
-const TINTS={blue:'Blue',lavender:'Lavender',teal:'Teal',rose:'Rose gold'};
-const TINT_SW={blue:'#3466e0',lavender:'#7a5af0',teal:'#0b7f75',rose:'#b24a6c'};
+// Colour of the Soft look: also one team setting (data.tint), with a copy on this device. "phone" = the colours of the phone app
+const TINTS={blue:'Blue',lavender:'Lavender',teal:'Teal',rose:'Rose gold',phone:'Green and blue'};
+const TINT_SW={blue:'#3466e0',lavender:'#7a5af0',teal:'#0b7f75',rose:'#b24a6c',phone:'linear-gradient(135deg,#118571,#1C75C9)'};
 const tintGet=()=>{try{const v=localStorage.getItem('dbTint');return TINTS[v]?v:'blue'}catch(e){return 'blue'}};
-const tintApply=v=>{document.documentElement.dataset.tint=v};
+const tintApply=v=>{document.documentElement.dataset.tint=v;lookApply(lookGet())};
 const tintSave=v=>{try{localStorage.setItem('dbTint',v)}catch(e){}};
 tintApply(tintGet());
+// The choices of the "Look and colour" window: [look, colour, name, what it is]
+const LOOK_SETS=[['ws','','Workspace','Grey, black and lime'],['soft','phone','Green and blue','Like the phone app'],['soft','blue','Soft blue','Frosted glass, blue'],['soft','lavender','Lavender','Frosted glass, violet'],['soft','teal','Teal','Frosted glass, green'],['soft','rose','Rose gold','Frosted glass, rose']];
+const lookNow=()=>LOOK_SETS.find(([l,t])=>l===lookGet()&&(l==='ws'||t===tintGet()))||LOOK_SETS[0];
 // The look is one setting for the whole team (Settings → data.look, changed by an admin). This device keeps a copy so the page opens in the right look.
 const lookSave=v=>{try{localStorage.setItem('dbLook',v)}catch(e){}};
 function lookCompany(){if(!S.cfg)return;const v=S.cfg&&LOOKS[S.cfg.look]?S.cfg.look:'ws';if(v!==lookGet())lookSave(v);if(document.documentElement.dataset.look!==v)lookApply(v);
@@ -254,6 +257,10 @@ async function changeStage(l,to){if(!l||l.stage===to)return;const d={stage:to};
   if(!(await scrOk(l,to)))return false;
   if(to==='lost'&&S.hasLost){const r=await askLost(1,l);if(r===null)return false;if(typeof r==='object'){const x=await changeStage(l,r.stage);if(x===false)return false;if(r.unreach)await markUnreach([l.id]);return {kept:r.stage}}d.lost_reason=r}
   await R(sb.from('leads').update(d).eq('id',l.id));await addActivity(l.id,'stage',d.lost_reason?'Reason: '+d.lost_reason:'',{from:l.stage,to,reason:d.lost_reason||undefined})}
+/* "May have paid": what to check, and the two answers. Shown on the lead's page and over the chat */
+const payStrip=(l,where)=>mayPaid(l)?`<div class="pay-strip" role="note"><div class="ps-t"><b>May have paid</b> · ${esc(rel(l.pay_alert_at))}<span>GPay scanner: look for the payment screenshot in the chat, or ask for it. CFTI website: ask the admin, the details come by mail.</span></div><div class="ps-b">${where==='lead'?`<button type="button" class="btn sm" data-act="wa">${ic('msg')}Open chat</button>`:''}<button type="button" class="btn sm primary" data-act="payYes" data-id="${l.id}">${ic('check')}Fee is paid</button><button type="button" class="btn sm" data-act="payNo" data-id="${l.id}">Not a payment</button></div></div>`:'';
+const payLead=id=>S.lead?.id===id?S.lead:S.view==='wa'&&S.wa.threadLead?.id===id?S.wa.threadLead:rmLead(id);   // the copy that is on the screen now
+async function payReload(id){if(S.openLead===id)loadDrawer().catch(fail);if(S.view==='wa'&&S.wa.lead===id)await waThread(S.rv).catch(fail);else rmReload()}
 /* Program for a lead moved to Interested / Payment pending / Converted: resolves with the campaign id, or null if closed */
 function askProgram(what){return new Promise(res=>{if(S.progRes)S.progRes(null);
   modal(`<h2>Which program do they want?</h2><p class="small muted" style="margin-top:-6px">This lead has no program yet. A lead marked ${esc(what)} needs one, so it gets the right batch details and counts in that program's reports.</p>
@@ -447,7 +454,7 @@ V.home={mount(){
   const [st,ls,fu,tp,tf,nl,nc]=await Promise.all([
     rpc('dashboard_stats',{p_from:iso(from),p_to:iso(to),p_agent:agent,p_campaign:null,p_tz:TZ}),
     rpc('lead_summary',{p_agent:agent,p_campaign:null,p_tz:TZ}),
-    R(own(sb.from('leads').select('*').not('stage','in','(won,lost)').eq('dnd',false).not('next_follow_up_at','is',null).lt('next_follow_up_at',iso(now()+7*DAY)).order('next_follow_up_at').limit(6))),
+    R(own(sb.from('leads').select('*').not('stage','in','(won,lost)').eq('dnd',false).not('next_follow_up_at','is',null).lt('next_follow_up_at',iso(now()+7*DAY)).order('pay_alert_at',{ascending:false,nullsFirst:false}).order('next_follow_up_at').limit(6))),
     sb.rpc('today_progress',{p_tz:TZ,p_all:isMgr()}).then(r=>r.data||[],()=>[]),
     // today's follow-ups, for the bar at the top: only the time and the caller
     own(sb.from('leads').select('next_follow_up_at,assigned_to').not('stage','in','(won,lost)').eq('dnd',false).gte('next_follow_up_at',iso(t0)).lt('next_follow_up_at',iso(t0+DAY)).limit(5000)).then(r=>r.data||[],()=>[]),
@@ -518,6 +525,7 @@ function nlCards(list,dcol,none){if(!list||!list.length)return `<p class="muted 
       <span class="nlc-v">${l.city||l.state?`<span class="pill-s">${esc(l.city||l.state)}</span>`:'<span></span>'}${isMgr()&&l.assigned_to?`<span class="nlc-own">${esc(nameOf(l.assigned_to))}</span>`:''}</span></button>`}).join('')}</div>`}
 /* what the next follow-up is about, from the stage and the last call's outcome */
 function taskOf(l){const o=l.last_outcome,dn=dispo(o)?.name||'',s=l.stage;
+  if(mayPaid(l))return ['Check the payment','<b class="rs">₹</b>'];
   if(s==='negotiation'||/payment/i.test(dn))return ['Collect the fee','<b class="rs">₹</b>'];
   if(/next batch/i.test(dn))return ['Offer the next batch',ic('cal')];
   if(o==='callback')return ['Call back',ic('phone')];
@@ -543,7 +551,7 @@ async function npLoad(l,rv){const b=$('#hNext');if(!b)return;
     ...(ar.data||[]).map(a=>{if(a.kind==='stage'){const to=a.data&&(a.data.to||a.data.stage);return to?{t:ts(a.created_at),k:'stage',h:`Moved to ${esc(stage(to)?.name||to)}`,s:''}:null}
       return a.text?{t:ts(a.created_at),k:a.kind,h:esc(KN[a.kind]||'Activity'),s:esc(a.text)}:null})].filter(Boolean).sort((x,y)=>y.t-x.t).slice(0,7);
   const f=ts(l.next_follow_up_at),c=camp(l.campaign_id),late=f<now(),place=[l.city,l.state&&l.state!==l.city?l.state:''].filter(Boolean).join(', ');
-  const tags=[capW(l.priority),l.language,c?shortProg(c.name):'',stage(l.stage)?.name||'',l.call_count?`${l.call_count} call${l.call_count===1?'':'s'}`:'',isMgr()?nameOf(l.assigned_to):''].filter(Boolean);
+  const tags=[mayPaid(l)?'May have paid':'',capW(l.priority),l.language,c?shortProg(c.name):'',stage(l.stage)?.name||'',l.call_count?`${l.call_count} call${l.call_count===1?'':'s'}`:'',isMgr()?nameOf(l.assigned_to):''].filter(Boolean);
   b.innerHTML=`<div class="np-card"><div class="np-top"><span class="np-k">Next call</span>${late?`<span class="np-late">${esc(agoLbl(now()-f))} overdue</span>`:`<span class="np-due">Due ${esc(dayLbl(f)==='Today'?tmLbl(f):fmtDT(f))}</span>`}</div>
     ${avatar(l.name,'lg')}<h2 class="np-name">${esc(l.name||'Unnamed')}</h2><div class="np-sub"><span class="num">${esc(l.phone||'')}</span>${place?' · '+esc(place):''}</div>
     <div class="np-tags">${tags.map(x=>`<span>${esc(x)}</span>`).join('')}</div>
@@ -637,9 +645,11 @@ const LTABS=()=>{const pay=S.cfg.stages.find(x=>/pay/i.test(x.name));const has=i
     ...(has('interested')?[['int','Interested',{stage:'interested'}]]:[]),...(pay?[['pay',pay.name,{stage:pay.id}]]:[])]};
 const ltabOn=set=>['fu','prio','stage','scr'].every(k=>(S.lf[k]||'')===(set[k]||''));
 function ltabsHTML(){const c=S.ltc||{};return LTABS().map(([id,l,set])=>`<button class="ltab${ltabOn(set)?' on':''}${id==='over'?' red':''}" role="tab" aria-selected="${ltabOn(set)}" data-act="ltab" data-v="${id}">${esc(l)}<span class="num">${c[id]??'…'}</span></button>`).join('')}
-async function ltabsCount(rv,tok){const base={...S.lf,fu:'',prio:'',stage:'',scr:''};
+const ltBase=()=>({...S.lf,fu:'',prio:'',stage:'',scr:''});
+async function ltabsCount(rv,tok){const base=ltBase();
   const rs=await Promise.all(LTABS().map(([id,,set])=>leadQuery('id',{count:'exact',head:true},{...base,...set}).then(r=>[id,r.error?'–':(r.count??0)],()=>[id,'–'])));
-  if(rv!==S.rv||tok!==S.lqTok)return;S.ltc=Object.fromEntries(rs);const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
+  if(rv!==S.rv||tok!==S.lqTok)return;S.ltc=Object.fromEntries(rs);S.ltOf=JSON.stringify(base);if(rs.some(r=>r[1]==='–'))liveDue.tabs=true;   // a count that failed is asked again with the next change
+  const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
 const thSort=(k,label)=>{const on=S.lsort.k===k;return `<button class="th-sort${on?' on':''}" data-act="lSort" data-v="${k}" title="Sort by ${esc(label.toLowerCase())}">${esc(label)}<span aria-hidden="true">${on?(S.lsort.asc?'▲':'▼'):'↕'}</span></button>`};
 /* When the lead came in (added, or enquired again) and from where; never-called leads older than 30 minutes are flagged */
 function cameIn(l){const t=ts(l.last_enquiry_at||l.created_at);if(!t)return '<span class="muted">—</span>';const age=now()-t;
@@ -652,13 +662,14 @@ const srcNice=x=>{const t=String(x||'');
 // Campaign cell: "Gold Appraisal Training - Chennai" → Chennai (bold) over Gold Appraisal Training
 const campCell=n=>{if(!n)return '<span class="muted">—</span>';const m=String(n).match(/^(.+?)\s+[-–—]\s+(.+)$/);
   return m?`<div class="camp-city" title="${esc(n)}">${esc(m[2])}</div><div class="camp-course" title="${esc(n)}">${esc(m[1])}</div>`:`<div class="camp-city" title="${esc(n)}">${esc(n)}</div>`};
-const rmLead=id=>[...(S.pageLeads||[]),...(S.fuLeads||[])].find(x=>x.id===id);
+const rmLead=id=>((S.view==='followups'?S.fuLeads:S.pageLeads)||[]).find(x=>x.id===id);
 const rmReload=()=>(V[S.view]?.load?V[S.view].load():Promise.resolve()).catch(fail);
 function rowMenu(btn,id){$('#rowMenu')?.remove();const l=rmLead(id);if(!l)return;
   const m=document.createElement('div');m.id='rowMenu';m.className='row-menu';m.setAttribute('role','menu');m.dataset.id=id;
   const d0=new Date();const at=(days,h,mi=0)=>{const d=new Date(d0);d.setDate(d.getDate()+days);d.setHours(h,mi,0,0);return d.getTime()};
   const fus=[['In 2 hours',now()+2*36e5],['Today 5 pm',at(0,17)],['Tomorrow 11 am',at(1,11)],['In 3 days, 11 am',at(3,11)]].filter(([,t])=>t>now());
   m.innerHTML=`<div class="rm-h">${esc(l.name||'Lead')}</div>
+   ${mayPaid(l)?`<div class="rm-sec">May have paid</div><div class="rm-grid"><button role="menuitem" data-act="payYes" data-id="${id}">Fee is paid</button><button role="menuitem" data-act="payNo" data-id="${id}">Not a payment</button></div>`:''}
    <div class="rm-sec">Move to stage</div><div class="rm-grid">${S.cfg.stages.filter(x=>x.id!==l.stage).map(x=>`<button role="menuitem" data-act="rmStage" data-id="${id}" data-v="${esc(x.id)}"><span class="dot" style="background:${stageColor(x.id)}"></span>${esc(x.name)}</button>`).join('')}</div>
    <div class="rm-sec">Follow-up</div><div class="rm-grid">${fus.map(([lb,t])=>`<button role="menuitem" data-act="rmFu" data-id="${id}" data-v="${t}">${esc(lb)}</button>`).join('')}${l.next_follow_up_at?`<button role="menuitem" data-act="rmFu" data-id="${id}" data-v="0">Clear follow-up</button>`:''}</div>
    <div class="rm-sec">Priority</div><div class="rm-row">${[['hot','Hot'],['warm','Warm'],['cold','Cold'],['','None']].map(([v,lb])=>`<button role="menuitem" class="${(l.priority||'')===v?'on':''}" data-act="rmPrio" data-id="${id}" data-v="${v}">${lb}</button>`).join('')}</div>`;
@@ -720,7 +731,7 @@ V.leads={mount(){const f=S.lf;
    <button class="btn sm ghost more-btn" data-act="moreF" aria-expanded="${!!S.moreF}">${S.moreF?'Fewer filters':'More filters'}${!S.moreF&&['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length?` (${['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length} on)`:''}</button>
    ${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div>${splitOn()?`<div class="lsplit"><div id="vb" class="lsplit-list">${loadingHTML}</div><div class="lsplit-pane" id="leadPane">${paneEmpty()}</div></div>`:`<div id="vb">${loadingHTML}</div>`}`;
 },async load(){
-  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;await leadFind().catch(()=>{S.lqHit=null});if(rv!==S.rv||tok!==S.lqTok)return;S.ltP=ltabsCount(rv,tok);
+  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1,skip=S.ltSkip&&S.ltOf===JSON.stringify(ltBase());S.ltSkip=false;const from=S.page*S.PS;await leadFind().catch(()=>{S.lqHit=null});if(rv!==S.rv||tok!==S.lqTok)return;S.ltP=skip?null:ltabsCount(rv,tok);
   const so=S.lsort,sk=so.k==='came'?(S.hasEnq?'last_enquiry_at':'created_at'):so.k;
   let lq=leadQuery('*',{count:'exact'});lq=sk?lq.order(sk,{ascending:so.asc,nullsFirst:false}).order('updated_at',{ascending:false}):lq.order('updated_at',{ascending:false});
   let res;try{res=await R(lq.range(from,from+S.PS-1))}catch(e){
@@ -781,19 +792,20 @@ V.followups={mount(){
   const rv=S.rv;const agent=isMgr()?S.fuAgent:S.me.id;
   const b0=sod(now()),e=endToday(),tm=e+DAY,w=e+7*DAY;
   const R5=[['over','Overdue',null,now()],['today','Later today',now(),e],['tom','Tomorrow',e,tm],['week','Next 7 days',tm,w]];
-  const base=(cnt)=>{let q=sb.from('leads').select('*',cnt?{count:'exact'}:undefined).not('stage','in','(won,lost)').eq('dnd',false).not('next_follow_up_at','is',null);if(agent)q=q.eq('assigned_to',agent);if(S.fuCamp)q=q.eq('campaign_id',S.fuCamp);return q};
-  const rng=(q,a,b)=>{if(a!=null)q=q.gte('next_follow_up_at',iso(a));return q.lt('next_follow_up_at',iso(b))};
+  const base=(cnt)=>{let q=sb.from('leads').select('*',cnt?{count:'exact'}:undefined).not('stage','in','(won,lost)').eq('dnd',false);if(agent)q=q.eq('assigned_to',agent);if(S.fuCamp)q=q.eq('campaign_id',S.fuCamp);return q};
+  // "May have paid" is always in the first tab, also when the next call is tomorrow because nobody answered
+  const rng=(q,a,b)=>a==null?q.or(`next_follow_up_at.lt.${iso(b)},pay_alert_at.not.is.null`):q.is('pay_alert_at',null).gte('next_follow_up_at',iso(a)).lt('next_follow_up_at',iso(b));
   const counts=await Promise.all(R5.map(([,,a,b])=>rng(base(true),a,b).limit(1).then(r=>r.count||0,()=>0)));
   if(rv!==S.rv)return;
   if(!S.fuTab)S.fuTab=counts[0]?'over':'today';
   const cur=R5.find(r=>r[0]===S.fuTab)||R5[0];const lim=S.fuLim||200;
-  const {data}=await R(rng(base(),cur[2],cur[3]).order('next_follow_up_at',{ascending:true}).limit(lim));
+  const {data}=await R(rng(base(),cur[2],cur[3]).order('pay_alert_at',{ascending:false,nullsFirst:false}).order('next_follow_up_at',{ascending:true}).limit(lim));
   if(rv!==S.rv)return;S.fuLeads=data;
   const tb=$('#fuTabs');if(tb)tb.innerHTML=R5.map(([id,l],k)=>`<button class="fu-tab ${id}${S.fuTab===id?' on':''}" role="tab" aria-selected="${S.fuTab===id}" data-act="fuTab" data-v="${id}"><span class="fu-tab-n num">${counts[k]}</span><span>${l}</span></button>`).join('');
   const vb=$('#vb');if(!vb)return;const total=counts[R5.indexOf(cur)];
   if(!data.length){vb.innerHTML=`<div class="empty"><div class="em-ic">${ic('clock')}</div><h3>${cur[0]==='over'?'No overdue follow-ups':'Nothing scheduled'}</h3><p>${cur[0]==='over'?'Every promised callback is on time.':'Follow-ups you set after a call show up here.'}</p></div>`;return}
   // overdue: grouped by how late; others: by day
-  const grp=l=>{const f=ts(l.next_follow_up_at);if(cur[0]==='over'){const d=Math.floor((b0-sod(f))/DAY);return d>=7?'More than a week late':d>=2?'2 to 7 days late':d===1?'Yesterday':'Earlier today'}
+  const grp=l=>{if(mayPaid(l))return 'May have paid: check first';const f=ts(l.next_follow_up_at);if(cur[0]==='over'){const d=Math.floor((b0-sod(f))/DAY);return d>=7?'More than a week late':d>=2?'2 to 7 days late':d===1?'Yesterday':'Earlier today'}
     return cur[0]==='week'?new Date(f).toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'short'}):cur[0]==='tom'?'Tomorrow':'Later today'};
   const more=total>data.length?`<div class="pager"><span class="small muted">Showing ${data.length} of ${total}</span><button class="btn sm" data-act="fuMore">Show more</button></div>`:'';
   // wide screens: one line per lead, the last call note fills the middle
@@ -812,7 +824,7 @@ async function fuNotes(ids){const out={};
 const fuLate=f=>{const m=Math.round((now()-f)/6e4);return m<60?m+' min late':m<1440?Math.round(m/60)+' h late':(Math.round(m/1440)===1?'1 day late':Math.round(m/1440)+' days late')};
 function fuHeadB(){return `<tr><th class="f-due">Due</th><th class="b-lead">Lead</th><th class="b-ph">Phone</th><th class="b-lang" title="Language, then the form answers: dates · fee">Lang · Form</th><th class="b-prog">Program</th><th>Stage</th><th class="f-last">Last call · note</th><th class="r b-calls" title="Calls made to or from this lead so far">Calls</th>${isMgr()?'<th class="b-who">Assigned</th>':''}<th class="r"><span class="sr-only">Actions</span></th></tr>`}
 /* One follow-up as a table row (wide screens) */
-function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at),late=f<now(),d=dispo(l.last_outcome),pn=camp(l.campaign_id)?.name;
+function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at||l.pay_alert_at),late=f<now(),d=dispo(l.last_outcome),pn=camp(l.campaign_id)?.name;
   const tm=new Date(f).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}),dt=new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
   const tags=[l.contact_only?'Contact list':'',...(l.tags||[])].filter(Boolean),tip=[l.name,fmtPh(l.phone),l.city,l.language,...tags].filter(Boolean).join(' · ');
   const oc=l.last_call_at?(d?.name||l.last_outcome||'Outcome not logged'):'';
@@ -821,8 +833,8 @@ function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at),late=f<now(),d=dispo(l
   const showNt=nn.length>3&&!(oc&&(norm(oc).includes(nn)||nn.includes(norm(oc))));
   const lcTip=[oc?oc+' · '+fmtDT(l.last_call_at):'Not called yet',`${l.call_count||0} call${l.call_count===1?'':'s'}`,ntx?`Note (${fmtDT(nt.started_at)}): ${ntx}`:''].filter(Boolean).join('\n');
   return `<tr class="click${late?' late':''}" data-act="lead" data-id="${l.id}">
-   <td class="f-due" title="Follow-up was due ${esc(fmtDT(f))}">${late?`<b class="f-late">${esc(fuLate(f))}</b><span class="f-when">${esc(sod(f)===sod(now())?tm:dt)}</span>`:`<b>${esc(tm)}</b>`}</td>
-   <td class="b-lead" title="${esc(tip)}"><div class="b-lc">${avatar(l.name)}<span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${l.dnd?'<span class="prio-chip hot dnd-chip">Do not contact</span>':''}</div></td>
+   <td class="f-due" title="Follow-up was due ${esc(fmtDT(f))}">${late?`<b class="f-late">${esc(fuLate(f))}</b><span class="f-when">${esc(sod(f)===sod(now())?tm:dt)}</span>`:`<b>${esc(tm)}</b>${tab==='over'&&sod(f)!==sod(now())?`<span class="f-when">${esc(dt)}</span>`:''}`}</td>
+   <td class="b-lead" title="${esc(tip)}"><div class="b-lc">${avatar(l.name)}<span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l,1)}${l.dnd?'<span class="prio-chip hot dnd-chip">Do not contact</span>':''}</div></td>
    <td class="b-ph">${esc(fmtPh(l.phone))}</td>
    <td class="b-lang">${l.language?esc(l.language):'<span class="muted">—</span>'}${scrDots(l)}</td>
    <td class="b-prog" title="${esc(pn||'')}"><div class="cut">${pn?esc(shortProg(pn)):'<span class="muted">—</span>'}</div></td>
@@ -832,13 +844,13 @@ function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at),late=f<now(),d=dispo(l
    ${isMgr()?`<td class="b-who" title="${esc(l.assigned_to?nameOf(l.assigned_to):'Unassigned')}"><div class="cut${l.assigned_to?' who-c':''}">${l.assigned_to?`${avatar(nameOf(l.assigned_to),'xs',l.assigned_to)}<span>${esc(nameOf(l.assigned_to))}</span>`:'<span class="muted">Unassigned</span>'}</div></td>`:''}
    <td class="r acts-td"><div class="row-acts"><button class="btn rm-btn" data-act="rowMenu" data-id="${l.id}" title="Reschedule, stage, priority" aria-label="Quick actions for ${esc(l.name)}" aria-haspopup="menu">⋮</button>${l.dnd?'':`<a class="btn call" href="tel:${esc(normPhone(l.phone))}" title="Call ${esc(l.name)}" aria-label="Call ${esc(l.name)}">${ic('phone')}</a><button class="btn wa" data-act="waOpen" data-id="${l.id}" title="WhatsApp" aria-label="WhatsApp ${esc(l.name)}">${ic('msg')}</button>`}</div></td></tr>`}
 /* One follow-up row: when, who, last call, and quick actions */
-function fuRow(l,tab){const f=ts(l.next_follow_up_at),d=dispo(l.last_outcome),late=f<now();
+function fuRow(l,tab){const f=ts(l.next_follow_up_at||l.pay_alert_at),d=dispo(l.last_outcome),late=f<now();
   const lateBy=late?fuLate(f):'';
   const c=camp(l.campaign_id);
   return `<div class="fu-row${late?' late':''}" data-act="lead" data-id="${l.id}">
    <div class="fu-when"><b>${esc(new Date(f).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))}</b><span>${late?esc(lateBy):esc(sod(f)===sod(now())?'Today':new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>${late&&sod(f)!==sod(now())?`<span class="fu-date">${esc(new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>`:''}</div>
    ${avatar(l.name)}
-   <div class="fu-main"><div class="lead-name"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l)}${stagePill(l.stage)}</div>
+   <div class="fu-main"><div class="lead-name"><span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l,1)}${stagePill(l.stage)}</div>
      <div class="fu-sub"><span class="lead-phone">${esc(l.phone)}</span>${c?`<span><span class="fu-dot">· </span>${esc(c.name)}</span>`:''}${l.language?`<span class="chip-lang">${esc(l.language)}</span>`:''}</div>
      <div class="fu-sub">${l.last_call_at?`<span class="oc ${d?d.connected?'ok':'no':'unk'}">${esc(d?.name||'Called')}</span><span class="muted">${esc(rel(l.last_call_at))} · ${l.call_count||0} call${l.call_count===1?'':'s'}</span>`:'<span class="muted">Not called yet</span>'}</div></div>
    ${isMgr()&&l.assigned_to?`<span class="fu-agent hide-sm">${avatar(nameOf(l.assigned_to),'xs',l.assigned_to)}<span>${esc(nameOf(l.assigned_to))}</span></span>`:''}
@@ -1736,9 +1748,9 @@ V.reports={mount(){const r=S.rep;
   if((S.repTab||'ov')==='recv')V.reports.recv();
   if((S.repTab||'ov')==='ads'&&isMgr())V.reports.ads();
 },recv(){loadRecv().catch(e=>{const b=$('#rRecv');if(b)b.innerHTML='<div class="card"><h2>Leads received</h2><p class="small muted">'+esc(e.message)+'</p></div>'})},
-ads(){loadAds().catch(e=>{const b=$('#rAds');if(b)b.innerHTML='<div class="card"><h2>Weekly ads counts</h2><p class="small muted">'+(/ads_week_counts|function/i.test(e.message)?'Run supabase/ads-followups.sql in Supabase to see this report.':esc(e.message))+'</p></div>'})}};
+ads(){loadAds().catch(e=>{const b=$('#rAds');if(b)b.innerHTML='<div class="card"><h2>Weekly ads counts</h2><p class="small muted">'+(/ads_week_counts|function/i.test(e.message)?'Run supabase/dnd-and-web-counts.sql in Supabase to see this report.':esc(e.message))+'</p></div>'})}};
 /* Weekly ads counts (asked for by the ads team, 25 Dec 2026): leads that came in during one Monday–Sunday week, per Meta
-   form and per WhatsApp program, and where they stand now. Counts only, so they can be passed on (supabase/ads-followups.sql). */
+   form and per WhatsApp program, and where they stand now. Counts only, so they can be passed on (supabase/dnd-and-web-counts.sql). */
 const wkStart=t=>{const d=sod(t);return d-((new Date(d).getDay()+6)%7)*DAY};
 const adsWk=()=>S.adsWk??wkStart(now())-7*DAY;
 const wkLabel=a=>{const A=new Date(a),B=new Date(a+6*DAY),m=x=>x.toLocaleDateString('en-IN',{month:'short'});return `Mon ${A.getDate()} ${m(A)} – Sun ${B.getDate()} ${m(B)} ${B.getFullYear()}`};
@@ -2121,7 +2133,10 @@ const progMissing=o=>{const d=dispo(o.outcome);if(!o.askProg||!d?.connected||d.s
 async function saveProg(leadId,o){if(o.camp&&o.camp!=='_unsure')await rpc('set_lead_program',{p_lead:leadId,p_campaign:o.camp})}
 
 // A number that came in more than once: "3× enquired" chip in the lists, and the Enquiry and call history card on the lead page.
-const enqChip=l=>l&&l.enquiry_count>0?`<span class="prio-chip enq" title="This number enquired ${l.enquiry_count+1} times">${l.enquiry_count+1}×<span class="enq-w"> enquired</span></span>`:'';
+// may have paid and nobody has checked it yet (supabase/payment-alert.sql)
+const mayPaid=l=>!!(l&&l.pay_alert_at&&isOpen(l)&&!l.dnd);
+const payChip=l=>mayPaid(l)?`<span class="prio-chip pay" title="${esc('May have paid ('+fmtDT(l.pay_alert_at)+'). Check it first.')}">Paid?</span>`:'';
+const enqChip=(l,noPay)=>(noPay?'':payChip(l))+(l&&l.enquiry_count>0?`<span class="prio-chip enq" title="This number enquired ${l.enquiry_count+1} times">${l.enquiry_count+1}×<span class="enq-w"> enquired</span></span>`:'');
 // Complete history on the lead page: every enquiry, call (with follow-up kept or not), WhatsApp message, stage change,
 // transfer and note in one timeline, newest first, with filters and an Excel download.
 function histEvents(l,{enq,calls,acts,wa,ai}){
@@ -2202,7 +2217,7 @@ async function loadDrawer(){
   $('#dwHead').innerHTML=`<div class="dw-title"><h1>${esc(l.name||'Unnamed')}</h1>${prog?`<span class="dw-prog">· ${esc(prog.name)}</span>`:''}</div>
     <div class="dw-tags">${l.priority?tg('● '+esc(l.priority[0].toUpperCase()+l.priority.slice(1)),'tg-'+esc(l.priority)):''}${srcLabel(l)?tg(esc(titleCase(srcLabel(l)))):''}${l.language?tg(esc(l.language)):''}${(l.city||l.state)?tg(esc([l.city,l.state&&l.state!==l.city?l.state:''].filter(Boolean).join(', '))):''}${scrChips(l)}${(l.tags||[]).map(x=>tg(esc(x))).join('')}${l.dnd?tg('Do not contact','tg-hot'):''}${l.contact_only?tg('Contact list'):''}</div>
     <div class="sa-row"><div class="stage-arrows" role="group" aria-label="Stage">${order.map((x,i)=>`<button type="button" class="sa ${lost?'next':i<ci?'done':i===ci?'cur':'next'}" data-act="dwStage" data-v="${esc(x.id)}" aria-pressed="${!lost&&i===ci}" title="${i===ci&&!lost?'Current stage':'Move to '+esc(x.name)}">${esc(x.name)}</button>`).join('')}</div><button type="button" class="sa-lost${lost?' on':''}" data-act="dwStage" data-v="lost" title="${lost?'This lead is lost':'Mark this lead lost'}">${lost?'Lost':'Mark lost'}</button></div>
-    ${lost&&l.lost_reason?`<div class="small muted" style="margin-top:6px">Lost: ${esc(l.lost_reason)}</div>`:''}`;
+    ${lost&&l.lost_reason?`<div class="small muted" style="margin-top:6px">Lost: ${esc(l.lost_reason)}</div>`:''}${payStrip(l,'lead')}`;
   const enq=l.last_enquiry_at||l.created_at,days=Math.max(0,Math.floor((now()-ts(enq))/DAY));
   const fuAt=l.next_follow_up_at?ts(l.next_follow_up_at):0,fuLate=fuAt&&fuAt<now()&&!['won','lost'].includes(l.stage);
   const pf=(k,v)=>`<div class="pf"><span class="l">${k}</span><span class="v">${v}</span></div>`;
@@ -2598,10 +2613,9 @@ function renderNav(){
   $('#sideNav').innerHTML=`<div class="nav-group">Daily work</div>${NAV.filter(n=>DAILY.includes(n[0])).map(n=>btn(n)).join('')}<div class="nav-group">Manage</div>${fanItems().map(n=>btn(n,1)).join('')}<button class="nav-btn nav-more" data-act="fanTog" aria-label="More pages" aria-haspopup="menu" aria-expanded="false">${ic('more')}<span>More</span></button>`;
   $('#tabNav').innerHTML=TABS.map(v=>{const[,l,i]=NAV.find(n=>n[0]===v);return `<button data-act="nav" data-v="${v}"${cur(v)}>${ic(i)}<span>${v==='dialer'?'Call':v==='followups'?'Follow-ups':l}</span>${badge(v)}</button>`}).join('')+`<button data-act="moreNav"${TABS.includes(S.view)?'':' aria-current="page"'}>${ic('more')}<span>More</span>${S.tcUnread?`<span class="badge" style="background:var(--s2)">${S.tcUnread>99?'99+':S.tcUnread}</span>`:''}</button>`;
   $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm',S.me.id)}<span>${esc(S.me.name||'')}</span>`:'';if(S.me){$('#meName').dataset.act='memberEdit';$('#meName').dataset.id=S.me.id}$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);$('#meName').title=S.me?`${S.me.name||''} · ${$('#meRole').textContent} · your photo and details`:'';document.documentElement.dataset.view=S.view;lookCompany();
-  {const tb=$('#tintBtn');if(tb){tb.hidden=!isAdmin()||lookGet()!=='soft';tb.innerHTML=`<i class="tint-dot" style="background:${TINT_SW[tintGet()]}"></i><span>Colour: ${TINTS[tintGet()]}</span>`;tb.title='Choose the colour for everyone'}}
-  {const lb=$('#lookBtn');if(lb){lb.hidden=!isAdmin();lb.innerHTML=`${ic('image')}<span>Look: ${LOOKS[lookGet()]}</span>`;lb.title=`Switch everyone to the ${LOOKS[lookGet()==='ws'?'soft':'ws']} look`}}
+  {const lb=$('#lookBtn');if(lb){lb.hidden=!isAdmin();lb.innerHTML=`${ic('image')}<span>Look: ${lookNow()[2]}</span>`;lb.title='Choose the look and colour for everyone'}}
 }
-let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();if(v.load)v.load().catch(fail)}
+let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();liveDue.page=liveDue.tabs=S.ltSkip=false;liveRead.page=liveRead.tabs=now();if(v.load)v.load().catch(fail)}
 function go(v,o={}){if(v!=='leads'&&S.openLead&&!$('#dw')?.innerHTML){tStop('dw');S.openLead=null;S.lead=null}if(v!=='settings'){S.sd=null;S.sdirty=false}if(v!=='leads')S.sel.clear();S.view=v;render();window.scrollTo(0,0);
   // each page is a step in the browser history, so the phone's Back button goes to the previous page instead of leaving
   if(!o.back)try{const h=v==='home'?'':'#'+v,st=history.state||{},url=h||location.pathname+location.search;if(location.hash!==h&&!st.md&&!st.dw)history.pushState({v},'',url);else history.replaceState({v},'',url)}catch(e){}}
@@ -2617,33 +2631,53 @@ window.addEventListener('popstate',e=>{if(!S.me)return;const st=e.state||{};
   if(S.view==='settings'&&S.sdirty&&S.sdSave!==JSON.stringify(S.sd)&&!confirm('Leave Settings without saving your changes?')){try{history.pushState({v:'settings'},'','#settings')}catch(_){}return}
   go(v,{back:true})});
 let liveT;
-document.addEventListener('focusout',e=>{if(S.dwStale&&e.target.closest&&e.target.closest('#dwInfo')){S.dwStale=false;setTimeout(()=>{const ae=document.activeElement;if(S.openLead&&!(ae&&ae.closest&&ae.closest('#dwInfo')&&ae.matches('input:not([type=checkbox]),textarea')))loadDrawer().catch(()=>{})},400)}});
-/* Something changed in the database (a lead, call or message). While WhatsApp messages go out, hundreds of changes come in a row, so an open
-   page reloads 1.5 seconds after the first change and then, while changes keep coming, only every 8 seconds (later if a reload is slow), never
-   while one is still running. A page in a background tab waits until it is opened again. An open lead or chat reloads only when that person's own
-   data changed (S.dwDue, S.wa.due); the chat on the screen always updates at once. */
-let liveBusy=false,liveMore=false,liveSoon=false,liveNext=0,liveLast=0,avAt=0;
+document.addEventListener('focusout',e=>{if(S.dwStale&&e.target.closest&&e.target.closest('#dwInfo')){S.dwStale=false;setTimeout(()=>{const ae=document.activeElement;if(S.openLead&&!(ae&&ae.closest&&ae.closest('#dwInfo')&&ae.matches('input:not([type=checkbox]),textarea,select')))loadDrawer().catch(()=>{})},400)}});
+/* Something changed in the database (a lead, call or message). While WhatsApp messages go out, hundreds of changes come in a row, and a page that
+   is open all day must not read everything again each time. So a change only refreshes what it concerns: the WhatsApp badge (a customer wrote, or
+   a chat was read), the Follow-ups badge (leads and calls) and the open page if it shows such data. What was changed on this page, and a call
+   made with one's own phone, shows after 1.5 seconds; changes by others as often as LIVE_GAP says: lists every 20 seconds, chats every 8, pages with totals once a minute (later if a
+   reload is slow). Never while a reload is still running. A page in a background tab waits until it is opened again. An open lead or chat reloads
+   only when that person's own data changed (S.dwDue, S.wa.due); the chat on the screen always updates at once. */
+const LIVE_GAP={wa:8e3,ai:8e3,leads:20e3,followups:20e3,pipeline:20e3},LIVE_PART={wa:8e3,fu:20e3,tabs:60e3};
+const liveGap=k=>LIVE_PART[k]||LIVE_GAP[S.view]||60e3;
+const liveDue={},liveRead={};   // what waits for its turn, and when each was read last. wa, fu: the two badges; page; tabs: the counts on the tabs of the Leads page
+let liveBusy=false,liveMore=false,liveSoon=false,liveNext=0,liveLast=0,liveAt=0,avAt=0,ownAt=0;
+const liveWait=()=>Math.min(S.openLead&&S.dwDue&&!listening()?0:Infinity,...Object.keys(liveDue).filter(k=>liveDue[k]).map(k=>(liveRead[k]||0)+liveGap(k)-now()));
 function onLive(p){
-  const id=p&&((p.table==='leads'?p.new?.id||p.old?.id:p.new?.lead_id||p.old?.lead_id)||'?');   // whose change it is; '?' = not told (a deleted call)
-  if(id&&(id==='?'||id===S.openLead))S.dwDue=true;if(id&&(id==='?'||id===S.wa.lead))S.wa.due=true;
-  const chat=!!id&&S.view==='wa'&&p.table==='wa_messages'&&id===S.wa.lead;
-  if(document.hidden||liveBusy){liveMore=true;liveSoon=liveSoon||chat;return}
-  if(liveT&&(!chat||liveSoon))return;   // already on its way
-  clearTimeout(liveT);liveSoon=liveSoon||chat;
-  liveT=setTimeout(liveLoad,liveSoon?1500:Math.min(30e3,Math.max(1500,liveNext-now())));
+  let soon=false;
+  if(p){const msg=p.table==='wa_messages',id=(p.table==='leads'?p.new?.id||p.old?.id:p.new?.lead_id||p.old?.lead_id)||'?';   // whose change it is; '?' = not told (a deleted call)
+    if(id==='?'||id===S.openLead)S.dwDue=true;if(id==='?'||id===S.wa.lead)S.wa.due=true;
+    if(!msg)liveDue.fu=true;else if(p.new?.direction!=='out')liveDue.wa=true;
+    if(V[S.view]?.live!==false&&(!msg||S.view==='wa')){liveDue.page=true;if(S.view==='leads')liveDue.tabs=true}
+    soon=now()-ownAt<6e3||(p.table==='calls'&&p.new?.agent_id===S.me.id)||(msg&&S.view==='wa'&&id===S.wa.lead)}
+  const w=liveWait();if(w===Infinity&&!liveMore)return;   // it concerns nothing on this page
+  liveSoon=liveSoon||soon;if(document.hidden||liveBusy){liveMore=true;return}
+  const at=now()+Math.max(1500,liveSoon?(liveRead.page||0)+3e3-now():Math.max(w,Math.min(30e3,liveNext-now())));
+  if(liveT&&liveAt<=at)return;   // already on its way
+  clearTimeout(liveT);liveAt=at;liveT=setTimeout(liveLoad,at-now());
 }
 async function liveLoad(){
   liveT=0;if(document.hidden){liveMore=true;return}
-  liveBusy=true;liveMore=liveSoon=false;const t0=now(),v=V[S.view],jobs=[updateBadge(),waBadge()];
+  const t0=now(),soon=liveSoon,v=V[S.view],jobs=[],turn=k=>{if(!liveDue[k]||(!soon&&t0-(liveRead[k]||0)<liveGap(k)))return false;liveDue[k]=false;liveRead[k]=t0;return true};
+  liveBusy=true;liveMore=liveSoon=false;
+  {const fu=turn('fu'),wa=turn('wa');if(fu)jobs.push(updateBadge());if(wa||(fu&&!isMgr()))jobs.push(waBadge())}   // a lead that is handed on takes its unread chat along
   if(v&&v.live!==false&&v.load&&!$('#md').innerHTML){
-    if(S.view==='wa'&&S.wa.lead&&!S.wa.due&&now()-(S.wa.at||0)<60e3&&$('#waMsgs'))S.wa.skipThread=true;   // only the list changed
-    jobs.push((async()=>{await v.load();await S.ltP})())}
-  if(S.openLead&&S.dwDue&&!listening()){const ae=document.activeElement;if(ae&&ae.matches&&ae.matches('#dwInfo input:not([type=checkbox]),#dwInfo textarea'))S.dwStale=true;else jobs.push((async()=>loadDrawer())())}
+    if(turn('page')){
+      if(S.view==='wa'&&S.wa.lead&&!S.wa.due&&now()-(S.wa.at||0)<60e3&&$('#waMsgs'))S.wa.skipThread=true;   // only the list changed
+      S.ltSkip=S.view==='leads'&&!turn('tabs');
+      jobs.push((async()=>{const rv=S.rv;try{await v.load();await S.ltP}catch(e){if(rv===S.rv)liveDue.page=true;throw e}})())}   // could not be read: tried again
+    else if(S.view==='leads'&&turn('tabs'))jobs.push(ltabsCount(S.rv,S.lqTok))}
+  if(S.openLead&&S.dwDue&&!listening()){const ae=document.activeElement;if(ae&&ae.matches&&ae.matches('#dwInfo input:not([type=checkbox]),#dwInfo textarea,#dwInfo select'))S.dwStale=true;else jobs.push((async()=>loadDrawer())())}
   await Promise.race([Promise.allSettled(jobs),new Promise(r=>setTimeout(r,45e3))]);   // a request that never answers must not stop the refresh
   liveBusy=false;liveNext=now()+Math.max(t0-liveLast<20e3?8e3:1500,Math.min(now()-t0,6e3)*5);liveLast=t0;
-  if(liveMore)onLive();
+  if(liveMore||liveWait()<Infinity)onLive();
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden)return;const due=liveT||liveMore;clearTimeout(liveT);liveT=0;liveNext=0;if(due)onLive()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;const w=liveT||liveMore;clearTimeout(liveT);liveT=0;liveNext=0;for(const k in liveRead)liveRead[k]=0;if(w)onLive()});
+/* What this page writes itself (not the questions that are sent like a change, nor the marks it sets on its own) */
+const ASKS=/\/rpc\/(dashboard_stats|lead_summary|today_progress|campaign_stats|ads_week_counts|speed_to_lead|automation_overview|wa_unread_count|wa_conversations|wa_lead_pause|wa_mark_read|wa_sequence_report|team_inbox|team_unread|team_mark_read|lead_search|lead_lookup|existing_phone_keys|lost_reasons|newspaper_names|login_email|request_access|training_cal_apply|training_cal_status|openai_capi_status|meta_capi_status|batch_announce_preview|batch_announce_status|batch_interakt_list|contact_batch_preview|contact_batch_waiting)$|\/functions\/v1\/recordings/;
+function dbFetch(u,o){const url=String(u?.url||u).split('?')[0],r=fetch(u,o);
+  if(!/^(GET|HEAD)$/i.test(o?.method||'GET')&&/\/(rest|functions)\/v1\//.test(url)&&!ASKS.test(url)){ownAt=now();r.then(()=>{ownAt=now()},()=>{})}
+  return r}
 // A call recording that is playing in an open lead (or was paused less than a minute ago) is not cut off by a refresh
 const listening=()=>$$('#dwTl audio').some(a=>!a.ended&&(!a.paused||(a.currentTime>0&&now()-avAt<60e3)));
 document.addEventListener('timeupdate',()=>{avAt=now()},true);
@@ -2763,7 +2797,7 @@ document.addEventListener('click',async e=>{
     case'tcUnfile':{if(S.tc.file?.prev)URL.revokeObjectURL(S.tc.file.prev);S.tc.file=null;tcShareBar();break}
     case'fltTog':{S.fltOpen=!S.fltOpen;const tb=t.closest('.toolbar');tb.classList.toggle('open',S.fltOpen);t.setAttribute('aria-expanded',String(S.fltOpen));break}
     case'setTab':{S.setTab=v;const b=$('.set-body');if(b)b.dataset.cur=v;$$('.set-tabs button').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.v===v)));window.scrollTo(0,0);break}
-    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&navOk(k)).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}${isAdmin()&&lookGet()==='soft'?`<button class="li btn" style="justify-content:flex-start" data-act="tintPick"><i class="tint-dot" style="background:${TINT_SW[tintGet()]}"></i>Colour: ${TINTS[tintGet()]}</button>`:''}${isAdmin()?`<button class="li btn" style="justify-content:flex-start" data-act="lookTog">${ic('image')}Look: ${LOOKS[lookGet()]} (tap to switch everyone to ${LOOKS[lookGet()==='ws'?'soft':'ws']})</button>`:''}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
+    case'moreNav':modal(`<h2>More</h2><div class="list" style="margin-top:12px">${NAV.filter(([k])=>!TABS.includes(k)&&navOk(k)).map(([k,l,i])=>`<button class="li btn" style="justify-content:flex-start" data-act="nav" data-v="${k}">${ic(i)}${l}</button>`).join('')}${isAdmin()?`<button class="li btn" style="justify-content:flex-start" data-act="lookPick">${ic('image')}Look: ${lookNow()[2]}</button>`:''}<button class="li btn" style="justify-content:flex-start" data-act="logout">Sign out</button></div>`);break;
     case'authMode':S.authMode=v;showAuth();break;
     case'authForgot':{const email=($('#aEmail')?.value||'').trim(),m=$('#aMsg');if(!email){m.className='small prio-hot';m.textContent='Type your email above, then press Forgot password.';break}
       m.className='small muted';m.textContent='Please wait…';const {error}=await sb.auth.resetPasswordForEmail(await loginMail(email),{redirectTo:location.origin+location.pathname});
@@ -2773,13 +2807,10 @@ document.addEventListener('click',async e=>{
       document.querySelectorAll('[data-act="nlF"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===f)));box.style.opacity='.5';
       try{const {data,error}=await nlQuery(c.agent,c.dcol,f);if(error)throw error;if(S.nlF!==f)break;box.innerHTML=nlCards(data||[],c.dcol,f==='all'?'':'No leads here yet.')}catch(err){toast('Could not load these leads: '+err.message)}
       box.style.opacity='';break}
-    case'tintPick':{if(!isAdmin())break;const cur=tintGet();modal(`<h2>Colour</h2><p class="small muted">The colour of the Soft look. It changes for everyone in the team.</p><div class="tint-grid">${Object.entries(TINTS).map(([k,l])=>`<button class="tint-opt${k===cur?' on':''}" data-act="tintSet" data-v="${k}" aria-pressed="${k===cur}"><span class="tint-sw t-${k}"><i style="background:${TINT_SW[k]}"></i></span><b>${l}</b>${k===cur?'<span class="small muted">In use</span>':''}</button>`).join('')}</div>`);break}
-    case'tintSet':{if(!isAdmin())break;const nx=TINTS[t.dataset.v]?t.dataset.v:'blue';t.disabled=true;
-      try{const {data:cur}=await R(sb.from('settings').select('data').eq('id',1).single());const d=cur.data||{};d.tint=nx;await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.cfg.tint=nx}catch(err){t.disabled=false;toast('Could not change the colour: '+err.message);break}
-      tintSave(nx);tintApply(nx);closeModal();render();toast(`${TINTS[nx]} for everyone`);break}
-    case'lookTog':{if(!isAdmin())break;const nx=lookGet()==='ws'?'soft':'ws';t.disabled=true;
-      try{const {data:cur}=await R(sb.from('settings').select('data').eq('id',1).single());const d=cur.data||{};d.look=nx;await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.cfg.look=nx}catch(err){t.disabled=false;toast('Could not change the look: '+err.message);break}
-      lookSave(nx);lookApply(nx);closeModal();render();toast(`${LOOKS[nx]} look for everyone`);break}
+    case'lookPick':{if(!isAdmin())break;const cur=lookNow();modal(`<h2>Look and colour</h2><p class="small muted">It changes for everyone in the team. Pages, buttons and data stay the same.</p><div class="tint-grid">${LOOK_SETS.map(x=>{const [l,t,n,d]=x,on=x===cur;return `<button class="tint-opt${on?' on':''}" data-act="lookSet" data-look="${l}" data-tint="${t}" aria-pressed="${on}"><span class="tint-sw t-${t||l}"><i style="background:${t?TINT_SW[t]:'#cdf265'}"></i></span><b>${n}</b><span class="small muted">${on?'In use':d}</span></button>`}).join('')}</div>`);break}
+    case'lookSet':{if(!isAdmin())break;const x=LOOK_SETS.find(([l,c])=>l===t.dataset.look&&c===t.dataset.tint);if(!x||x===lookNow()){closeModal();break}const [nx,tn,name]=x;t.disabled=true;
+      try{const {data:cur}=await R(sb.from('settings').select('data').eq('id',1).single());const d=cur.data||{};d.look=nx;if(tn)d.tint=tn;await R(sb.from('settings').update({data:d,updated_at:iso(now())}).eq('id',1));S.cfg.look=nx;if(tn)S.cfg.tint=tn}catch(err){t.disabled=false;toast('Could not change the look: '+err.message);break}
+      lookSave(nx);if(tn)tintSave(tn);lookApply(nx);tintApply(tintGet());closeModal();render();toast(`${name} for everyone`);break}
     case'logout':closeModal();closeDrawer();await sb.auth.signOut();S.me=null;showAuth();break;
     case'range':S.range=v;render();break;
     case'lrBy':S.lr.by=v;if(S.lr.data)lrShow(S.lr.data);break;
@@ -2871,7 +2902,7 @@ document.addEventListener('click',async e=>{
     case'leadTransferGo':{const to=$('#trTo').value,note=$('#trNote').value.trim(),m=$('#trMsg');if(!to){m.textContent='Choose a colleague.';break}if(note.length<2){m.textContent='Add a short reason, e.g. "Telugu lead".';break}
       t.disabled=true;const {error}=await sb.rpc('transfer_lead',{p_lead:S.openLead,p_to:to,p_note:note});t.disabled=false;
       if(error){m.textContent=/transfer_lead|function/i.test(error.message)?'Ask your admin to run supabase/transfer.sql first.':error.message;break}
-      closeModal();toast('Transferred to '+nameOf(to));if(isMgr())loadDrawer().catch(fail);else{closeDrawer();const v2=V[S.view];if(v2.load)v2.load()}break}
+      closeModal();toast('Transferred to '+nameOf(to));if(isMgr())loadDrawer().catch(fail);else{closeDrawer();const v2=V[S.view];if(v2.load)v2.load();waBadge();updateBadge()}break}
     case'markPersonal':arm(t,async()=>{const lid=S.openLead;const {error}=await sb.rpc('mark_personal',{p_lead:lid});
       if(error){toast(/mark_personal|function/i.test(error.message)?'Ask your admin to run supabase/personal-calls.sql first':error.message);return}
       closeDrawer();toast('Removed. Calls with this number from your phone will not be logged again.');const v2=V[S.view];if(v2.load)v2.load()},'Click again: delete this lead');break;
@@ -2899,7 +2930,9 @@ case'campQr':qrModal(id).catch(fail);break;case'qrUse':qrUse(id,t);break;case'qr
     case'fuMore':S.fuLim=(S.fuLim||200)+200;V.followups.load().catch(fail);break;
     case'rmStage':{$('#rowMenu')?.remove();const l=rmLead(id);if(!l)break;const r=await changeStage(l,v);if(r===false)break;if(!r?.kept)toast(`${l.name||'Lead'} moved to ${stage(v)?.name||v}`);rmReload();break}
     case'rmFu':{$('#rowMenu')?.remove();const l=rmLead(id);if(!l)break;const tt=+v;
-      await R(sb.from('leads').update({next_follow_up_at:tt?iso(tt):null}).eq('id',id));await addActivity(id,'note',tt?'Follow-up set for '+fmtDT(tt):'Follow-up cleared');toast(tt?'Follow-up '+fmtDT(tt):'Follow-up cleared');rmReload();break}
+      await R(sb.from('leads').update({next_follow_up_at:tt?iso(tt):null,...(mayPaid(l)&&(!tt||tt>endToday())?{pay_alert_at:null}:{})}).eq('id',id));await addActivity(id,'note',tt?'Follow-up set for '+fmtDT(tt):'Follow-up cleared');toast(tt?'Follow-up '+fmtDT(tt):'Follow-up cleared');rmReload();break}
+    case'payYes':{$('#rowMenu')?.remove();const {data:l}=await R(sb.from('leads').select('*').eq('id',id).maybeSingle());if(!l){toast('This lead is not available to you.');break}const r=await changeStage(l,'won');if(r===false)break;toast(`${l.name||'Lead'} is Converted`);await payReload(id);break}
+    case'payNo':{const l=payLead(id);$('#rowMenu')?.remove();await R(sb.from('leads').update({pay_alert_at:null}).eq('id',id));await addActivity(id,'note','Checked: not a payment');if(l)l.pay_alert_at=null;toast('Taken off the top of Follow-ups');await payReload(id);break}
     case'rmPrio':{$('#rowMenu')?.remove();await R(sb.from('leads').update({priority:v}).eq('id',id));toast(v?'Marked '+v[0].toUpperCase()+v.slice(1):'Priority cleared');rmReload();break}
     case'lfClear':S.lf={...S.lf,q:'',stage:'',camp:'',agent:'',source:'',prio:'',scr:'',lang:'',fu:'',from:'',to:''};S.page=0;S.sel.clear();render();break;
     case'campLeads':S.lf={q:'',stage:'',camp:id,agent:'',source:'',prio:'',scr:'',fu:''};S.page=0;go('leads');break;
@@ -2913,9 +2946,9 @@ case'campQr':qrModal(id).catch(fail);break;case'qrUse':qrUse(id,t);break;case'qr
     case'approve':{await R(sb.from('profiles').update({active:true,role:$('#ap-'+id).value}).eq('id',id));toast('Approved');render();break}
     case'distribute':distributeModal();break;
     case'dsRun':{const ids=$$('.dsA:checked').map(x=>x.value);if(!ids.length)return toast('Pick at least one person');t.disabled=true;const n=await rpc('distribute_leads',{p_which:$('#dsWhich').value,p_campaign:$('#dsCamp').value||null,p_agents:ids});closeModal();toast(`${n} leads shared out`);render();break}
-    case'fuDial':{const agent=isMgr()?S.fuAgent:S.me.id;let q=sb.from('leads').select('id').not('stage','in','(won,lost)').eq('dnd',false).lt('next_follow_up_at',iso(endToday())).order('next_follow_up_at').limit(500);if(agent)q=q.eq('assigned_to',agent);if(S.fuCamp)q=q.eq('campaign_id',S.fuCamp);const {data}=await R(q);startDialer(data.map(x=>x.id));break}
+    case'fuDial':{const agent=isMgr()?S.fuAgent:S.me.id;let q=sb.from('leads').select('id').not('stage','in','(won,lost)').eq('dnd',false).lt('next_follow_up_at',iso(endToday())).order('pay_alert_at',{ascending:false,nullsFirst:false}).order('next_follow_up_at').limit(500);if(agent)q=q.eq('assigned_to',agent);if(S.fuCamp)q=q.eq('campaign_id',S.fuCamp);const {data}=await R(q);startDialer(data.map(x=>x.id));break}
     case'dsQ':S.dialSetup.queue=v;render();break;
-    case'dStart':{t.disabled=true;const d=S.dialSetup;let q=queueQuery('id');q=d.order==='new'?q.order('created_at',{ascending:false}):d.order==='hot'?(d.queue==='fresh'?q.order('priority_rank').order('created_at',{ascending:false}):q.order('priority_rank').order('next_follow_up_at',{nullsFirst:false})):d.queue==='due'?q.order('next_follow_up_at'):q.order('created_at');const {data}=await R(q.limit(500));startDialer(data.map(x=>x.id));break}
+    case'dStart':{t.disabled=true;const d=S.dialSetup;let q=queueQuery('id');q=d.order==='new'?q.order('created_at',{ascending:false}):d.order==='hot'?(d.queue==='fresh'?q.order('priority_rank').order('created_at',{ascending:false}):q.order('priority_rank').order('next_follow_up_at',{nullsFirst:false})):d.queue==='due'?q.order('pay_alert_at',{ascending:false,nullsFirst:false}).order('next_follow_up_at'):q.order('created_at');const {data}=await R(q.limit(500));startDialer(data.map(x=>x.id));break}
     case'dSkip':tStop('dc');S.dialer.skipped++;S.dialer.i++;S.pick.dc=null;render();break;
     case'dEnd':tStop('dc');S.dialer=null;render();break;
     case'saveSet':{S.sdSave=JSON.stringify(S.sd);try{const ch=new Set(Object.keys(S.sd).filter(k=>JSON.stringify(S.sd[k])!==JSON.stringify(S.sd0?.[k]))),d=clone(S.sd);delete d.languagesText;delete d.sourcesText;delete d.lostReasonsText;
@@ -3025,11 +3058,18 @@ function waErrHTML(err){const e=String(err||'');let why='The provider did not ac
   else if(/something went wrong|answered 5\d\d|503|upstream/i.test(e))why='WhatsApp or the provider had a problem at that moment. Send it again.';
   return `<div class="wa-err"><b>Not delivered</b><span>${esc(why)}</span><details><summary>Details</summary>${esc(e)}</details></div>`}
 // A message's text, or for a picture / video sent as a file ("📎 name, caption, link") the picture itself
-function waBodyHTML(m){const b=String(m.body||''),url=(m.media_type==='image'||m.media_type==='video')?(b.match(/https:\/\/\S+/g)||[]).pop():'';
-  if(!url)return `<span class="bub-t">${esc(b)||'<i>(empty)</i>'}</span>`;
-  const cap=b.split('\n').filter(x=>!x.startsWith('📎')&&x.trim()!==url).join('\n').trim(),name=(b.match(/^📎 (.+)$/m)||[])[1]||'';
-  return (m.media_type==='image'?`<a href="${esc(url)}" target="_blank" rel="noopener" title="Open full size"><img class="bub-img" src="${esc(url)}" alt="${esc(name||'Picture')}" loading="lazy"></a>`
-    :`<video class="bub-img" src="${esc(url)}" controls preload="metadata"></video>`)+(cap?`<span class="bub-t">${esc(cap)}</span>`:'')}
+// (a photo or file from a customer has its link in media_url, supabase/payment-alert.sql; before 29 Dec 2026 only the word "None" was saved)
+const MEDIA={image:'📷 Photo',video:'🎬 Video',document:'📄 File',audio:'🎤 Voice message',sticker:'Sticker',media:'📎 File'};
+const mediaTxt=b=>{const t=String(b||'').trim(),k=(t.match(/^\[([a-z]+)\]$/)||[])[1];return t==='None'?'📎 Photo or file':k&&MEDIA[k]||t};
+function waBodyHTML(m){let b=String(m.body||'');const k=m.media_type,own=/^https:\/\/\S+$/.test(m.media_url||'')?m.media_url:'';
+  if(k&&(b.trim()==='None'||/^\[[a-z]+\]$/.test(b.trim())))b='';
+  const url=own||((k==='image'||k==='video')?(b.match(/https:\/\/\S+/g)||[]).pop():'');
+  if(!url)return k&&!b?`<span class="bub-t"><i>${MEDIA[k]||MEDIA.media}</i></span>${m.direction==='in'?`<span class="bub-na">${waChan(S.wa.accounts.find(a=>a.id===m.account_id))==='own'?'Open it in WhatsApp on that phone':'Open it in Interakt'}</span>`:''}`:`<span class="bub-t">${esc(b)||'<i>(empty)</i>'}</span>`;
+  const cap=own?b.trim():b.split('\n').filter(x=>!x.startsWith('📎')&&x.trim()!==url).join('\n').trim(),name=(b.match(/^📎 (.+)$/m)||[])[1]||'',u=esc(url);
+  return (k==='image'||k==='sticker'?`<a href="${u}" target="_blank" rel="noopener" title="Open full size"><img class="bub-img" src="${u}" alt="${esc(name||'Picture')}" loading="lazy"></a>`
+    :k==='video'?`<video class="bub-img" src="${u}" controls preload="metadata"></video>`
+    :k==='audio'?`<audio class="bub-aud" src="${u}" controls preload="none"></audio>`
+    :`<a class="bub-file" href="${u}" target="_blank" rel="noopener">${ic('file')}<span>Open the file</span></a>`)+(cap?`<span class="bub-t">${esc(cap)}</span>`:'')}
 function tick(s){return s==='read'?'<span title="Read" style="color:var(--accent)">✓✓</span>':s==='delivered'?'<span title="Delivered">✓✓</span>':s==='failed'?'<span title="Not sent" class="prio-hot">!</span>':s==='queued'?'<span title="Sending">…</span>':'<span title="Sent">✓</span>'}
 function fmtWhen(t){t=ts(t);if(!t)return'';return sod(t)===sod(now())?new Date(t).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):fmtD(t)}
 
@@ -3051,7 +3091,7 @@ V.wa={mount(){
   box.innerHTML=convs.length?convs.map(c=>{const who=c.last_dir==='out'?(c.last_sender===S.me.id?'You':c.last_sender?nameOf(c.last_sender).split(' ')[0]:'Auto'):'';
     return `<button class="wa-conv ${S.wa.lead===c.lead_id?'on':''}${c.unread?' unread':''}" data-act="waOpen" data-id="${c.lead_id}">${avatar(c.lead_name||c.phone)}
     <span class="grow"><span class="wa-l1"><b class="wa-name">${esc(c.lead_name||c.phone)}</b><span class="wa-time">${esc(fmtWhen(c.last_at))}</span></span>
-    <span class="wa-l2"><span class="wa-snip">${both?waChanTag(S.wa.accounts.find(a=>a.id===c.last_account)):''}${who?`<span class="wa-who">${esc(who)}:</span> `:''}${esc((c.last_body||'').replace(/\s+/g,' ').slice(0,90))}</span>${c.unread?`<span class="wa-unread">${c.unread}</span>`:''}</span>
+    <span class="wa-l2"><span class="wa-snip">${both?waChanTag(S.wa.accounts.find(a=>a.id===c.last_account)):''}${who?`<span class="wa-who">${esc(who)}:</span> `:''}${esc(mediaTxt(c.last_body).replace(/\s+/g,' ').slice(0,90))}</span>${c.unread?`<span class="wa-unread">${c.unread}</span>`:''}</span>
     ${isMgr()&&c.assigned_to?`<span class="wa-agent">${avatar(nameOf(c.assigned_to),'xs',c.assigned_to)}${esc(nameOf(c.assigned_to))}</span>`:''}</span></button>`}).join(''):`<div class="wa-none"><p class="muted small">${f.q?`No ${f.unread?'unread ':''}chats match “${esc(f.q.trim())}”.`:f.unread?'No unread chats.':'No chats yet.'}</p>${f.unread?'<button class="btn sm" data-act="waShow" data-v="all">Show all chats</button>':''}</div>`;
   S.wa.convHTML=box.innerHTML;S.wa.convKey=waConvKey();
   if(th)await th;
@@ -3090,10 +3130,11 @@ async function waThread(rv,jump){
   // the Facebook/Instagram ad the chat came from ("Hello! Can I get more info on this?" says nothing by itself)
   const adTxt=ar?.data?.[0]?.text||'',adBody=((adTxt.match(/ body: (.*?)(?: · (?:headline|media_type|image_url|video_url):|$)/s)||[])[1]||(adTxt.match(/ headline: (.*?)(?: · |$)/s)||[])[1]||'').split('\n').map(x=>x.trim()).filter(Boolean)[0]||'';
   const adNote=adTxt?`<div class="wa-adnote">Came from a Facebook/Instagram ad${adBody?`: “${esc(adBody.slice(0,140))}”`:''}${camp(l.campaign_id)?`<br>Program: <b>${esc(camp(l.campaign_id).name)}</b>`:'<br><b>Program not known: ask which training and which city.</b>'}</div>`:'';
+  const strip=payStrip(l,'chat');
   const headH=`<div class="wa-head"><button class="btn sm ghost wa-back" data-act="waBack" aria-label="Back to chats">‹</button>${avatar(l.name||l.phone)}<div class="grow" style="min-width:0"><div class="wa-hname"><b>${esc(l.name||'Unnamed')}</b>${stagePill(l.stage)}<span id="waWin"></span></div><div class="small muted wa-hsub">${esc(l.phone)}${camp(l.campaign_id)?' · '+esc(camp(l.campaign_id).name):' · <b class="wa-noprog">Program not known: ask which training and city</b>'}${isMgr()&&l.assigned_to?' · '+esc(nameOf(l.assigned_to)):''}</div></div><button class="btn sm" data-act="lead" data-id="${l.id}">${ic('leads')}<span class="hide-sm">Open lead</span></button>${l.dnd?'':`<a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a>`}</div>`;
-  if(!same)th.innerHTML=headH+'<div class="wa-msgs" id="waMsgs"></div><div class="wa-comp" id="waComp"></div>';
+  if(!same)th.innerHTML=headH+'<div id="waPay"></div><div class="wa-msgs" id="waMsgs"></div><div class="wa-comp" id="waComp"></div>';
   else if(S.wa.headH!==headH)th.querySelector('.wa-head').outerHTML=headH;
-  S.wa.headH=headH;
+  S.wa.headH=headH;{const w=$('#waPay');if(w&&w._h!==strip){w._h=strip;w.innerHTML=strip}}
   // the newest message stays in view, unless somebody scrolled up to read older ones
   const mb=$('#waMsgs'),end=()=>{mb.scrollTop=mb.scrollHeight};if(!mb.onscroll)mb.onscroll=()=>{mb._up=mb.scrollHeight-mb.scrollTop-mb.clientHeight>80};
   if(jump)mb._up=false;patchList(mb,adNote?[adNote,...parts]:parts);if(!mb._up)end();
@@ -3573,9 +3614,10 @@ function auRows(){
     {id:'countdown',g:'batch',ic:'cal',t:'Batch reminders',when:'7, 3 and 1 days before a batch, at 10:07 am. Gold Audit: only 7 and 3 days',does:'Reminds them to book their seat before the batch starts',who:'Leads of that city who have not paid, but not New ones',n:sent(cdQ),sub:!cdOn?'':next?`Next: ${batchDay(next.next)}, ${next.city}`:cd?.length?'No batch in the calendar':'',on:cd?cdOn>0:undefined,sw:cd?1:0,state:cdOn&&cdOn<cdQ.length?`${cdOn} of ${cdQ.length} cities`:'',job:'batch-countdown',msg:1,set:1},
     {id:'paid',g:'batch',ic:'bldg',t:'Reminder for paid students',when:'The day before the batch, at 10:07 am',does:'Sends the venue, the time and what to bring',who:`Converted students${pdQ.length?` in ${listAnd(cd.filter(x=>nuSeq(x.paid_seq)).map(x=>x.city).sort())}`:''}`,n:sent(pdQ),on:cd?pdOn>0:undefined,sw:cd?1:0,state:pdOn&&pdOn<pdQ.length?`${pdOn} of ${pdQ.length} cities`:'',job:'batch-countdown',msg:1,set:1},
     {id:'newbatch',g:'batch',ic:'plus',t:'New batch, waiting leads',when:'You add a batch to the Training calendar',does:'Leads who wanted a later batch go back to Follow-ups, and their caller is told',who:'Leads marked for a later batch',n:N('newbatch','lead','leads'),on:null,job:'training-cal-fetch'},
-    {id:'notnow',g:'batch',ic:'sync',t:'“Not now” leads come back',when:`From ${nn.days||14} to 3 days before their city's next batch, at 9:37 am`,does:'Puts them back in Follow-ups for one more call',who:`Leads lost as “Not interested now”, up to ${nn.cap||15} a day for each caller`,n:N('notnow','lead','leads'),sub:+n.notnow===0?'Next check 9:37 am':'',on:nn.on!==false,sw:1,job:'notnow-reopen',set:1},
+    {id:'notnow',g:'batch',ic:'sync',t:'“Not now” leads come back',when:`From ${nn.days||14} to 3 days before their city's next batch, at 9:37 am`,does:'Puts them back in Follow-ups for one more call',who:`Leads a caller marked “Not interested now”, up to ${nn.cap||15} a day for each caller. Not people who wrote “Not interested” themselves`,n:N('notnow','lead','leads'),sub:+n.notnow===0?'Next check 9:37 am':'',on:nn.on!==false,sw:1,job:'notnow-reopen',set:1},
 
     {id:'hot',g:'team',ic:'fire',t:'Hot lead alert',when:'A customer writes YES, PAY or CALL',does:'Sends “🔥 call now” in Team chat',who:"The lead's caller",n:N('hot','alert','alerts'),on:null},
+    {id:'payalert',g:'team',ic:'qr',t:'Payment alert',when:'A customer writes that they have paid, or sends a photo or file after they got the payment code',does:'Tells the caller in Team chat to check the payment, and puts the lead on top of Follow-ups until it is checked',who:"The lead's caller",n:N('payalert','alert','alerts'),on:c.payAlert?.enabled!==false,sw:1},
     {id:'summary',g:'team',ic:'sun',t:'Morning summary',when:'Every day at 9:20 am',does:"Sends each caller today's numbers and the first 5 people to call. Admins and managers get one line about each caller",who:'Callers, admins and managers',n:N('summary','message','messages'),sub:+n.summary===0?'Next: 9:20 am':'',on:c.dailySummary?.enabled!==false,sw:1,job:'daily-summary'},
 
     {id:'cal',g:'back',ic:'cal',t:'Training calendar',when:'Every 30 minutes',does:'Copies your batches from Google Calendar',who:'Events with MSME, GAC, GAA, Training or Batch in the title',ran:'training-cal-fetch',on:null,job:'training-cal-fetch'},
@@ -3715,6 +3757,7 @@ function auMore(id){
     case'newbatch':return {how:`It looks for leads whose last call was saved as “${esc(dispo('dmus3m2jevdnn7p')?.name||'Will attend next batch')}”, leads who wrote LATER, and leads lost in the last 180 days because the dates did not suit them. They are due for a call now, even if a later call was planned, and their caller is told in Team chat.`};
     case'notnow':return {how:'Each lead comes back with a note that names the batch. Someone marked Lost in these days comes back the next morning. If their caller has left, the lead goes to someone else.',form:adm,html:adm?`<h3>Limits</h3><div class="au-nums">${auNumF('notNow.days','Bring them back',14,'days before the next batch',4,60)}${auNumF('notNow.cap','At most',15,'leads a day for each caller',1,200)}${auNumF('notNow.gap','The same person again only after',60,'days',7,365)}${auNumF('notNow.age','Only people lost in the last',180,'days',14,730)}</div>`:''};
     case'hot':return {how:`Sent at once, at most once in 2 hours for the same lead.${c.ai?.backup?.enabled&&c.ai?.enabled!==false?' If nobody calls in time, the AI backup call takes over.':''}`};
+    case'payalert':return {how:`Fees are paid outside Dialpro, so somebody has to look. With the GPay scanner, the customer sends the screenshot on WhatsApp: the caller checks it, or asks for it. On the CFTI website, the details come to the admin by mail. The lead stays on top until it is Converted, a caller has spoken to the customer, or somebody presses “Not a payment”. The stage does not change by itself, and the customer gets no message.`};
     case'summary':return {how:`The numbers: payment pending, interested, due today and overdue leads, new leads not called yet, and yesterday’s calls.${firstAdmin()?` ${esc(firstAdmin().name)} gets none, because the messages are sent from that login, but can read them all in Team chat.`:''}`};
     case'fb':return {how:'Leads come in with the ad and the form name. In Settings you choose the pages, and the program of each form.',go:['src','Lead sources in Settings']};
     case'cal':return {how:'A new batch shows here within half an hour. Write the title like “MSME GAC CHN” or “MSME GAA MUMBAI”: without MSME and the city, no reminders go out.',nav:['training','Open the Training calendar']};
@@ -3751,7 +3794,7 @@ async function auSet(id,on){
     await cfgPatch(d=>{const a=d.autoMsg=d.autoMsg||{missed:'',stages:{}};a.off={...(a.off||{})};if(on)delete a.off[k];else a.off[k]=true});return say(r.t)}
   if(id==='countdown'||id==='paid'){const key=id==='paid'?'paid_seq':'seq',ids=(S.au.ov?.countdown||[]).map(x=>x[key]).filter(nuSeq);await nuActive(ids,on);return say(r.t)}
   if(id==='agent'){const {data}=await R(sb.from('support_agent_config').update({value:on?'on':'off'}).eq('key','whatsapp_mode').select('key'));if(!data?.length)throw new Error('Could not change the assistant.');S.au.ov.agent.whatsapp_mode=on?'on':'off';return say(r.t)}
-  const P={chats:'autoCreateIncoming',poster:'nurture.poster',city:'askProgram.on',screen:'askProgram.screening',place:'askPlace.on',away:'away.on',speed:'speedToLead.enabled',backup:'ai.backup.enabled',notnow:'notNow.on',summary:'dailySummary.enabled'}[id];if(!P)return;
+  const P={chats:'autoCreateIncoming',poster:'nurture.poster',city:'askProgram.on',screen:'askProgram.screening',place:'askPlace.on',away:'away.on',speed:'speedToLead.enabled',backup:'ai.backup.enabled',notnow:'notNow.on',payalert:'payAlert.enabled',summary:'dailySummary.enabled'}[id];if(!P)return;
   if(id==='poster'&&on&&!nuLive(nuFlows()).some(nuPoster)){auRender();return toast('No welcome flow that is on starts with a poster. Switch one on in Lead nurture first.')}
   if(id==='screen'&&on&&S.cfg.askProgram?.on===false){auRender();return toast('Switch on “Which city?” first: these questions follow its answer.')}
   if(id==='backup'&&on&&S.cfg.ai?.enabled===false){auRender();return toast('AI calling is switched off in Settings → AI calling. Switch it on there first.')}
@@ -4370,7 +4413,7 @@ async function boot(){
   if(!CFG.url||!CFG.anonKey||/YOUR-/.test(CFG.url+CFG.anonKey))return showSetupMissing();
   if(!window.supabase)return showAuth({text:'Could not load the sign-in library. Check your internet connection and reload.'});
   S.recovery=/type=recovery/.test(location.hash);
-  sb=window.supabase.createClient(CFG.url,CFG.anonKey);
+  sb=window.supabase.createClient(CFG.url,CFG.anonKey,{global:{fetch:dbFetch}});
   sb.auth.onAuthStateChange(ev=>{if(ev==='PASSWORD_RECOVERY'){S.recovery=true;setTimeout(showNewPass,0)}});
   const {data:{session}}=await sb.auth.getSession();
   if(!session)return showAuth(/error_description=/.test(location.hash)?{text:'That reset link has expired or was already used. Press Forgot password again.'}:undefined);

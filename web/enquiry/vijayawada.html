@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gold Appraisal Training – Vijayawada | Global Gold Foundation</title>
-<meta name="description" content="Government certified (MSME TDC) Gold Appraisal Training in Vijayawada, 9–12 December 2026. Fee Rs. 15,000. Enquire now.">
+<meta name="description" content="Government certified (MSME TDC) Gold Appraisal Training in Vijayawada, 20–23 January 2027. Fee Rs. 15,000. Enquire now.">
 <link rel="icon" href="../media/ggf-logo.jpg">
 <style>
   :root { --gold:#b8860b; --gold-d:#8a6508; --ink:#1f1a12; --muted:#6b6255; --line:#e6dccb; --bg:#faf6ee; --card:#fff; --err:#b42318; --ok:#067647; }
@@ -63,7 +63,7 @@
     <h1>Gold Appraisal Training – Vijayawada</h1>
     <p class="te">విజయవాడలో బంగారు అప్రైజల్ శిక్షణ</p>
     <ul class="facts">
-      <li><small>Dates</small>9 – 12 December 2026</li>
+      <li><small>Dates</small>20 – 23 January 2027</li>
       <li><small>Timing</small>10:00 am – 1:00 pm</li>
       <li><small>Course fee</small>Rs. 15,000</li>
       <li><small>Duration</small>4 days, hands-on</li>
@@ -102,7 +102,7 @@
       <label for="interest">Training interest <span class="te">· శిక్షణ ఆసక్తి</span></label>
       <select id="interest" name="interest" required>
         <option value="">Choose one</option>
-        <option>Join the Vijayawada batch (9–12 Dec 2026)</option>
+        <option>Join the Vijayawada batch (20–23 Jan 2027)</option>
         <option>Interested, but a later batch</option>
         <option>Need more details before deciding</option>
       </select>
@@ -135,7 +135,7 @@
 (function () {
   // Dialpro lead source "CHATGPT" (Settings → Lead sources). Leads go to the "Gold Appraisal Training - Vijayawada" campaign.
   var ENDPOINT = "https://yyrovakknsuanlolrlth.supabase.co/functions/v1/leads-webhook?s=53f73858-37ca-400f-8dae-90042b51c4fc&t=c07400de298c838c7a0c946531d99b6586f7";
-  var FORM_NAME = "ChatGPT ad – Vijayawada Gold Appraisal – Dec 2026";
+  var FORM_NAME = "ChatGPT ad – Vijayawada Gold Appraisal – Jan 2027";
 
   // keep the UTM / click tags from the ad link, also if the visitor reloads the page
   var q = new URLSearchParams(location.search), track = {};
@@ -172,17 +172,29 @@
     var body = new URLSearchParams(Object.assign({
       name: val("name"), phone: "+91" + phone, city: val("city"), email: email,
       "Training interest": val("interest"), "Consent to contact": "Yes",
+      // one number for this enquiry, so that a repeat after a lost answer is not counted as a second enquiry
+      enquiry_id: Date.now().toString(36) + Math.random().toString(36).slice(2),
       form: FORM_NAME, page: location.origin + location.pathname, referrer: document.referrer.slice(0, 200)
     }, track));
-    go.disabled = true; go.textContent = "Sending…";
-    // simple form post (no pre-check by the browser); the answer can't be read from this page, so a network error is the only failure
-    fetch(ENDPOINT, { method: "POST", mode: "no-cors", body: body })
+    lock(true); go.textContent = "Sending…";
+    send(body, [4, 12, 25]);
+  });
+
+  // while it is being sent nothing can be changed: a number corrected now would not be sent any more
+  function lock(on) { Array.prototype.forEach.call(f.elements, function (x) { x.disabled = on; }); }
+
+  // "Thank you" only when Dialpro answers that the enquiry is saved. While its server is away for a moment (a restart)
+  // the page tries again by itself, for about 40 seconds.
+  function send(body, waits) {
+    fetch(ENDPOINT, { method: "POST", body: body })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.ok || j.status === "skipped") throw r.status; }); })
       .then(done)
       .catch(function () {
-        go.disabled = false; go.textContent = "Submit enquiry";
-        alert("Could not send – please check your internet connection and try again.");
+        if (waits.length) return setTimeout(function () { send(body, waits.slice(1)); }, waits[0] * 1000);
+        lock(false); go.textContent = "Submit enquiry";
+        alert("Sorry, your enquiry could not be sent. Please check your internet connection and try again in a few minutes.");
       });
-  });
+  }
 
   function done() {
     f.style.display = "none";

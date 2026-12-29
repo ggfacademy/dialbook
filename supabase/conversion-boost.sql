@@ -580,45 +580,7 @@ revoke execute on function public.campaign_autolink_run() from anon, authenticat
 select cron.unschedule(jobid) from cron.job where jobname = 'campaign-autolink';
 select cron.schedule('campaign-autolink', '0,30 * * * *', $c$ select public.campaign_autolink_run() $c$);
 
--- 9. Payment proof (fees are paid only through the MSME payment link, so Dialbook cannot see payments itself):
---    when a lead in Interested or Payment pending sends a photo or PDF on WhatsApp, or a short message like
---    "paid", "payment done", "UTR …", the lead is due for a call now (a payment message also moves it to Payment
---    pending), gets a note, and the
---    caller gets a team-chat message to check the payment on the MSME side and mark the lead Converted.
---    At most one alert per lead every 6 hours.
-create or replace function public.wa_payment_proof() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare l public.leads; kind text; snd uuid;
-begin
-  if new.direction <> 'in' or new.lead_id is null then return new; end if;
-  if new.media_type in ('image', 'document') then kind := case new.media_type when 'image' then 'a photo' else 'a document' end;
-  elsif length(coalesce(new.body, '')) <= 160 and new.body ~* '\m(paid|payment (is )?(done|completed|successful|made)|amount (paid|sent|transferred)|fees? paid|paid (the )?fees?|transaction|utr|txn|ref(erence)? no)\M'
-    then kind := 'a payment message';
-  else return new; end if;
-  select * into l from public.leads where id = new.lead_id;
-  if not found or l.stage not in ('interested', 'negotiation') then return new; end if;
-  if exists (select 1 from public.activities a where a.lead_id = l.id and a.text like 'Payment proof?%' and a.created_at > now() - interval '6 hours') then
-    return new;
-  end if;
-  -- a photo may also be an ID or certificate copy, so only a payment message moves the stage
-  update public.leads set stage = case when kind = 'a payment message' then 'negotiation' else stage end, next_follow_up_at = now()
-   where id = l.id and stage <> 'won';
-  insert into public.activities(lead_id, kind, text)
-  values (l.id, 'note', 'Payment proof? The lead sent ' || kind || ' on WhatsApp' ||
-                        case when kind = 'a payment message' then ' (“' || left(btrim(new.body), 60) || '”)' else '' end ||
-                        ' – check the payment on the MSME side and mark Converted.');
-  snd := (select id from public.profiles where role = 'admin' and active order by created_at limit 1);
-  if snd is not null and l.assigned_to is not null and l.assigned_to <> snd then
-    insert into public.team_messages(channel, sender_id, body, lead_id)
-    values (public.team_dm(snd, l.assigned_to), snd,
-            '💰 Auto alert: ' || coalesce(nullif(l.name, ''), l.phone) || ' sent ' || kind || ' on WhatsApp – it may be the fee payment. ' ||
-            'Please check it on the MSME side and mark the lead Converted.', l.id);
-  end if;
-  return new;
-exception when others then raise warning 'wa_payment_proof: %', sqlerrm; return new;
-end $$;
-drop trigger if exists wa_payment_proof on public.wa_messages;
-create trigger wa_payment_proof after insert on public.wa_messages for each row execute function public.wa_payment_proof();
+-- 9. A customer who may have paid (screenshot or "paid" on WhatsApp): see payment-alert.sql, which replaced the rule that was here.
 
 -- 10. Paid students: the day before a Gold Appraisal (GAC) batch, Converted students of that course get the
 --     batch_reminder template ("Your training starts tomorrow at 10 am. Venue: … Please bring an ID proof …").
