@@ -124,6 +124,7 @@ begin
      order by m.lead_id, m.created_at desc) h
   join public.leads l on l.id = h.lead_id
   where l.stage not in ('won', 'lost') and not coalesce(l.dnd, false) and length(coalesce(l.phone_key, '')) = 10
+    and l.pay_alert_at is null   -- may have paid: a person checks that first (payment-alert.sql)
     and not ('Test lead' = any(coalesce(l.tags, '{}')))
     and (l.campaign_id is null or exists (select 1 from public.campaigns c where c.id = l.campaign_id and coalesce(c.ai_agent_id, '') <> ''))   -- only programs that have an AI caller of their own
     and public.ai_work_minutes(h.tapped, now(), sh, eh) >= mins

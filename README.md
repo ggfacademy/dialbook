@@ -299,7 +299,10 @@ on the CFTI website the details come to the admin by mail.
   they got the payment code or while they are in Interested / Payment pending.
 - **What happens**: the caller gets a Team chat message, and the lead is on top of **Follow-ups** with **Paid?** until it is
   Converted, the caller has spoken to the customer, or somebody presses **Not a payment**. The stage does not change by
-  itself, and the customer gets no message. At most one alert per lead every 6 hours.
+  itself, and the customer gets no message. More photos within 6 hours bring no second alert while nobody has checked the
+  first one. Once it is checked (**Not a payment**, or a call that was answered), the next photo can bring a new alert.
+- **Lost** leads: only the message and a note. **Do not contact**: the same, only when they write that they paid, and only to
+  the managers, so that nobody calls them.
 - **Off**: **Automations → For your team → Payment alert**.
 
 Photos, files and voice messages that customers send show in the WhatsApp chat. Before 29 December 2026 only the word

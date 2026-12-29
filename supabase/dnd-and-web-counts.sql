@@ -24,7 +24,7 @@ create trigger leads_zz_dnd before insert or update on public.leads for each row
 -- the ones already marked Do not contact that still have a follow-up
 update public.leads set next_follow_up_at = null where dnd and next_follow_up_at is not null;
 
--- Weekly ads counts: as in supabase/ads-followups.sql, plus kind "web": the website enquiry form (supabase/google-ads-page.sql)
+-- Weekly ads counts per Meta form and WhatsApp program, plus kind "web": the website enquiry form (supabase/google-ads-page.sql)
 create or replace function public.ads_week_counts(p_from timestamptz, p_to timestamptz) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare res jsonb;

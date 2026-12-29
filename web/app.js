@@ -259,7 +259,7 @@ async function changeStage(l,to){if(!l||l.stage===to)return;const d={stage:to};
   await R(sb.from('leads').update(d).eq('id',l.id));await addActivity(l.id,'stage',d.lost_reason?'Reason: '+d.lost_reason:'',{from:l.stage,to,reason:d.lost_reason||undefined})}
 /* "May have paid": what to check, and the two answers. Shown on the lead's page and over the chat */
 const payStrip=(l,where)=>mayPaid(l)?`<div class="pay-strip" role="note"><div class="ps-t"><b>May have paid</b> · ${esc(rel(l.pay_alert_at))}<span>GPay scanner: look for the payment screenshot in the chat, or ask for it. CFTI website: ask the admin, the details come by mail.</span></div><div class="ps-b">${where==='lead'?`<button type="button" class="btn sm" data-act="wa">${ic('msg')}Open chat</button>`:''}<button type="button" class="btn sm primary" data-act="payYes" data-id="${l.id}">${ic('check')}Fee is paid</button><button type="button" class="btn sm" data-act="payNo" data-id="${l.id}">Not a payment</button></div></div>`:'';
-const payLead=id=>[S.lead,S.wa.threadLead,...(S.pageLeads||[]),...(S.fuLeads||[])].find(x=>x&&x.id===id);
+const payLead=id=>S.lead?.id===id?S.lead:S.view==='wa'&&S.wa.threadLead?.id===id?S.wa.threadLead:rmLead(id);   // the copy that is on the screen now
 async function payReload(id){if(S.openLead===id)loadDrawer().catch(fail);if(S.view==='wa'&&S.wa.lead===id)await waThread(S.rv).catch(fail);else rmReload()}
 /* Program for a lead moved to Interested / Payment pending / Converted: resolves with the campaign id, or null if closed */
 function askProgram(what){return new Promise(res=>{if(S.progRes)S.progRes(null);
@@ -648,7 +648,8 @@ function ltabsHTML(){const c=S.ltc||{};return LTABS().map(([id,l,set])=>`<button
 const ltBase=()=>({...S.lf,fu:'',prio:'',stage:'',scr:''});
 async function ltabsCount(rv,tok){const base=ltBase();
   const rs=await Promise.all(LTABS().map(([id,,set])=>leadQuery('id',{count:'exact',head:true},{...base,...set}).then(r=>[id,r.error?'–':(r.count??0)],()=>[id,'–'])));
-  if(rv!==S.rv||tok!==S.lqTok)return;S.ltc=Object.fromEntries(rs);S.ltOf=rs.some(r=>r[1]==='–')?'':JSON.stringify(base);const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
+  if(rv!==S.rv||tok!==S.lqTok)return;S.ltc=Object.fromEntries(rs);S.ltOf=JSON.stringify(base);if(rs.some(r=>r[1]==='–'))liveDue.tabs=true;   // a count that failed is asked again with the next change
+  const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
 const thSort=(k,label)=>{const on=S.lsort.k===k;return `<button class="th-sort${on?' on':''}" data-act="lSort" data-v="${k}" title="Sort by ${esc(label.toLowerCase())}">${esc(label)}<span aria-hidden="true">${on?(S.lsort.asc?'▲':'▼'):'↕'}</span></button>`};
 /* When the lead came in (added, or enquired again) and from where; never-called leads older than 30 minutes are flagged */
 function cameIn(l){const t=ts(l.last_enquiry_at||l.created_at);if(!t)return '<span class="muted">—</span>';const age=now()-t;
@@ -661,7 +662,7 @@ const srcNice=x=>{const t=String(x||'');
 // Campaign cell: "Gold Appraisal Training - Chennai" → Chennai (bold) over Gold Appraisal Training
 const campCell=n=>{if(!n)return '<span class="muted">—</span>';const m=String(n).match(/^(.+?)\s+[-–—]\s+(.+)$/);
   return m?`<div class="camp-city" title="${esc(n)}">${esc(m[2])}</div><div class="camp-course" title="${esc(n)}">${esc(m[1])}</div>`:`<div class="camp-city" title="${esc(n)}">${esc(n)}</div>`};
-const rmLead=id=>[...(S.pageLeads||[]),...(S.fuLeads||[])].find(x=>x.id===id);
+const rmLead=id=>((S.view==='followups'?S.fuLeads:S.pageLeads)||[]).find(x=>x.id===id);
 const rmReload=()=>(V[S.view]?.load?V[S.view].load():Promise.resolve()).catch(fail);
 function rowMenu(btn,id){$('#rowMenu')?.remove();const l=rmLead(id);if(!l)return;
   const m=document.createElement('div');m.id='rowMenu';m.className='row-menu';m.setAttribute('role','menu');m.dataset.id=id;
@@ -791,8 +792,9 @@ V.followups={mount(){
   const rv=S.rv;const agent=isMgr()?S.fuAgent:S.me.id;
   const b0=sod(now()),e=endToday(),tm=e+DAY,w=e+7*DAY;
   const R5=[['over','Overdue',null,now()],['today','Later today',now(),e],['tom','Tomorrow',e,tm],['week','Next 7 days',tm,w]];
-  const base=(cnt)=>{let q=sb.from('leads').select('*',cnt?{count:'exact'}:undefined).not('stage','in','(won,lost)').eq('dnd',false).not('next_follow_up_at','is',null);if(agent)q=q.eq('assigned_to',agent);if(S.fuCamp)q=q.eq('campaign_id',S.fuCamp);return q};
-  const rng=(q,a,b)=>{if(a!=null)q=q.gte('next_follow_up_at',iso(a));return q.lt('next_follow_up_at',iso(b))};
+  const base=(cnt)=>{let q=sb.from('leads').select('*',cnt?{count:'exact'}:undefined).not('stage','in','(won,lost)').eq('dnd',false);if(agent)q=q.eq('assigned_to',agent);if(S.fuCamp)q=q.eq('campaign_id',S.fuCamp);return q};
+  // "May have paid" is always in the first tab, also when the next call is tomorrow because nobody answered
+  const rng=(q,a,b)=>a==null?q.or(`next_follow_up_at.lt.${iso(b)},pay_alert_at.not.is.null`):q.is('pay_alert_at',null).gte('next_follow_up_at',iso(a)).lt('next_follow_up_at',iso(b));
   const counts=await Promise.all(R5.map(([,,a,b])=>rng(base(true),a,b).limit(1).then(r=>r.count||0,()=>0)));
   if(rv!==S.rv)return;
   if(!S.fuTab)S.fuTab=counts[0]?'over':'today';
@@ -831,7 +833,7 @@ function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at),late=f<now(),d=dispo(l
   const showNt=nn.length>3&&!(oc&&(norm(oc).includes(nn)||nn.includes(norm(oc))));
   const lcTip=[oc?oc+' · '+fmtDT(l.last_call_at):'Not called yet',`${l.call_count||0} call${l.call_count===1?'':'s'}`,ntx?`Note (${fmtDT(nt.started_at)}): ${ntx}`:''].filter(Boolean).join('\n');
   return `<tr class="click${late?' late':''}" data-act="lead" data-id="${l.id}">
-   <td class="f-due" title="Follow-up was due ${esc(fmtDT(f))}">${late?`<b class="f-late">${esc(fuLate(f))}</b><span class="f-when">${esc(sod(f)===sod(now())?tm:dt)}</span>`:`<b>${esc(tm)}</b>`}</td>
+   <td class="f-due" title="Follow-up was due ${esc(fmtDT(f))}">${late?`<b class="f-late">${esc(fuLate(f))}</b><span class="f-when">${esc(sod(f)===sod(now())?tm:dt)}</span>`:`<b>${esc(tm)}</b>${tab==='over'&&sod(f)!==sod(now())?`<span class="f-when">${esc(dt)}</span>`:''}`}</td>
    <td class="b-lead" title="${esc(tip)}"><div class="b-lc">${avatar(l.name)}<span class="ln">${esc(l.name||'Unnamed')}</span>${l.priority?`<span class="prio-chip ${esc(l.priority)}">${esc(l.priority[0].toUpperCase()+l.priority.slice(1))}</span>`:''}${enqChip(l,1)}${l.dnd?'<span class="prio-chip hot dnd-chip">Do not contact</span>':''}</div></td>
    <td class="b-ph">${esc(fmtPh(l.phone))}</td>
    <td class="b-lang">${l.language?esc(l.language):'<span class="muted">—</span>'}${scrDots(l)}</td>
@@ -1746,9 +1748,9 @@ V.reports={mount(){const r=S.rep;
   if((S.repTab||'ov')==='recv')V.reports.recv();
   if((S.repTab||'ov')==='ads'&&isMgr())V.reports.ads();
 },recv(){loadRecv().catch(e=>{const b=$('#rRecv');if(b)b.innerHTML='<div class="card"><h2>Leads received</h2><p class="small muted">'+esc(e.message)+'</p></div>'})},
-ads(){loadAds().catch(e=>{const b=$('#rAds');if(b)b.innerHTML='<div class="card"><h2>Weekly ads counts</h2><p class="small muted">'+(/ads_week_counts|function/i.test(e.message)?'Run supabase/ads-followups.sql in Supabase to see this report.':esc(e.message))+'</p></div>'})}};
+ads(){loadAds().catch(e=>{const b=$('#rAds');if(b)b.innerHTML='<div class="card"><h2>Weekly ads counts</h2><p class="small muted">'+(/ads_week_counts|function/i.test(e.message)?'Run supabase/dnd-and-web-counts.sql in Supabase to see this report.':esc(e.message))+'</p></div>'})}};
 /* Weekly ads counts (asked for by the ads team, 25 Dec 2026): leads that came in during one Monday–Sunday week, per Meta
-   form and per WhatsApp program, and where they stand now. Counts only, so they can be passed on (supabase/ads-followups.sql). */
+   form and per WhatsApp program, and where they stand now. Counts only, so they can be passed on (supabase/dnd-and-web-counts.sql). */
 const wkStart=t=>{const d=sod(t);return d-((new Date(d).getDay()+6)%7)*DAY};
 const adsWk=()=>S.adsWk??wkStart(now())-7*DAY;
 const wkLabel=a=>{const A=new Date(a),B=new Date(a+6*DAY),m=x=>x.toLocaleDateString('en-IN',{month:'short'});return `Mon ${A.getDate()} ${m(A)} – Sun ${B.getDate()} ${m(B)} ${B.getFullYear()}`};
@@ -1917,7 +1919,7 @@ function tcList(){const b=$('#tcList');if(!b)return;const by={};for(const x of S
   const rows=[{ch:'team',name:'Everyone',sub:'whole team'},...people].map(r=>({...r,x:by[r.ch]})).sort((a,b)=>a.ch==='team'?-1:b.ch==='team'?1:(ts(b.x?.last_at)||0)-(ts(a.x?.last_at)||0)||a.name.localeCompare(b.name));
   b.innerHTML=rows.map(r=>`<button class="wa-conv ${S.tc.ch===r.ch?'on':''}" data-act="tcPick" data-v="${esc(r.ch)}">${r.ch==='team'?`<span class="av" style="background:var(--side)">${ic('team')}</span>`:avatar(r.name,'',r.id)}
     <span class="grow"><span class="row" style="flex-wrap:nowrap"><b class="wa-name grow">${esc(r.name)}</b>${r.x?.last_at?`<span class="small muted">${esc(fmtWhen(r.x.last_at))}</span>`:''}</span>
-    <span class="row" style="flex-wrap:nowrap"><span class="small muted wa-snip grow">${r.x?.last_body?esc((r.x.last_sender===S.me.id?'You: ':'')+mediaTxt(r.x.last_body)):esc(r.sub||'')}</span>${r.x?.unread?`<span class="badge" style="background:var(--s2)">${r.x.unread}</span>`:''}</span></span></button>`).join('');
+    <span class="row" style="flex-wrap:nowrap"><span class="small muted wa-snip grow">${r.x?.last_body?esc((r.x.last_sender===S.me.id?'You: ':'')+r.x.last_body):esc(r.sub||'')}</span>${r.x?.unread?`<span class="badge" style="background:var(--s2)">${r.x.unread}</span>`:''}</span></span></button>`).join('');
 }
 async function tcThread(keep){const ch=S.tc.ch;const h=$('#tcHead');if(!h)return;
   h.innerHTML=`<button class="btn sm ghost wa-back" data-act="tcBack" aria-label="Back">←</button>${ch==='team'?`<span class="av sm" style="background:var(--side)">${ic('team')}</span>`:avatar(tcName(ch),'sm',ch.split(':').slice(1).find(x=>x!==S.me.id))}<div class="grow"><b>${esc(tcName(ch))}</b><div class="small muted">${ch==='team'?'Everyone in the team sees these messages':'Private chat'}</div></div>`;
@@ -2929,7 +2931,7 @@ case'campQr':qrModal(id).catch(fail);break;case'qrUse':qrUse(id,t);break;case'qr
     case'rmStage':{$('#rowMenu')?.remove();const l=rmLead(id);if(!l)break;const r=await changeStage(l,v);if(r===false)break;if(!r?.kept)toast(`${l.name||'Lead'} moved to ${stage(v)?.name||v}`);rmReload();break}
     case'rmFu':{$('#rowMenu')?.remove();const l=rmLead(id);if(!l)break;const tt=+v;
       await R(sb.from('leads').update({next_follow_up_at:tt?iso(tt):null,...(mayPaid(l)&&(!tt||tt>endToday())?{pay_alert_at:null}:{})}).eq('id',id));await addActivity(id,'note',tt?'Follow-up set for '+fmtDT(tt):'Follow-up cleared');toast(tt?'Follow-up '+fmtDT(tt):'Follow-up cleared');rmReload();break}
-    case'payYes':{const l=payLead(id);if(!l)break;$('#rowMenu')?.remove();const r=await changeStage(l,'won');if(r===false)break;toast(`${l.name||'Lead'} is Converted`);await payReload(id);break}
+    case'payYes':{$('#rowMenu')?.remove();const {data:l}=await R(sb.from('leads').select('*').eq('id',id).maybeSingle());if(!l){toast('This lead is not available to you.');break}const r=await changeStage(l,'won');if(r===false)break;toast(`${l.name||'Lead'} is Converted`);await payReload(id);break}
     case'payNo':{const l=payLead(id);$('#rowMenu')?.remove();await R(sb.from('leads').update({pay_alert_at:null}).eq('id',id));await addActivity(id,'note','Checked: not a payment');if(l)l.pay_alert_at=null;toast('Taken off the top of Follow-ups');await payReload(id);break}
     case'rmPrio':{$('#rowMenu')?.remove();await R(sb.from('leads').update({priority:v}).eq('id',id));toast(v?'Marked '+v[0].toUpperCase()+v.slice(1):'Priority cleared');rmReload();break}
     case'lfClear':S.lf={...S.lf,q:'',stage:'',camp:'',agent:'',source:'',prio:'',scr:'',lang:'',fu:'',from:'',to:''};S.page=0;S.sel.clear();render();break;
@@ -3062,7 +3064,7 @@ const mediaTxt=b=>{const t=String(b||'').trim(),k=(t.match(/^\[([a-z]+)\]$/)||[]
 function waBodyHTML(m){let b=String(m.body||'');const k=m.media_type,own=/^https:\/\/\S+$/.test(m.media_url||'')?m.media_url:'';
   if(k&&(b.trim()==='None'||/^\[[a-z]+\]$/.test(b.trim())))b='';
   const url=own||((k==='image'||k==='video')?(b.match(/https:\/\/\S+/g)||[]).pop():'');
-  if(!url)return k&&!b?`<span class="bub-t"><i>${MEDIA[k]||MEDIA.media}</i></span>${m.direction==='in'?'<span class="bub-na">Open it in Interakt</span>':''}`:`<span class="bub-t">${esc(b)||'<i>(empty)</i>'}</span>`;
+  if(!url)return k&&!b?`<span class="bub-t"><i>${MEDIA[k]||MEDIA.media}</i></span>${m.direction==='in'?`<span class="bub-na">${waChan(S.wa.accounts.find(a=>a.id===m.account_id))==='own'?'Open it in WhatsApp on that phone':'Open it in Interakt'}</span>`:''}`:`<span class="bub-t">${esc(b)||'<i>(empty)</i>'}</span>`;
   const cap=own?b.trim():b.split('\n').filter(x=>!x.startsWith('📎')&&x.trim()!==url).join('\n').trim(),name=(b.match(/^📎 (.+)$/m)||[])[1]||'',u=esc(url);
   return (k==='image'||k==='sticker'?`<a href="${u}" target="_blank" rel="noopener" title="Open full size"><img class="bub-img" src="${u}" alt="${esc(name||'Picture')}" loading="lazy"></a>`
     :k==='video'?`<video class="bub-img" src="${u}" controls preload="metadata"></video>`

@@ -343,7 +343,7 @@ class MainActivity : BaseActivity() {
         val p = Prefs(this)
         val list = column(0); body.add(list)
         val path = "/rest/v1/leads?select=id,name,phone,city,stage,next_follow_up_at,last_outcome,call_count,priority,pay_alert_at" +
-            "&assigned_to=eq.${p.userId}&stage=not.in.(won,lost)&dnd=eq.false&next_follow_up_at=lt.${Uri.encode(Fmt.iso(endOfToday()))}" +
+            "&assigned_to=eq.${p.userId}&stage=not.in.(won,lost)&dnd=eq.false&or=(next_follow_up_at.lt.${Uri.encode(Fmt.iso(endOfToday()))},pay_alert_at.not.is.null)" +
             "&order=pay_alert_at.desc.nullslast,next_follow_up_at.asc&limit=200"
         keptList(list, "followups", "Could not load follow-ups", { Api.get(this, path) }) { arr ->
             if (arr.length() == 0) { list.add(emptyState("No follow-ups due today. 🎉")); return@keptList }

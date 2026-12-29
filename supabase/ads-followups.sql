@@ -5,7 +5,7 @@
 --     before their program's next batch on the Training calendar: lost in the last 180 days, at most once every 60 days,
 --     at most 15 a day per caller. The caller gets a team-chat alert. No message goes to the customer.
 --     People who wrote "Not interested" to us themselves stay Lost (owner's decision, 29 Dec 2026).
---  3. ads_week_counts(): leads per Meta form and per WhatsApp program for a week, for Reports → Weekly ads counts.
+--  3. Reports → Weekly ads counts (ads_week_counts) is in dnd-and-web-counts.sql, together with the website enquiries.
 -- Run once in the Supabase SQL editor (safe to run again).
 
 -- no-answer reasons, including the call outcomes "Did not pick", "Busy / Cut the call", "Switched off / Not reachable"
@@ -109,16 +109,26 @@ begin
            order by c.active desc nulls last, c.name limit 1);
 end $$;
 
--- "Not interested", "no longer needed": written to us by the person themselves since their last enquiry, and nothing like
--- YES, PAY, CALL or LATER after it. They stay Lost (owner, 29 Dec 2026); only leads that a caller marked come back.
+-- Does the person say that they do not want the training? "Not interested" always counts; "not needed", "don't want" and
+-- the like only when the message is not about something else ("hostel not needed", "experience not required?").
+create or replace function public.wa_says_no(p text) returns boolean language sql immutable as $$
+  select length(coalesce(p, '')) between 1 and 199
+     and p ~* '(\m(not|n[o'']t) ?(at all |really |very |so |now |yet |any ?more )?(int[er]+e?st[a-z]*|need(ed)?|required)|\mint[er]+e?st (illa|illai|ledu|nahin?)\M|\mno (longer|more) (needed|interested|required)|\mno (need|int[er]+e?st)\M|\m(don.?t|do not) (want|need)\M|\m(vendam|venda|vaddu|beda)\M|\mnahin? chahiye|வேண்டாம்|வேணாம்|விருப்பம் ?இல்லை|விருப்பமில்லை|தேவை ?இல்லை|தேவையில்லை|వద్దు|ఆసక్తి లేదు|అవసరం లేదు|नहीं चाहिए|नही चाहिए|रुचि नहीं|ಬೇಡ|ಆಸಕ್ತಿ ಇಲ್ಲ)'
+     and (p ~* 'int[er]+e?st' or p !~* '(\?|\m(online|offline|hostel|room|stay|food|accom[a-z]*|experience|certificate|degree|qualification|loan|laptop|batch|month|next|later)\M)')
+$$;
+
+-- "Not interested", "no longer needed": written to us by the person themselves since their last enquiry, and nothing after it
+-- that shows interest again (YES, PAY, CALL, LATER, "I am interested, when is the next batch"). They stay Lost (owner, 29 Dec
+-- 2026); only leads that a caller marked come back. A caller who opened the lead again does not change that.
 create or replace function public.lead_said_no(p_lead uuid, p_since timestamptz) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.wa_messages m
-     where m.lead_id = p_lead and m.direction = 'in' and m.created_at >= p_since - interval '1 hour' and length(m.body) < 200
-       and m.body ~* '(\m(not|n[o'']t) ?(at all |really |very |so |now |yet |any ?more )?(interested|intrested|intersted|needed|required)|\mno (longer|more) (needed|interested|required)|\mno (need|interest)\M|\m(don.?t|do not) (want|need)\M|\m(vendam|venda|vaddu|beda)\M|\mnahin? chahiye|வேண்டாம்|వద్దు|नहीं चाहिए|ಬೇಡ)'
+     where m.lead_id = p_lead and m.direction = 'in' and m.created_at >= p_since - interval '1 hour' and public.wa_says_no(m.body)
        and not exists (select 1 from public.wa_messages y where y.lead_id = m.lead_id and y.direction = 'in' and y.created_at > m.created_at
-                          and public.wa_reply_action(y.body) in ('yes', 'pay', 'call', 'later')))
+                          and (public.wa_reply_action(y.body) in ('yes', 'pay', 'call', 'later')
+                            or (y.body ~* '\m(interested|intrested|join|joining|admission|enrol|enroll|register|fees?|batch|syllabus|course details|mistake)\M'
+                                and y.body !~* '\m(not|no|never|stop|don.?t|do not)\M'))))
 $$;
 revoke execute on function public.lead_said_no(uuid, timestamptz) from anon, authenticated, public;
 
@@ -220,45 +230,5 @@ update public.leads set tags = coalesce(tags, '{}') || 'Not now'::text
 -- every day at 9:37 am India time
 select cron.unschedule('notnow-reopen') where exists (select 1 from cron.job where jobname = 'notnow-reopen');
 select cron.schedule('notnow-reopen', '7 4 * * *', 'select public.notnow_reopen_run()');
-
--- Weekly ads counts: leads that came in during the week (new, or enquired again), per Meta form and per WhatsApp program,
--- and where they stand now. Contacted = an answered call by the team. Qualified = the QualifiedLead rule
--- (supabase/qualified-lead.sql), now or earlier. Paid = Converted. Lost = Lost now.
-create or replace function public.ads_week_counts(p_from timestamptz, p_to timestamptz) returns jsonb
-language plpgsql stable security definer set search_path = public as $$
-declare res jsonb;
-begin
-  if not public.is_mgr() then raise exception 'managers only'; end if;
-  with c as (
-    select l.id, l.stage, l.campaign_id, l.screen_dates, l.screen_fee,
-           l.created_at >= p_from and l.created_at < p_to is_new,
-           case when l.source = 'FACEBOOK' or exists (select 1 from public.lead_refs r where r.lead_id = l.id and r.ref like 'fb:%') then 'form'
-                when l.source in ('INTERAKT', 'WHATSAPP') or exists (select 1 from public.wa_ctwa w where w.lead_id = l.id) then 'wa'
-                else 'other' end kind,
-           nullif(btrim(l.extra->>'form'), '') form,
-           exists (select 1 from public.calls k where k.lead_id = l.id and k.connected and k.ai_call_id is null
-                      and coalesce(k.source, '') <> 'ai') spoke
-      from public.leads l
-     where not coalesce(l.contact_only, false)
-       and ((l.created_at >= p_from and l.created_at < p_to) or (l.last_enquiry_at >= p_from and l.last_enquiry_at < p_to))),
-  f as (
-    select c.kind,
-           case c.kind when 'form' then coalesce(c.form, 'Form name not recorded')
-                       when 'wa' then coalesce((select p.name from public.campaigns p where p.id = c.campaign_id), 'No program')
-                       else 'Other sources' end name,
-           c.is_new, c.spoke or c.stage = 'won' contacted,
-           c.stage = 'won' or (c.stage in ('interested', 'negotiation') and c.screen_dates in ('yes', 'next') and c.screen_fee = 'yes' and c.spoke)
-             or exists (select 1 from public.meta_capi_events e where e.lead_id = c.id and e.event = 'QualifiedLead') qualified,
-           c.stage = 'won' paid, c.stage = 'lost' lost
-      from c)
-  select jsonb_build_object('at', now(), 'rows', coalesce(jsonb_agg(jsonb_build_object('kind', kind, 'name', name, 'n', n, 'repeat', rep,
-           'contacted', ct, 'qualified', q, 'paid', pd, 'lost', ls) order by kind, n desc, name), '[]'::jsonb))
-    into res
-    from (select kind, name, count(*) n, count(*) filter (where not is_new) rep, count(*) filter (where contacted) ct,
-                 count(*) filter (where qualified) q, count(*) filter (where paid) pd, count(*) filter (where lost) ls
-            from f group by 1, 2) z;
-  return res;
-end $$;
-grant execute on function public.ads_week_counts(timestamptz, timestamptz) to authenticated;
 
 notify pgrst, 'reload schema';
