@@ -2935,7 +2935,7 @@ case'campQr':qrModal(id).catch(fail);break;case'qrUse':qrUse(id,t);break;case'qr
 let qT;
 document.addEventListener('input',e=>{
   const t=e.target;
-  if(t.id==='lq'){S.lf.q=t.value;S.page=0;clearTimeout(qT);qT=setTimeout(()=>V.leads.load().catch(fail),350)}
+  if(t.id==='lq'){S.lf.q=t.value;S.page=0;clearTimeout(qT);qT=setTimeout(()=>V.leads.load().catch(fail),/^\s*\S{1,2}\s*$/.test(t.value)?1500:350)}   // one or two letters are searched the slow way: only when nothing more is typed
   else if(t.dataset.sp&&t.type!=='checkbox'&&t.tagName!=='SELECT'){if(t.dataset.sp==='sourcesText')S.sd.sources=t.value.split('\n').map(s=>s.trim());else if(t.dataset.sp==='languagesText')S.sd.languages=t.value.split('\n').map(s=>s.trim()).filter(Boolean);else if(t.dataset.sp==='lostReasonsText')S.sd.lostReasons=t.value.split('\n').map(s=>s.trim()).filter(Boolean);else if(t.dataset.sp.startsWith('ai.agents.')){S.sd.ai.agents[t.dataset.sp.slice(10)]=t.value.trim()}else setPath(S.sd,t.dataset.sp,t.value);if(!S.sdirty){S.sdirty=true;const b=$('[data-act="saveSet"]');if(b)b.disabled=false}}
 });
 document.addEventListener('change',async e=>{
