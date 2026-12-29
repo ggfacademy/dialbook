@@ -261,6 +261,9 @@ class MainActivity : BaseActivity() {
         if (note.isNotEmpty()) box.add(text(note, 13f, ON_NAVY), 8)
     }
 
+    /** The customer may have paid and nobody has checked it yet (supabase/payment-alert.sql). */
+    private fun mayHavePaid(l: JSONObject) = Fmt.parse(l.optString("pay_alert_at")) > 0
+
     /** One lead as a card: initials, name, number, what is next, and a Call button. */
     private fun leadCard(l: JSONObject): LinearLayout {
         val now = System.currentTimeMillis()
@@ -275,6 +278,7 @@ class MainActivity : BaseActivity() {
         val st = row()
         st.addView(pill(l.optString("stage").replace('_', ' ').replaceFirstChar { it.uppercase() }, FG, BG))
         when {
+            mayHavePaid(l) -> st.add(text("₹ May have paid: check it", 13f, CALL, true), 8)
             fu in 1L until now -> st.add(text("Overdue · " + Fmt.when_(fu), 13f, DANGER, true), 8)
             fu > 0 -> st.add(text(Fmt.when_(fu), 13f, ACCENT, true), 8)
             l.optInt("call_count") == 0 -> st.add(text("Not called yet", 13f, CALL, true), 8)
@@ -307,8 +311,8 @@ class MainActivity : BaseActivity() {
         }
         body.add(hs, 12)
         val list = column(0); body.add(list, 12)
-        var path = "/rest/v1/leads?select=id,name,phone,city,stage,next_follow_up_at,last_outcome,call_count,priority" +
-            "&assigned_to=eq.${p.userId}&stage=not.in.(won,lost)&dnd=eq.false&order=next_follow_up_at.asc.nullslast,created_at.asc&limit=200"
+        var path = "/rest/v1/leads?select=id,name,phone,city,stage,next_follow_up_at,last_outcome,call_count,priority,pay_alert_at" +
+            "&assigned_to=eq.${p.userId}&stage=not.in.(won,lost)&dnd=eq.false&order=pay_alert_at.desc.nullslast,next_follow_up_at.asc.nullslast,created_at.asc&limit=200"
         when (filter) {
             "hot" -> path += "&priority=eq.hot"
             "new" -> path += "&call_count=eq.0"
@@ -338,22 +342,27 @@ class MainActivity : BaseActivity() {
     private fun followUpsTab(body: LinearLayout) {
         val p = Prefs(this)
         val list = column(0); body.add(list)
-        val path = "/rest/v1/leads?select=id,name,phone,city,stage,next_follow_up_at,last_outcome,call_count,priority" +
+        val path = "/rest/v1/leads?select=id,name,phone,city,stage,next_follow_up_at,last_outcome,call_count,priority,pay_alert_at" +
             "&assigned_to=eq.${p.userId}&stage=not.in.(won,lost)&dnd=eq.false&next_follow_up_at=lt.${Uri.encode(Fmt.iso(endOfToday()))}" +
-            "&order=next_follow_up_at.asc&limit=200"
+            "&order=pay_alert_at.desc.nullslast,next_follow_up_at.asc&limit=200"
         keptList(list, "followups", "Could not load follow-ups", { Api.get(this, path) }) { arr ->
             if (arr.length() == 0) { list.add(emptyState("No follow-ups due today. 🎉")); return@keptList }
             val now = System.currentTimeMillis()
             val all = (0 until arr.length()).map { arr.getJSONObject(it) }
-            val over = all.filter { Fmt.parse(it.optString("next_follow_up_at")) < now }
-            val later = all - over.toSet()
+            val paid = all.filter { mayHavePaid(it) }
+            val over = all.filter { !mayHavePaid(it) && Fmt.parse(it.optString("next_follow_up_at")) < now }
+            val later = all - over.toSet() - paid.toSet()
             val steps = mutableListOf<() -> Unit>()
+            if (paid.isNotEmpty()) {
+                steps.add { list.add(text("May have paid: check first · ${paid.size}", 15f, CALL, true)) }
+                paid.forEach { l -> steps.add { list.add(leadCard(l), 8) } }
+            }
             if (over.isNotEmpty()) {
-                steps.add { list.add(text("Overdue · ${over.size}", 15f, DANGER, true)) }
+                steps.add { list.add(text("Overdue · ${over.size}", 15f, DANGER, true), if (paid.isEmpty()) 0 else 18) }
                 over.forEach { l -> steps.add { list.add(leadCard(l), 8) } }
             }
             if (later.isNotEmpty()) {
-                steps.add { list.add(text("Later today · ${later.size}", 15f, ACCENT, true), if (over.isEmpty()) 0 else 18) }
+                steps.add { list.add(text("Later today · ${later.size}", 15f, ACCENT, true), if (over.isEmpty() && paid.isEmpty()) 0 else 18) }
                 later.forEach { l -> steps.add { list.add(leadCard(l), 8) } }
             }
             inSteps(list, steps)
