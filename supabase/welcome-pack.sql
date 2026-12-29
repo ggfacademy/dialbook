@@ -103,6 +103,6 @@ select public.program_sync();
 
 -- 4. Every hour, after the Training calendar sync
 select cron.unschedule('program-sync') where exists (select 1 from cron.job where jobname = 'program-sync');
-select cron.schedule('program-sync', '7 * * * *', $$ select public.program_sync() $$);
+select cron.schedule('program-sync', '20 * * * *', $$ select public.program_sync() $$);
 
 notify pgrst, 'reload schema';

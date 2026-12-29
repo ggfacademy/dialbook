@@ -65,30 +65,30 @@ create or replace function public.wa_unread_count() returns integer language sql
            where l.assigned_to = auth.uid() and w.direction = 'in' and w.read_at is null) end
 $function$;
 
--- 4. Lead summary (Dashboard, menu badge): two narrow passes over leads instead of copying every column and
---    scanning the copy six times. Same numbers (checked for admin, caller, one program, one caller).
+-- 4. Lead summary (Dashboard, menu badge): one narrow pass over leads instead of copying every column and
+--    scanning the copy six times (29 Dec 2026: one pass instead of two, and nothing is sorted on the disk any more).
+--    Same numbers (checked for admin, caller, one program, one caller).
 create or replace function public.lead_summary(p_agent uuid default null, p_campaign uuid default null, p_tz text default 'Asia/Kolkata')
  returns jsonb language plpgsql stable security definer set search_path to 'public'
 as $function$
-declare agent uuid := p_agent; res jsonb; st jsonb;
+declare agent uuid := p_agent; res jsonb;
   t0 timestamptz := date_trunc('day', now() at time zone public.safe_tz(p_tz)) at time zone public.safe_tz(p_tz);
 begin
   if not public.is_active() then raise exception 'not approved'; end if;
   if not public.is_mgr() then agent := auth.uid(); end if;
   select jsonb_build_object(
-    'total', count(*),
-    'overdue', count(*) filter (where stage not in ('won','lost') and next_follow_up_at < now()),
-    'today', count(*) filter (where stage not in ('won','lost') and next_follow_up_at >= now() and next_follow_up_at < t0 + interval '1 day'),
-    'fresh', count(*) filter (where call_count = 0 and stage not in ('won','lost')),
-    'unassigned', count(*) filter (where assigned_to is null))
+    'total', coalesce(sum(n), 0), 'overdue', coalesce(sum(late), 0), 'today', coalesce(sum(due), 0), 'fresh', coalesce(sum(fresh), 0), 'unassigned', coalesce(sum(free), 0),
+    'stages', coalesce(jsonb_object_agg(stage, jsonb_build_object('n', n, 'value', v)), '{}'::jsonb))
     into res
-    from public.leads
-   where (agent is null or assigned_to = agent) and (p_campaign is null or campaign_id = p_campaign) and not contact_only;
-  select coalesce(jsonb_object_agg(stage, jsonb_build_object('n', n, 'value', v)), '{}'::jsonb) into st
-    from (select stage, count(*) n, coalesce(sum(value),0) v from public.leads
+    from (select stage, count(*) n, coalesce(sum(value), 0) v,
+                 count(*) filter (where stage not in ('won','lost') and next_follow_up_at < now()) late,
+                 count(*) filter (where stage not in ('won','lost') and next_follow_up_at >= now() and next_follow_up_at < t0 + interval '1 day') due,
+                 count(*) filter (where call_count = 0 and stage not in ('won','lost')) fresh,
+                 count(*) filter (where assigned_to is null) free
+            from public.leads
            where (agent is null or assigned_to = agent) and (p_campaign is null or campaign_id = p_campaign) and not contact_only
            group by stage) t;
-  return res || jsonb_build_object('stages', st);
+  return res;
 end $function$;
 
 -- 6. (29 Dec 2026) The website stood still for 15 seconds while 75 WhatsApp messages went out: every message changes a lead, every open
@@ -131,6 +131,25 @@ revoke all on function public.lead_search(text, uuid[]) from public, anon;
 grant execute on function public.lead_search(text, uuid[]) to authenticated;
 
 notify pgrst, 'reload schema';
+
+-- 8. (29 Dec 2026) The phone app and the website stood still for seconds. The free server has too little memory and moves parts of it to the
+--    disk: reading all leads or all messages took 0.4 to 1.9 seconds the first time and 0.01 seconds straight after it. So everything
+--    that runs often must look things up through an index and never read a whole table. Same results, checked old against new:
+--      meta_capi_reached (meta-unreachable.sql)  after every unanswered call: read all messages, now three lookups
+--      today_progress    (sales-tools.sql)       targets of the day: 1.5 s for the whole team, now about 0.02 s
+--      course_video_due  (course-video.sql)      every 2 minutes: looked at every lead, now only at those who wrote in the last 23 hours
+--      team_inbox        (team-chat.sql)         every open page and phone, all the time: checked the rights per message, now per chat
+--      lead_summary      (part 4 above)          one pass
+--    The text indexes of leads collect up to 512 KB of news before they are tidied, not 4 MB: many short waits instead of a few long ones.
+alter index public.leads_search set (gin_pending_list_limit = 512);
+alter index if exists public.leads_note_trgm set (gin_pending_list_limit = 512);
+alter index if exists public.leads_name_trgm set (gin_pending_list_limit = 512);
+alter index if exists public.leads_tags_trgm set (gin_pending_list_limit = 512);
+alter index if exists public.leads_source_trgm set (gin_pending_list_limit = 512);
+--    Timed jobs no longer start in the same second (four to nine of them did at :00, :05, :10 …). The times are set in the file of each job:
+--    openai-capi 1-59/2 · meta-capi 3-58/5 · speed-to-lead 1-56/5 · ai-backup 4-59/5 · ai-sync 5-55/10 · dialbook-fb-fetch 7-52/15 ·
+--    kumud-retry 2-47/15 · training-cal-fetch 10,40 · training-cal-apply 15,45 · campaign-autolink 0,30 · program-sync 20.
+--    A new job: take a minute that is still free, and never :00 or :30.
 
 -- Tried and removed: text indexes on city, state, company, email, source_detail and phone for the lead search.
 -- With row security on, Postgres still read every lead, so they only slowed down saving. That is why part 7 goes through a function.

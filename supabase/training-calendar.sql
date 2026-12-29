@@ -132,7 +132,7 @@ grant execute on function public.training_cal_status() to authenticated;
 
 -- Every 30 minutes: fetch, and a few minutes later read the answer
 select cron.unschedule(jobid) from cron.job where jobname in ('training-cal-fetch', 'training-cal-apply');
-select cron.schedule('training-cal-fetch', '*/30 * * * *', $c$ select public.training_cal_fetch() $c$);
-select cron.schedule('training-cal-apply', '2,32 * * * *', $c$ select public.training_cal_apply() $c$);
+select cron.schedule('training-cal-fetch', '10,40 * * * *', $c$ select public.training_cal_fetch() $c$);
+select cron.schedule('training-cal-apply', '15,45 * * * *', $c$ select public.training_cal_apply() $c$);
 
 notify pgrst, 'reload schema';

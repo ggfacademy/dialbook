@@ -59,8 +59,12 @@ end $$;
 -- My conversations: the team one and every private chat that has messages, newest first, with unread counts
 create or replace function public.team_inbox() returns table(channel text, last_at timestamptz, last_body text, last_sender uuid, unread int)
 language sql stable security definer set search_path = public as $$
-  with mine as (
-    select distinct m.channel from public.team_messages m where public.team_can(m.channel)
+  with recursive ch as (       -- every chat that has messages, found by jumping through the index: the rights are checked once per chat, not per message
+    (select m.channel from public.team_messages m order by m.channel limit 1)
+    union all
+    select (select m.channel from public.team_messages m where m.channel > ch.channel order by m.channel limit 1) from ch where ch.channel is not null
+  ), mine as (
+    select ch.channel from ch where ch.channel is not null and public.team_can(ch.channel)
     union select 'team'
   )
   select c.channel,

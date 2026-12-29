@@ -142,7 +142,7 @@ update public.settings
 
 -- 4. Every 5 minutes during the day (the function itself checks the AI calling hours)
 select cron.unschedule('ai-backup') where exists (select 1 from cron.job where jobname = 'ai-backup');
-select cron.schedule('ai-backup', '*/5 4-13 * * *', $cron$
+select cron.schedule('ai-backup', '4-59/5 4-13 * * *', $cron$
   select net.http_post(
     url := 'https://yyrovakknsuanlolrlth.supabase.co/functions/v1/ai',
     headers := jsonb_build_object('Content-Type', 'application/json',

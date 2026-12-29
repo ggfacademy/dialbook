@@ -14,14 +14,16 @@
 -- Applied via the Supabase tools. Safe to run again. Runs after meta-capi.sql and qualified-lead.sql.
 
 -- has the lead answered a call or written to us on WhatsApp?
+-- (Three questions instead of one with "or": each finds its answer through an index. Before, all 37,000 messages were read after every
+--  unanswered call: 0.01 to 1.9 seconds, whenever the server had moved them out of its small memory. 29 Dec 2026)
+create index if not exists wa_messages_in_phone on public.wa_messages (phone_key) where direction = 'in';
 create or replace function public.meta_capi_reached(p_lead uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.calls c
                   where c.lead_id = p_lead and c.connected and coalesce(c.direction, '') in ('outgoing', 'incoming'))
-      or exists (select 1 from public.wa_messages m
-                  where m.direction = 'in'
-                    and (m.lead_id = p_lead
-                         or m.phone_key = (select l.phone_key from public.leads l where l.id = p_lead and coalesce(l.phone_key, '') <> '')))
+      or exists (select 1 from public.wa_messages m where m.lead_id = p_lead and m.direction = 'in')
+      or exists (select 1 from public.leads l join public.wa_messages m on m.phone_key = l.phone_key and m.direction = 'in'
+                  where l.id = p_lead and l.phone_key <> '')
 $$;
 revoke execute on function public.meta_capi_reached(uuid) from anon, authenticated, public;
 

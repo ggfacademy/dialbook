@@ -138,6 +138,6 @@ $$;
 grant execute on function public.openai_capi_status() to authenticated;
 
 select cron.unschedule(jobid) from cron.job where jobname = 'openai-capi';
-select cron.schedule('openai-capi', '*/2 * * * *', $c$ select public.openai_capi_run() $c$);
+select cron.schedule('openai-capi', '1-59/2 * * * *', $c$ select public.openai_capi_run() $c$);
 
 notify pgrst, 'reload schema';

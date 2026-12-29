@@ -94,4 +94,4 @@ alter table public.leads enable trigger user;
 --     -> coalesce(nullif(l.name, ''), l.phone) || case when l.call_group = 1 then ' (✅ yes to dates and fee)' else '' end
 --   and not coalesce(l.contact_only, false)
 --     -> and not coalesce(l.contact_only, false) and coalesce(l.call_group, 0) <> 3
-select cron.alter_job(jobid, schedule := '*/5 * * * *') from cron.job where jobname = 'speed-to-lead';
+select cron.alter_job(jobid, schedule := '1-56/5 * * * *') from cron.job where jobname = 'speed-to-lead';

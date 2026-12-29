@@ -163,7 +163,7 @@ $$;
 grant execute on function public.meta_capi_status() to authenticated;
 
 select cron.unschedule(jobid) from cron.job where jobname = 'meta-capi';
-select cron.schedule('meta-capi', '*/5 * * * *', $c$ select public.meta_capi_run() $c$);
+select cron.schedule('meta-capi', '3-58/5 * * * *', $c$ select public.meta_capi_run() $c$);
 
 notify pgrst, 'reload schema';
 
