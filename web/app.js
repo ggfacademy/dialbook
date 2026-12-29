@@ -594,6 +594,16 @@ function fuList(list,compact){
 }
 
 /* LEADS */
+/* The search box: the database looks the text up once (lead_search, with an index), then the list and the tab counters read only those leads.
+   More than 100 matches, fewer than 3 letters or a database without the function: every query filters by itself, as before. */
+const srchText=q=>String(q||'').replace(/[%,()*\\"]/g,' ').trim();
+const srchCamps=s=>{const lc=s.toLowerCase();return S.campaigns.filter(c=>c.name.toLowerCase().includes(lc)).map(c=>c.id)};
+async function leadFind(){
+  const s=srchText(S.lf.q);if(s.length<3||S.noFind){S.lqHit=null;return}
+  const {data,error}=await sb.rpc('lead_search',{p_q:s,p_camps:srchCamps(s)});
+  if(error&&/PGRST202|lead_search/.test(`${error.code||''} ${error.message||''}`))S.noFind=true;
+  if(srchText(S.lf.q)===s)S.lqHit=!error&&Array.isArray(data)?{s,ids:data}:null;   // the text may have changed while the answer was on its way
+}
 function leadQuery(select='*',opts,f=S.lf){
   let q=sb.from('leads').select(select,opts);
   if(!isMgr())q=q.eq('assigned_to',S.me.id);
@@ -614,8 +624,9 @@ function leadQuery(select='*',opts,f=S.lf){
   const dcol=S.hasEnq?'last_enquiry_at':'created_at';
   if(f.from)q=q.gte(dcol,iso(new Date(f.from+'T00:00:00').getTime()));
   if(f.to)q=q.lt(dcol,iso(new Date(f.to+'T00:00:00').getTime()+DAY));
-  const s=f.q.replace(/[%,()*\\"]/g,' ').trim();
-  if(s){const d0=s.replace(/\D/g,''),d=d0.length>10?d0.slice(-10):d0;const lc=s.toLowerCase();const camps=S.campaigns.filter(c=>c.name.toLowerCase().includes(lc)).map(c=>c.id);
+  const s=srchText(f.q),hit=S.lqHit;
+  if(s&&hit&&hit.s===s)q=q.in('id',hit.ids.length?hit.ids:['00000000-0000-0000-0000-000000000000']);
+  else if(s){const d0=s.replace(/\D/g,''),d=d0.length>10?d0.slice(-10):d0,camps=srchCamps(s);
     // name, phone, city, company, email, course (tags), notes, source and campaign name
     q=q.or([`name.ilike.%${s}%`,`city.ilike.%${s}%`,`state.ilike.%${s}%`,`company.ilike.%${s}%`,`email.ilike.%${s}%`,`source.ilike.%${s}%`,`source_detail.ilike.%${s}%`,`note.ilike.%${s}%`,...(S.hasTagsText?[`tags_text.ilike.%${s}%`]:[]),...(camps.length?[`campaign_id.in.(${camps.join(',')})`]:[]),...(d.length>=3?[`phone_key.like.%${d}%`]:[])].join(','))}
   return q;
@@ -709,7 +720,7 @@ V.leads={mount(){const f=S.lf;
    <button class="btn sm ghost more-btn" data-act="moreF" aria-expanded="${!!S.moreF}">${S.moreF?'Fewer filters':'More filters'}${!S.moreF&&['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length?` (${['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length} on)`:''}</button>
    ${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div>${splitOn()?`<div class="lsplit"><div id="vb" class="lsplit-list">${loadingHTML}</div><div class="lsplit-pane" id="leadPane">${paneEmpty()}</div></div>`:`<div id="vb">${loadingHTML}</div>`}`;
 },async load(){
-  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;ltabsCount(rv);
+  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;await leadFind().catch(()=>{S.lqHit=null});if(rv!==S.rv||tok!==S.lqTok)return;ltabsCount(rv);
   const so=S.lsort,sk=so.k==='came'?(S.hasEnq?'last_enquiry_at':'created_at'):so.k;
   let lq=leadQuery('*',{count:'exact'});lq=sk?lq.order(sk,{ascending:so.asc,nullsFirst:false}).order('updated_at',{ascending:false}):lq.order('updated_at',{ascending:false});
   let res;try{res=await R(lq.range(from,from+S.PS-1))}catch(e){
@@ -2567,7 +2578,7 @@ function xlSheet(wb,{name,rows,sl,total}){
 function saveCSV(name,rows){return saveXLSX(String(name).replace(/\.csv$/i,'.xlsx'),rows)}
 async function fetchAll(mk,onProg){const out=[];for(let p=0;;p++){const {data}=await R(mk().range(p*1000,p*1000+999));out.push(...data);onProg&&onProg(out.length);if(data.length<1000)break}return out}
 async function exportLeads(){toast('Preparing export…');try{
-  const ls=await fetchAll(()=>leadQuery('*').order('created_at'));
+  await leadFind().catch(()=>{S.lqHit=null});const ls=await fetchAll(()=>leadQuery('*').order('created_at'));
   saveCSV(`leads-${toDateInput(now())}.csv`,[['Name','Phone','Alternate phone','Email','City','State','Company','Source','Campaign','Assigned to','Stage','Priority','Deal value','Tags','Notes','Calls','Last outcome','Last call','Next follow-up','Added','Do not call'],...ls.map(l=>[l.name,l.phone,l.alt_phone,l.email,l.city,l.state||'',l.company,l.source,camp(l.campaign_id)?.name||'',nameOf(l.assigned_to),stage(l.stage)?.name||l.stage,l.priority,l.value||'',(l.tags||[]).join('; '),l.note,l.call_count,dispo(l.last_outcome)?.name||'',fmtDT(l.last_call_at),fmtDT(l.next_follow_up_at),fmtDT(l.created_at),l.dnd?'Yes':''])])}catch(e){fail(e)}}
 async function exportCalls(){toast('Preparing export…');try{
   const cs=await fetchAll(()=>callsQuery());
@@ -2605,7 +2616,27 @@ window.addEventListener('popstate',e=>{if(!S.me)return;const st=e.state||{};
   go(v,{back:true})});
 let liveT;
 document.addEventListener('focusout',e=>{if(S.dwStale&&e.target.closest&&e.target.closest('#dwInfo')){S.dwStale=false;setTimeout(()=>{const ae=document.activeElement;if(S.openLead&&!(ae&&ae.closest&&ae.closest('#dwInfo')&&ae.matches('input:not([type=checkbox]),textarea')))loadDrawer().catch(()=>{})},400)}});
-function onLive(){clearTimeout(liveT);liveT=setTimeout(()=>{const v=V[S.view];if(v&&v.live!==false&&v.load&&!$('#md').innerHTML)v.load().catch(()=>{});if(S.openLead){const ae=document.activeElement;if(ae&&ae.matches&&ae.matches('#dwInfo input:not([type=checkbox]),#dwInfo textarea'))S.dwStale=true;else loadDrawer().catch(()=>{})}updateBadge();waBadge()},1500)}
+/* Something changed in the database (a lead, call or message). While WhatsApp messages go out, hundreds of changes come in a row, so an open
+   page reloads 1.5 seconds after the first change and then, while changes keep coming, only every 8 seconds (later if a reload is slow), never
+   while one is still running. A page in a background tab waits until it is opened again. The chat on the screen always updates at once. */
+let liveBusy=false,liveMore=false,liveSoon=false,liveNext=0,liveLast=0;
+function onLive(p){
+  const chat=S.view==='wa'&&!!S.wa.lead&&p?.table==='wa_messages'&&p.new?.lead_id===S.wa.lead;
+  if(document.hidden||liveBusy){liveMore=true;liveSoon=liveSoon||chat;return}
+  if(liveT&&(!chat||liveSoon))return;   // already on its way
+  clearTimeout(liveT);liveSoon=liveSoon||chat;
+  liveT=setTimeout(liveLoad,liveSoon?1500:Math.max(1500,liveNext-now()));
+}
+async function liveLoad(){
+  liveT=0;if(document.hidden){liveMore=true;return}
+  liveBusy=true;liveMore=liveSoon=false;const t0=now(),v=V[S.view],jobs=[updateBadge(),waBadge()];
+  if(v&&v.live!==false&&v.load&&!$('#md').innerHTML)jobs.push((async()=>v.load())());
+  if(S.openLead){const ae=document.activeElement;if(ae&&ae.matches&&ae.matches('#dwInfo input:not([type=checkbox]),#dwInfo textarea'))S.dwStale=true;else jobs.push((async()=>loadDrawer())())}
+  await Promise.race([Promise.allSettled(jobs),new Promise(r=>setTimeout(r,45e3))]);   // a request that never answers must not stop the refresh
+  liveBusy=false;liveNext=now()+Math.min(60e3,Math.max(t0-liveLast<20e3?8e3:1500,(now()-t0)*5));liveLast=t0;
+  if(liveMore)onLive();
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&liveMore)onLive()});
 async function loadBase(){
   const [t,c,s]=await Promise.all([R(sb.from('profiles').select('*').order('created_at')),R(sb.from('campaigns').select('*').order('created_at',{ascending:false})),R(sb.from('settings').select('data').eq('id',1).maybeSingle())]);
   S.team=t.data;S.campaigns=c.data;S.cfg={...clone(DEF),...(s.data?.data||{})};S.cfg.ai={...DEF.ai,...(S.cfg.ai||{})};

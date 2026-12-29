@@ -300,12 +300,12 @@ begin
          set steps = jsonb_set(jsonb_set(steps, '{0,params}', to_jsonb(p)), '{0,header_url}', to_jsonb(poster))
        where campaign_id = c.id and auto_enroll and steps->0->>'template_id' = tpl::text   -- by program, so a flow can be renamed
          and (steps->0->>'params' is distinct from p or steps->0->>'header_url' is distinct from poster);
-      -- the Tamil message of day 1 (gactamilintamil, since 28 Dec 2026) shows the pamphlet
+      -- the Tamil message of day 1 (gac_promo_tamil; Interakt refuses gactamilintamil with error 500) shows the pamphlet
       update public.nurture_sequences s
-         set steps = (select jsonb_agg(case when st->>'template_id' in (select id::text from public.wa_templates where name = 'gactamilintamil') then st || jsonb_build_object('header_url', card) else st end order by i)
+         set steps = (select jsonb_agg(case when st->>'template_id' in (select id::text from public.wa_templates where name in ('gac_promo_tamil', 'gactamilintamil')) then st || jsonb_build_object('header_url', card) else st end order by i)
                         from jsonb_array_elements(s.steps) with ordinality x(st, i))
        where s.campaign_id = c.id and s.auto_enroll
-         and exists (select 1 from jsonb_array_elements(s.steps) st join public.wa_templates w on w.id::text = st->>'template_id' and w.name = 'gactamilintamil'
+         and exists (select 1 from jsonb_array_elements(s.steps) st join public.wa_templates w on w.id::text = st->>'template_id' and w.name in ('gac_promo_tamil', 'gactamilintamil')
                       where st->>'header_url' is distinct from card);
     end if;
     perform public.payment_release(c.id);   -- nobody keeps waiting when the code is there, however it got there
