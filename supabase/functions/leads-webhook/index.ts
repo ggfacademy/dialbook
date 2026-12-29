@@ -195,7 +195,8 @@ async function handleGeneric(src: Obj, p: Obj): Promise<Response> {
   const o = flatten(p);
   const cfg = src.config || {};
   const fm: Obj = cfg.field_map || {};
-  const pairs: Array<[string, string]> = Object.entries(o).filter(([, v]) => typeof v !== "object").map(([k, v]) => [fm[k] || k, String(v)]);
+  const pairs: Array<[string, string]> = Object.entries(o).filter(([k, v]) => typeof v !== "object" && k !== "enquiry_id")   // the number our own enquiry page gives each enquiry (see refKey), nothing for the caller
+    .map(([k, v]) => [fm[k] || k, String(v)]);
   const m = mapAnswers(pairs);
   const noteKeys = ["message", "comments", "comment", "query", "query_message", "requirement", "remarks", "subject", "enquiry", "query_product_name", "product"];
   const refKey = Object.keys(o).find((k) => ["unique_query_id", "query_id", "lead_id", "id", "enquiry_id"].includes(k.toLowerCase()));

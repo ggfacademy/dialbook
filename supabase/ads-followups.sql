@@ -4,6 +4,7 @@
 --  2. "Not interested now" leads are tagged "Not now". A daily job puts them back in their caller's Follow-ups 3 to 14 days
 --     before their program's next batch on the Training calendar: lost in the last 180 days, at most once every 60 days,
 --     at most 15 a day per caller. The caller gets a team-chat alert. No message goes to the customer.
+--     People who wrote "Not interested" to us themselves stay Lost (owner's decision, 29 Dec 2026).
 --  3. ads_week_counts(): leads per Meta form and per WhatsApp program for a week, for Reports → Weekly ads counts.
 -- Run once in the Supabase SQL editor (safe to run again).
 
@@ -108,6 +109,19 @@ begin
            order by c.active desc nulls last, c.name limit 1);
 end $$;
 
+-- "Not interested", "no longer needed": written to us by the person themselves since their last enquiry, and nothing like
+-- YES, PAY, CALL or LATER after it. They stay Lost (owner, 29 Dec 2026); only leads that a caller marked come back.
+create or replace function public.lead_said_no(p_lead uuid, p_since timestamptz) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.wa_messages m
+     where m.lead_id = p_lead and m.direction = 'in' and m.created_at >= p_since - interval '1 hour' and length(m.body) < 200
+       and m.body ~* '(\m(not|n[o'']t) ?(at all |really |very |so |now |yet |any ?more )?(interested|intrested|intersted|needed|required)|\mno (longer|more) (needed|interested|required)|\mno (need|interest)\M|\m(don.?t|do not) (want|need)\M|\m(vendam|venda|vaddu|beda)\M|\mnahin? chahiye|வேண்டாம்|వద్దు|नहीं चाहिए|ಬೇಡ)'
+       and not exists (select 1 from public.wa_messages y where y.lead_id = m.lead_id and y.direction = 'in' and y.created_at > m.created_at
+                          and public.wa_reply_action(y.body) in ('yes', 'pay', 'call', 'later')))
+$$;
+revoke execute on function public.lead_said_no(uuid, timestamptz) from anon, authenticated, public;
+
 -- the daily job. Settings → data.notNow can change it: {"on":true,"days":14,"cap":15,"gap":60,"age":180}
 -- A lead whose caller is paused in Settings → Lead assignment (or switched off) goes to whoever gets new leads for that
 -- language now, the same way as a new lead. "cap" counts each caller's own leads and the ones moved to them.
@@ -124,22 +138,17 @@ declare
   today date := (now() at time zone 'Asia/Kolkata')::date;
   h int := extract(hour from now() at time zone 'Asia/Kolkata');
   due timestamptz; snd uuid; o record; r record; nw uuid; tot int := 0;
+  done jsonb; cand jsonb; pick jsonb; num jsonb;   -- brought back today, who could come back, who does, and how many per caller
 begin
   if coalesce((cfg->>'on')::boolean, true) = false then return 0; end if;
   due := case when h between 9 and 18 then now() else public.ist_day_at(case when h >= 19 then 1 else 0 end) end;
   snd := (select id from public.profiles where role = 'admin' and active order by created_at limit 1);
-  create temp table if not exists nn_cand(id uuid, owner uuid, moved boolean, language text, source text, campaign_id uuid,
-    uid text, starts date, city text, lost_at timestamptz) on commit drop;
-  create temp table if not exists nn_pick(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text,
-    lost_on date) on commit drop;
-  create temp table if not exists nn_done(owner uuid, n int) on commit drop;
-  truncate nn_cand; truncate nn_pick; truncate nn_done;
   -- brought back earlier today (if the job is run again by hand), so the daily limit holds
-  insert into nn_done select l.assigned_to, count(*) from public.activities a join public.leads l on l.id = a.lead_id
-   where a.data ? 'notnow' and a.created_at >= public.ist_day_at(0, interval '0') group by 1;
-  insert into nn_cand
-  select l.id, l.assigned_to, (p.id is null or not p.active or l.assigned_to::text = any(paused)), l.language, l.source,
-         l.campaign_id, b.uid, b.starts, b.city, l.lost_at
+  select coalesce(jsonb_object_agg(x.o, x.c), '{}') into done
+    from (select l.assigned_to o, count(*) c from public.activities a join public.leads l on l.id = a.lead_id
+           where a.data ? 'notnow' and a.created_at >= public.ist_day_at(0, interval '0') and l.assigned_to is not null group by 1) x;
+  select coalesce(jsonb_agg(jsonb_build_object('id', l.id, 'owner', l.assigned_to, 'moved', p.id is null or not p.active or l.assigned_to::text = any(paused),
+           'language', l.language, 'source', l.source, 'campaign_id', l.campaign_id, 'uid', b.uid, 'starts', b.starts, 'city', b.city, 'lost_at', l.lost_at)), '[]') into cand
     from public.leads l
     left join public.profiles p on p.id = l.assigned_to
     cross join lateral (
@@ -153,36 +162,45 @@ begin
      and l.lost_at > now() - make_interval(days => age)
      and not coalesce(l.dnd, false) and not coalesce(l.contact_only, false) and l.campaign_id is not null
      and not exists (select 1 from public.activities a
-                      where a.lead_id = l.id and a.data ? 'notnow' and a.created_at > now() - make_interval(days => gap));
+                      where a.lead_id = l.id and a.data ? 'notnow' and a.created_at > now() - make_interval(days => gap))
+     and not public.lead_said_no(l.id, coalesce(l.last_enquiry_at, l.created_at));
   -- each caller's own leads, most recently lost first
-  insert into nn_pick
-  select x.id, x.owner, false, x.owner, x.uid, x.starts, x.city, (x.lost_at at time zone 'Asia/Kolkata')::date
-    from (select c.*, row_number() over (partition by c.owner order by c.lost_at desc) rn from nn_cand c where not c.moved) x
-   where x.rn <= cap - coalesce((select d.n from nn_done d where d.owner = x.owner), 0);
+  select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'owner', x.owner, 'moved', false, 'old_owner', x.owner, 'uid', x.uid, 'starts', x.starts, 'city', x.city,
+           'lost_on', (x.lost_at at time zone 'Asia/Kolkata')::date)), '[]') into pick
+    from (select c.*, row_number() over (partition by c.owner order by c.lost_at desc) rn
+            from jsonb_to_recordset(cand) as c(id uuid, owner uuid, moved boolean, uid text, starts date, city text, lost_at timestamptz) where not c.moved) x
+   where x.rn <= cap - coalesce((done->>(x.owner::text))::int, 0);
+  select coalesce(jsonb_object_agg(x.o, x.c), '{}') into num from (select n->>'owner' o, count(*) c from jsonb_array_elements(pick) n group by 1) x;
   -- leads of people who no longer take leads
-  for r in select * from nn_cand c where c.moved order by c.lost_at desc limit cap * 4 loop
+  for r in select * from jsonb_to_recordset(cand) as c(id uuid, owner uuid, moved boolean, language text, source text, campaign_id uuid, uid text, starts date, city text, lost_at timestamptz)
+            where c.moved order by c.lost_at desc limit cap * 4 loop
     nw := public.pick_assignee(r.language, r.source, r.campaign_id);
-    continue when nw is null
-      or (select count(*) from nn_pick where owner = nw) + coalesce((select d.n from nn_done d where d.owner = nw), 0) >= cap;
-    insert into nn_pick values (r.id, nw, true, r.owner, r.uid, r.starts, r.city, (r.lost_at at time zone 'Asia/Kolkata')::date);
+    continue when nw is null or coalesce((num->>(nw::text))::int, 0) + coalesce((done->>(nw::text))::int, 0) >= cap;
+    pick := pick || jsonb_build_object('id', r.id, 'owner', nw, 'moved', true, 'old_owner', r.owner, 'uid', r.uid, 'starts', r.starts, 'city', r.city,
+                                       'lost_on', (r.lost_at at time zone 'Asia/Kolkata')::date);
+    num := num || jsonb_build_object(nw::text, coalesce((num->>(nw::text))::int, 0) + 1);
   end loop;
-  update public.leads l set stage = 'followup', next_follow_up_at = due from nn_pick n where l.id = n.id and not n.moved;
+  update public.leads l set stage = 'followup', next_follow_up_at = due from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date)
+   where l.id = n.id and not n.moved;
   update public.leads l set stage = 'followup', next_follow_up_at = due, assigned_to = n.owner
-    from nn_pick n where l.id = n.id and n.moved;
+    from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date)
+   where l.id = n.id and n.moved;
   insert into public.activities(lead_id, kind, text, data)
-  select n.id, 'assign', '', jsonb_build_object('to', n.owner) from nn_pick n where n.moved;
+  select n.id, 'assign', '', jsonb_build_object('to', n.owner)
+    from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date) where n.moved;
   insert into public.activities(lead_id, kind, text, data)
   select n.id, 'note', 'Not interested now (lost on ' || to_char(n.lost_on, 'FMDD Mon') || '): back in Follow-ups for the '
          || n.city || ' batch starting ' || to_char(n.starts, 'FMDD Mon YYYY') || '. Please call once to offer it.'
          || case when n.moved then ' Moved here from ' || coalesce((select p.name from public.profiles p where p.id = n.old_owner), 'no one')
                  || ', who no longer takes leads.' else '' end,
          jsonb_build_object('notnow', n.uid)
-    from nn_pick n;
+    from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date);
   get diagnostics tot = row_count;
   if snd is not null then
     for o in select n.owner, count(*) c, (array_agg(n.id))[1] one,
                     string_agg(distinct n.city || ' (' || to_char(n.starts, 'FMDD Mon') || ')', ', ') b
-               from nn_pick n join public.profiles p on p.id = n.owner and p.active
+               from jsonb_to_recordset(pick) as n(id uuid, owner uuid, moved boolean, old_owner uuid, uid text, starts date, city text, lost_on date)
+               join public.profiles p on p.id = n.owner and p.active
               where n.owner <> snd group by n.owner loop
       insert into public.team_messages(channel, sender_id, body, lead_id)
       values (public.team_dm(snd, o.owner), snd,

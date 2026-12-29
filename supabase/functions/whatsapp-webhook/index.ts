@@ -68,7 +68,7 @@ async function hmacHex(secret: string, body: string): Promise<string> {
   return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type Incoming = { phone: string; body: string; id: string; at?: string; name?: string; media?: string; fromMe?: boolean; hint?: string; ad?: AdClick | null };
+type Incoming = { phone: string; body: string; id: string; at?: string; name?: string; media?: string; url?: string; fromMe?: boolean; hint?: string; ad?: AdClick | null };
 type AdClick = { ctwa_clid: string; ad_id: string };
 
 /** The first value of a key anywhere in a payload (e.g. ctwa_clid inside referral / meta data). */
@@ -330,7 +330,7 @@ async function storeIncoming(acc: Obj, m: Incoming) {
   const row: Obj = {
     account_id: acc.id, lead_id: lead.id, phone_key: pkey(m.phone),
     direction: m.fromMe ? "out" : "in", sender_id: m.fromMe ? acc.owner_id : null,
-    body: m.body || "", media_type: m.media || null, status: m.fromMe ? "sent" : "received",
+    body: m.body || "", media_type: m.media || null, ...(m.url ? { media_url: m.url } : {}), status: m.fromMe ? "sent" : "received",
     provider_id: mid, created_at: m.at || new Date(ev.at).toISOString(), auto_answer: !!screen || place,
   };
   const put = await admin.from("wa_messages").insert(row).select("id").single();
@@ -530,7 +530,7 @@ async function handleEvolution(acc: Obj, p: Obj) {
 /* ---------------- Interakt ---------------- */
 // Interakt posts { type, data: { customer, message } }. "message_received" is a customer message;
 // "message_api_*" / "message_campaign_*" report on templates sent by the CRM or by Interakt campaigns.
-export function interaktText(msg: Obj): { body: string; media?: string } {
+export function interaktText(msg: Obj): { body: string; media?: string; url?: string } {
   let raw: unknown = msg?.message ?? "";
   if (typeof raw === "string" && /^\s*\{/.test(raw)) { try { raw = JSON.parse(raw); } catch { /* plain text */ } }
   if (raw && typeof raw === "object") {
@@ -539,21 +539,23 @@ export function interaktText(msg: Obj): { body: string; media?: string } {
     raw = r?.title ? [r.title, r.description].filter(Boolean).join(" – ") : j.button?.text || j.text?.body || j.body || j.caption || JSON.stringify(j);
   }
   const kind = String(msg?.message_content_type || "").toLowerCase();
-  const media = ["image", "video", "document", "audio", "sticker"].find((k) => kind.includes(k));
-  const body = String(raw || "").trim() || (media ? `[${media}]` : "");
-  return { body, media };
+  // a photo or file: media_url is Interakt's public link to it, and without a caption the text is the word "None"
+  const url = /^https:\/\/\S+$/.test(String(msg?.media_url || "")) ? String(msg.media_url) : undefined;
+  const media = ["image", "video", "document", "audio", "sticker"].find((k) => kind.includes(k)) || (url ? "document" : undefined);
+  const text = String(raw || "").trim();
+  return { body: (media && /^(none|null)$/i.test(text) ? "" : text) || (media ? `[${media}]` : ""), media, url };
 }
 export function isInterakt(p: Obj) { return typeof p?.type === "string" && p?.data && typeof p.data === "object" && ("customer" in p.data || "message" in p.data); }
 
 async function handleInterakt(acc: Obj, p: Obj) {
   const type = String(p.type || ""), d = p.data || {}, c = d.customer || {}, msg = d.message || {};
   const phone = String(c.channel_phone_number || `${String(c.country_code || "").replace(/\D/g, "")}${c.phone_number || ""}`);
-  const { body, media } = interaktText(msg);
+  const { body, media, url } = interaktText(msg);
   if (type === "message_received") {
     const hint = adHints({ message: msg, customer: { traits: c.traits }, referral: d.referral, meta: d.meta_data }).join(" · ");
     if (hint) console.log("interakt ad details:", hint);
     const ad = adClick({ message: msg, customer: { traits: c.traits }, referral: d.referral, meta: d.meta_data });
-    await storeIncoming(acc, { phone, body, media, id: String(msg.id || ""), name: c.traits?.name || undefined, at: msg.received_at_utc || undefined, hint, ad });
+    await storeIncoming(acc, { phone, body, media, url, id: String(msg.id || ""), name: c.traits?.name || undefined, at: msg.received_at_utc || undefined, hint, ad });
     return;
   }
   const st = (type.match(/_(sent|delivered|read|failed)$/) || [])[1];

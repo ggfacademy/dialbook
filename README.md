@@ -289,6 +289,22 @@ proofs out of it. It works inside the 24-hour reply window. Providers: Meta and 
 For Interakt this format works (sends a real attachment):
 `{"countryCode":"+91","phoneNumber":"{{to_local}}","type":"{{media_type}}","data":{"message":"{{text}}","mediaUrl":"{{media_url}}","fileName":"{{file_name}}"}}`
 
+### Payment alert (a customer may have paid)
+
+Run `supabase/payment-alert.sql` once, before the **whatsapp-webhook** version that saves photo links. Fees are paid
+outside Dialpro, so nobody sees a payment by itself: with the GPay scanner the customer sends the screenshot on WhatsApp,
+on the CFTI website the details come to the admin by mail.
+
+- **When**: a customer writes that they have paid (English, Tamil, Telugu, Hindi, Kannada), or sends a photo or file after
+  they got the payment code or while they are in Interested / Payment pending.
+- **What happens**: the caller gets a Team chat message, and the lead is on top of **Follow-ups** with **Paid?** until it is
+  Converted, the caller has spoken to the customer, or somebody presses **Not a payment**. The stage does not change by
+  itself, and the customer gets no message. At most one alert per lead every 6 hours.
+- **Off**: **Automations → For your team → Payment alert**.
+
+Photos, files and voice messages that customers send show in the WhatsApp chat. Before 29 December 2026 only the word
+"None" was saved for them; those can only be looked up in Interakt.
+
 ### Kumud Gemstones leads (separate from training)
 
 `supabase/functions/kumud-webhook` takes leads from the **Kumud** Facebook / Instagram Page, through Kumud's own Meta app
@@ -428,6 +444,8 @@ supabase/pipeline-contacts.sql       keeps the contact list out of Pipeline coun
 supabase/conversion.sql              hot leads from form answers, new enquiries due at once, 2-minute WhatsApp nurture, speed-to-lead report
 supabase/auto-messages.sql           automatic WhatsApp after a not-connected call and on stage changes (e.g. Payment pending)
 supabase/automations.sql             the Automations page: last-7-days numbers, last runs, saving a lead nurture flow (after auto-messages.sql)
+supabase/payment-alert.sql           tells the caller when a customer may have paid (before automations.sql and the whatsapp-webhook function)
+supabase/ads-followups.sql           no answer is never Lost; "Not interested now" leads come back before their batch
 supabase/sales-tools.sql             lost reasons, daily targets, contact-list batches, Facebook check every 15 minutes
 supabase/team-chat.sql               team chat between telecallers, managers and admins (website and phone app)
 supabase/team-files.sql              photos and files in team chat (private storage bucket, up to 10 MB)

@@ -19,13 +19,13 @@ begin
      where created_at > t0 and (text like 'Nurture: %' or text like 'Asked on WhatsApp%' or text in ('AI reply', 'Away message', 'Training video sent (automatic)', 'Poster sent (they wrote first)')
        or text like 'WhatsApp is blocking marketing%' or text like 'New batch added:%' or text like 'AI call started automatically%'
        or text like 'Course linked automatically%' or text like 'Added to campaign%' or text like 'WhatsApp reply%'
-       or text like 'Lead called and the call was missed%' or kind in ('enquiry', 'created') or text like 'Moved from the contact list%' or data ?| array['ask_screen', 'notnow'])
+       or text like 'Lead called and the call was missed%' or kind in ('enquiry', 'created') or text like 'Moved from the contact list%' or data ?| array['ask_screen', 'notnow', 'pay_alert'])
   )
   select jsonb_build_object(
            'ask_city', count(*) filter (where text like 'Asked on WhatsApp which%'), 'ask_place', count(*) filter (where text like 'Asked on WhatsApp where%'),
            'ask_screen', count(distinct lead_id) filter (where data ? 'ask_screen'), 'agent', count(*) filter (where text = 'AI reply'), 'away', count(*) filter (where text = 'Away message'),
            'video', count(*) filter (where text = 'Training video sent (automatic)'), 'poster', count(*) filter (where text = 'Poster sent (they wrote first)'), 'blocked', count(*) filter (where text like 'WhatsApp is blocking%'),
-           'newbatch', count(*) filter (where text like 'New batch added:%'), 'notnow', count(*) filter (where data ? 'notnow'),
+           'newbatch', count(*) filter (where text like 'New batch added:%'), 'notnow', count(*) filter (where data ? 'notnow'), 'payalert', count(*) filter (where data ? 'pay_alert'),
            'backup', count(*) filter (where text like 'AI call started automatically%'), 'autolink', count(*) filter (where text like 'Course linked%' or text like 'Added to campaign%'),
            'stop', count(*) filter (where text like 'WhatsApp reply%do not contact%'), 'callback', count(*) filter (where text like 'Lead called and%'),
            'replies', count(*) filter (where text like 'WhatsApp reply%'), 'again', count(distinct lead_id) filter (where kind = 'enquiry'), 'oldc', count(*) filter (where text like 'Moved from the contact list%'),
