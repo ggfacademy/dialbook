@@ -113,8 +113,9 @@ end $$;
 -- the like only when the message is not about something else ("hostel not needed", "experience not required?").
 create or replace function public.wa_says_no(p text) returns boolean language sql immutable as $$
   select length(coalesce(p, '')) between 1 and 199
-     and p ~* '(\m(not|n[o'']t) ?(at all |really |very |so |now |yet |any ?more )?(int[er]+e?st[a-z]*|need(ed)?|required)|\mint[er]+e?st (illa|illai|ledu|nahin?)\M|\mno (longer|more) (needed|interested|required)|\mno (need|int[er]+e?st)\M|\m(don.?t|do not) (want|need)\M|\m(vendam|venda|vaddu|beda)\M|\mnahin? chahiye|வேண்டாம்|வேணாம்|விருப்பம் ?இல்லை|விருப்பமில்லை|தேவை ?இல்லை|தேவையில்லை|వద్దు|ఆసక్తి లేదు|అవసరం లేదు|नहीं चाहिए|नही चाहिए|रुचि नहीं|ಬೇಡ|ಆಸಕ್ತಿ ಇಲ್ಲ)'
-     and (p ~* 'int[er]+e?st' or p !~* '(\?|\m(online|offline|hostel|room|stay|food|accom[a-z]*|experience|certificate|degree|qualification|loan|laptop|batch|month|next|later)\M)')
+     and p ~* '(\m(not|n[o'']t) ?(at all |really |very |so |now |yet |any ?more )?(int[er]+e?st[a-z]*|need(ed)?|required)|\mint[er]+e?st(ed)? (illa|illai|ledu|nahin?)\M|\mno (longer|more) (needed|interested|required)|\mno (need|int[er]+e?st(ed)?)\M|\m(don.?t|do not) (want|need)\M|\m(vendam|venda|vaddu|beda)\M|\mnahin? chahiye|வேண்டாம்|வேணாம்|விருப்பம் ?இல்லை|விருப்பமில்லை|தேவை ?இல்லை|தேவையில்லை|వద్దు|ఆసక్తి లేదు|అవసరం లేదు|नहीं चाहिए|नही चाहिए|रुचि नहीं|ಬೇಡ|ಆಸಕ್ತಿ ಇಲ್ಲ)'
+     and (p ~* '(\m(not|n[o'']t|no) ?(at all |really |very |so |now |yet |any ?more |longer |more )?int[er]+e?st|int[er]+e?st(ed)? (illa|illai|ledu|nahin?)\M|விருப்பம் ?இல்லை|விருப்பமில்லை|ఆసక్తి లేదు|रुचि नहीं|ಆಸಕ್ತಿ ಇಲ್ಲ)'
+       or p !~* '(\?|\m(online|offline|hostel|room|stay|food|accom[a-z]*|experience|certificate|degree|qualification|loan|laptop|batch|month|next|later)\M)')
 $$;
 
 -- "Not interested", "no longer needed": written to us by the person themselves since their last enquiry, and nothing after it
@@ -127,8 +128,11 @@ language sql stable security definer set search_path = public as $$
      where m.lead_id = p_lead and m.direction = 'in' and m.created_at >= p_since - interval '1 hour' and public.wa_says_no(m.body)
        and not exists (select 1 from public.wa_messages y where y.lead_id = m.lead_id and y.direction = 'in' and y.created_at > m.created_at
                           and (public.wa_reply_action(y.body) in ('yes', 'pay', 'call', 'later')
-                            or (y.body ~* '\m(interested|intrested|join|joining|admission|enrol|enroll|register|fees?|batch|syllabus|course details|mistake)\M'
-                                and y.body !~* '\m(not|no|never|stop|don.?t|do not)\M'))))
+                            -- "I am interested", "I want to join", or a question about the course; not a reason for the no ("fees too high", "joined another batch")
+                            or ((y.body ~* '\m(interested|intrested)\M|\m(want|like|wish|ready|going|will|can|shall|may|how|need) ([^ ]+ ){0,2}(join|attend|enrol|enroll|register|apply|admission|the course|this course)\M|\mjoin (pan+a|avv?ali|karna|hona|aaga|ma+dbeku)|\m(register|enrol|enroll|reserve|book) (my|me|a)\M|\m(course|fees?|batch|training|class|admission) (details?|dates?|timings?|process)\M|\msyllabus\M'
+                                 or (y.body ~* '\m(fees?|batch|batches|syllabus|course|class|classes|training|admission|seats?|details|dates?|payment)\M'
+                                     and y.body ~* '\?|\m(what|when|which|how|where|send|share|tell|give|need|know|please|pls|plz|inform|any|next|is|are|available|upcoming|evlo|eppo|entha|enta|eppudu|kitna|kab|eshtu|yavaga)\M'))
+                                and not public.wa_says_no(y.body) and y.body !~* '\m(not|no|never|stop|don.?t|didn.?t|do not|already|joined|was|high|higher|costly|expensive|too much|more for me|jy?ada|zyada|jaa?sth?i|ekkuva|adhigam|problem|cancel|why|remove|delete|wrong|spam|block)\M|\m(can.?t|cannot|unable to) (join|pay|afford|attend)\M|\m(an)?other (institut|academy|colleg|cent|place|compan|training)'))))
 $$;
 revoke execute on function public.lead_said_no(uuid, timestamptz) from anon, authenticated, public;
 

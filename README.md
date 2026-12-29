@@ -301,6 +301,7 @@ on the CFTI website the details come to the admin by mail.
   Converted, the caller has spoken to the customer, or somebody presses **Not a payment**. The stage does not change by
   itself, and the customer gets no message. More photos within 6 hours bring no second alert while nobody has checked the
   first one. Once it is checked (**Not a payment**, or a call that was answered), the next photo can bring a new alert.
+  **Not a payment** also puts the lead back on the day that was planned with the last call.
 - **Lost** leads: only the message and a note. **Do not contact**: the same, only when they write that they paid, and only to
   the managers, so that nobody calls them.
 - **Off**: **Automations → For your team → Payment alert**.

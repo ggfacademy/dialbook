@@ -824,7 +824,7 @@ async function fuNotes(ids){const out={};
 const fuLate=f=>{const m=Math.round((now()-f)/6e4);return m<60?m+' min late':m<1440?Math.round(m/60)+' h late':(Math.round(m/1440)===1?'1 day late':Math.round(m/1440)+' days late')};
 function fuHeadB(){return `<tr><th class="f-due">Due</th><th class="b-lead">Lead</th><th class="b-ph">Phone</th><th class="b-lang" title="Language, then the form answers: dates · fee">Lang · Form</th><th class="b-prog">Program</th><th>Stage</th><th class="f-last">Last call · note</th><th class="r b-calls" title="Calls made to or from this lead so far">Calls</th>${isMgr()?'<th class="b-who">Assigned</th>':''}<th class="r"><span class="sr-only">Actions</span></th></tr>`}
 /* One follow-up as a table row (wide screens) */
-function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at),late=f<now(),d=dispo(l.last_outcome),pn=camp(l.campaign_id)?.name;
+function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at||l.pay_alert_at),late=f<now(),d=dispo(l.last_outcome),pn=camp(l.campaign_id)?.name;
   const tm=new Date(f).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}),dt=new Date(f).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
   const tags=[l.contact_only?'Contact list':'',...(l.tags||[])].filter(Boolean),tip=[l.name,fmtPh(l.phone),l.city,l.language,...tags].filter(Boolean).join(' · ');
   const oc=l.last_call_at?(d?.name||l.last_outcome||'Outcome not logged'):'';
@@ -844,7 +844,7 @@ function fuRowB(l,tab,nt){const f=ts(l.next_follow_up_at),late=f<now(),d=dispo(l
    ${isMgr()?`<td class="b-who" title="${esc(l.assigned_to?nameOf(l.assigned_to):'Unassigned')}"><div class="cut${l.assigned_to?' who-c':''}">${l.assigned_to?`${avatar(nameOf(l.assigned_to),'xs',l.assigned_to)}<span>${esc(nameOf(l.assigned_to))}</span>`:'<span class="muted">Unassigned</span>'}</div></td>`:''}
    <td class="r acts-td"><div class="row-acts"><button class="btn rm-btn" data-act="rowMenu" data-id="${l.id}" title="Reschedule, stage, priority" aria-label="Quick actions for ${esc(l.name)}" aria-haspopup="menu">⋮</button>${l.dnd?'':`<a class="btn call" href="tel:${esc(normPhone(l.phone))}" title="Call ${esc(l.name)}" aria-label="Call ${esc(l.name)}">${ic('phone')}</a><button class="btn wa" data-act="waOpen" data-id="${l.id}" title="WhatsApp" aria-label="WhatsApp ${esc(l.name)}">${ic('msg')}</button>`}</div></td></tr>`}
 /* One follow-up row: when, who, last call, and quick actions */
-function fuRow(l,tab){const f=ts(l.next_follow_up_at),d=dispo(l.last_outcome),late=f<now();
+function fuRow(l,tab){const f=ts(l.next_follow_up_at||l.pay_alert_at),d=dispo(l.last_outcome),late=f<now();
   const lateBy=late?fuLate(f):'';
   const c=camp(l.campaign_id);
   return `<div class="fu-row${late?' late':''}" data-act="lead" data-id="${l.id}">
