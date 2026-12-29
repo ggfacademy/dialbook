@@ -92,7 +92,7 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'bad answer');
   end if;
   create temp table if not exists tmp_tb (uid text primary key, title text, starts date, ends date, location text, notes text) on commit drop;
-  delete from tmp_tb;
+  delete from tmp_tb where true;   -- the API refuses a delete without a condition
   insert into tmp_tb select distinct on (p.uid) p.* from public.training_cal_parse_text(r.content, c.keywords) p where p.ends >= current_date - 90 order by p.uid, p.starts desc;
   insert into public.training_batches(uid, title, starts, ends, location, notes, updated_at)
     select uid, title, starts, ends, location, notes, now() from tmp_tb
