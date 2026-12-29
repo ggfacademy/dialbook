@@ -640,9 +640,10 @@ const LTABS=()=>{const pay=S.cfg.stages.find(x=>/pay/i.test(x.name));const has=i
     ...(has('interested')?[['int','Interested',{stage:'interested'}]]:[]),...(pay?[['pay',pay.name,{stage:pay.id}]]:[])]};
 const ltabOn=set=>['fu','prio','stage','scr'].every(k=>(S.lf[k]||'')===(set[k]||''));
 function ltabsHTML(){const c=S.ltc||{};return LTABS().map(([id,l,set])=>`<button class="ltab${ltabOn(set)?' on':''}${id==='over'?' red':''}" role="tab" aria-selected="${ltabOn(set)}" data-act="ltab" data-v="${id}">${esc(l)}<span class="num">${c[id]??'…'}</span></button>`).join('')}
-async function ltabsCount(rv,tok){const base={...S.lf,fu:'',prio:'',stage:'',scr:''};
+const ltBase=()=>({...S.lf,fu:'',prio:'',stage:'',scr:''});
+async function ltabsCount(rv,tok){const base=ltBase();
   const rs=await Promise.all(LTABS().map(([id,,set])=>leadQuery('id',{count:'exact',head:true},{...base,...set}).then(r=>[id,r.error?'–':(r.count??0)],()=>[id,'–'])));
-  if(rv!==S.rv||tok!==S.lqTok)return;S.ltc=Object.fromEntries(rs);const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
+  if(rv!==S.rv||tok!==S.lqTok)return;S.ltc=Object.fromEntries(rs);S.ltOf=JSON.stringify(base);const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
 const thSort=(k,label)=>{const on=S.lsort.k===k;return `<button class="th-sort${on?' on':''}" data-act="lSort" data-v="${k}" title="Sort by ${esc(label.toLowerCase())}">${esc(label)}<span aria-hidden="true">${on?(S.lsort.asc?'▲':'▼'):'↕'}</span></button>`};
 /* When the lead came in (added, or enquired again) and from where; never-called leads older than 30 minutes are flagged */
 function cameIn(l){const t=ts(l.last_enquiry_at||l.created_at);if(!t)return '<span class="muted">—</span>';const age=now()-t;
@@ -723,7 +724,7 @@ V.leads={mount(){const f=S.lf;
    <button class="btn sm ghost more-btn" data-act="moreF" aria-expanded="${!!S.moreF}">${S.moreF?'Fewer filters':'More filters'}${!S.moreF&&['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length?` (${['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length} on)`:''}</button>
    ${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div>${splitOn()?`<div class="lsplit"><div id="vb" class="lsplit-list">${loadingHTML}</div><div class="lsplit-pane" id="leadPane">${paneEmpty()}</div></div>`:`<div id="vb">${loadingHTML}</div>`}`;
 },async load(){
-  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;await leadFind().catch(()=>{S.lqHit=null});if(rv!==S.rv||tok!==S.lqTok)return;S.ltP=ltabsCount(rv,tok);
+  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1,skip=S.ltSkip&&S.ltOf===JSON.stringify(ltBase());S.ltSkip=false;const from=S.page*S.PS;await leadFind().catch(()=>{S.lqHit=null});if(rv!==S.rv||tok!==S.lqTok)return;S.ltP=skip?null:ltabsCount(rv,tok);
   const so=S.lsort,sk=so.k==='came'?(S.hasEnq?'last_enquiry_at':'created_at'):so.k;
   let lq=leadQuery('*',{count:'exact'});lq=sk?lq.order(sk,{ascending:so.asc,nullsFirst:false}).order('updated_at',{ascending:false}):lq.order('updated_at',{ascending:false});
   let res;try{res=await R(lq.range(from,from+S.PS-1))}catch(e){
@@ -2603,7 +2604,7 @@ function renderNav(){
   $('#brandName').textContent=S.cfg.company||'Dialbook';{const gl=/global gold/i.test(S.cfg.company||''),lg=$('#brandLogo'),mk=$('.brand-mark');if(lg)lg.hidden=!gl;$('#brandName').hidden=gl;if(mk)mk.hidden=gl}$('#meName').innerHTML=S.me?`${avatar(S.me.name,'sm',S.me.id)}<span>${esc(S.me.name||'')}</span>`:'';if(S.me){$('#meName').dataset.act='memberEdit';$('#meName').dataset.id=S.me.id}$('#meRole').textContent=role()[0].toUpperCase()+role().slice(1);$('#meName').title=S.me?`${S.me.name||''} · ${$('#meRole').textContent} · your photo and details`:'';document.documentElement.dataset.view=S.view;lookCompany();
   {const lb=$('#lookBtn');if(lb){lb.hidden=!isAdmin();lb.innerHTML=`${ic('image')}<span>Look: ${lookNow()[2]}</span>`;lb.title='Choose the look and colour for everyone'}}
 }
-let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();if(v.load)v.load().catch(fail)}
+let animT;function render(){const v=V[S.view]||V.home;S.rv++;const mn=$('#main');mn.classList.add('anim');clearTimeout(animT);animT=setTimeout(()=>mn.classList.remove('anim'),3500);mn.innerHTML=v.mount();renderNav();liveDue.page=liveDue.tabs=S.ltSkip=false;liveRead.page=liveRead.tabs=now();if(v.load)v.load().catch(fail)}
 function go(v,o={}){if(v!=='leads'&&S.openLead&&!$('#dw')?.innerHTML){tStop('dw');S.openLead=null;S.lead=null}if(v!=='settings'){S.sd=null;S.sdirty=false}if(v!=='leads')S.sel.clear();S.view=v;render();window.scrollTo(0,0);
   // each page is a step in the browser history, so the phone's Back button goes to the previous page instead of leaving
   if(!o.back)try{const h=v==='home'?'':'#'+v,st=history.state||{},url=h||location.pathname+location.search;if(location.hash!==h&&!st.md&&!st.dw)history.pushState({v},'',url);else history.replaceState({v},'',url)}catch(e){}}
@@ -2620,32 +2621,52 @@ window.addEventListener('popstate',e=>{if(!S.me)return;const st=e.state||{};
   go(v,{back:true})});
 let liveT;
 document.addEventListener('focusout',e=>{if(S.dwStale&&e.target.closest&&e.target.closest('#dwInfo')){S.dwStale=false;setTimeout(()=>{const ae=document.activeElement;if(S.openLead&&!(ae&&ae.closest&&ae.closest('#dwInfo')&&ae.matches('input:not([type=checkbox]),textarea')))loadDrawer().catch(()=>{})},400)}});
-/* Something changed in the database (a lead, call or message). While WhatsApp messages go out, hundreds of changes come in a row, so an open
-   page reloads 1.5 seconds after the first change and then, while changes keep coming, only every 8 seconds (later if a reload is slow), never
-   while one is still running. A page in a background tab waits until it is opened again. An open lead or chat reloads only when that person's own
-   data changed (S.dwDue, S.wa.due); the chat on the screen always updates at once. */
-let liveBusy=false,liveMore=false,liveSoon=false,liveNext=0,liveLast=0,avAt=0;
+/* Something changed in the database (a lead, call or message). While WhatsApp messages go out, hundreds of changes come in a row, and a page that
+   is open all day must not read everything again each time. So a change only refreshes what it concerns: the WhatsApp badge (a customer wrote, or
+   a chat was read), the Follow-ups badge (leads and calls) and the open page if it shows such data. What was changed on this page shows after
+   1.5 seconds; changes by others as often as LIVE_GAP says: lists every 20 seconds, chats every 8, pages with totals once a minute (later if a
+   reload is slow). Never while a reload is still running. A page in a background tab waits until it is opened again. An open lead or chat reloads
+   only when that person's own data changed (S.dwDue, S.wa.due); the chat on the screen always updates at once. */
+const LIVE_GAP={wa:8e3,ai:8e3,leads:20e3,followups:20e3,pipeline:20e3},LIVE_PART={wa:8e3,fu:20e3,tabs:60e3};
+const liveGap=k=>LIVE_PART[k]||LIVE_GAP[S.view]||60e3;
+const liveDue={},liveRead={};   // what waits for its turn, and when each was read last. wa, fu: the two badges; page; tabs: the counts on the tabs of the Leads page
+let liveBusy=false,liveMore=false,liveSoon=false,liveNext=0,liveLast=0,liveAt=0,avAt=0,ownAt=0;
+const liveWait=()=>Math.min(S.openLead&&S.dwDue&&!listening()?0:Infinity,...Object.keys(liveDue).filter(k=>liveDue[k]).map(k=>(liveRead[k]||0)+liveGap(k)-now()));
 function onLive(p){
-  const id=p&&((p.table==='leads'?p.new?.id||p.old?.id:p.new?.lead_id||p.old?.lead_id)||'?');   // whose change it is; '?' = not told (a deleted call)
-  if(id&&(id==='?'||id===S.openLead))S.dwDue=true;if(id&&(id==='?'||id===S.wa.lead))S.wa.due=true;
-  const chat=!!id&&S.view==='wa'&&p.table==='wa_messages'&&id===S.wa.lead;
-  if(document.hidden||liveBusy){liveMore=true;liveSoon=liveSoon||chat;return}
-  if(liveT&&(!chat||liveSoon))return;   // already on its way
-  clearTimeout(liveT);liveSoon=liveSoon||chat;
-  liveT=setTimeout(liveLoad,liveSoon?1500:Math.min(30e3,Math.max(1500,liveNext-now())));
+  let soon=false;
+  if(p){const msg=p.table==='wa_messages',id=(p.table==='leads'?p.new?.id||p.old?.id:p.new?.lead_id||p.old?.lead_id)||'?';   // whose change it is; '?' = not told (a deleted call)
+    if(id==='?'||id===S.openLead)S.dwDue=true;if(id==='?'||id===S.wa.lead)S.wa.due=true;
+    if(!msg)liveDue.fu=true;else if(p.new?.direction!=='out')liveDue.wa=true;
+    if(V[S.view]?.live!==false&&(!msg||S.view==='wa')){liveDue.page=true;if(S.view==='leads')liveDue.tabs=true}
+    soon=now()-ownAt<6e3||(msg&&S.view==='wa'&&id===S.wa.lead)}
+  const w=liveWait();if(w===Infinity&&!liveMore)return;   // it concerns nothing on this page
+  liveSoon=liveSoon||soon;if(document.hidden||liveBusy){liveMore=true;return}
+  const at=now()+Math.max(1500,liveSoon?(liveRead.page||0)+3e3-now():Math.max(w,Math.min(30e3,liveNext-now())));
+  if(liveT&&liveAt<=at)return;   // already on its way
+  clearTimeout(liveT);liveAt=at;liveT=setTimeout(liveLoad,at-now());
 }
 async function liveLoad(){
   liveT=0;if(document.hidden){liveMore=true;return}
-  liveBusy=true;liveMore=liveSoon=false;const t0=now(),v=V[S.view],jobs=[updateBadge(),waBadge()];
+  const t0=now(),soon=liveSoon,v=V[S.view],jobs=[],turn=k=>{if(!liveDue[k]||(!soon&&t0-(liveRead[k]||0)<liveGap(k)))return false;liveDue[k]=false;liveRead[k]=t0;return true};
+  liveBusy=true;liveMore=liveSoon=false;
+  if(turn('fu'))jobs.push(updateBadge());if(turn('wa'))jobs.push(waBadge());
   if(v&&v.live!==false&&v.load&&!$('#md').innerHTML){
-    if(S.view==='wa'&&S.wa.lead&&!S.wa.due&&now()-(S.wa.at||0)<60e3&&$('#waMsgs'))S.wa.skipThread=true;   // only the list changed
-    jobs.push((async()=>{await v.load();await S.ltP})())}
+    if(turn('page')){
+      if(S.view==='wa'&&S.wa.lead&&!S.wa.due&&now()-(S.wa.at||0)<60e3&&$('#waMsgs'))S.wa.skipThread=true;   // only the list changed
+      S.ltSkip=S.view==='leads'&&!turn('tabs');
+      jobs.push((async()=>{await v.load();await S.ltP})())}
+    else if(S.view==='leads'&&turn('tabs'))jobs.push(ltabsCount(S.rv,S.lqTok))}
   if(S.openLead&&S.dwDue&&!listening()){const ae=document.activeElement;if(ae&&ae.matches&&ae.matches('#dwInfo input:not([type=checkbox]),#dwInfo textarea'))S.dwStale=true;else jobs.push((async()=>loadDrawer())())}
   await Promise.race([Promise.allSettled(jobs),new Promise(r=>setTimeout(r,45e3))]);   // a request that never answers must not stop the refresh
   liveBusy=false;liveNext=now()+Math.max(t0-liveLast<20e3?8e3:1500,Math.min(now()-t0,6e3)*5);liveLast=t0;
-  if(liveMore)onLive();
+  if(liveMore||liveWait()<Infinity)onLive();
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden)return;const due=liveT||liveMore;clearTimeout(liveT);liveT=0;liveNext=0;if(due)onLive()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;const w=liveT||liveMore;clearTimeout(liveT);liveT=0;liveNext=0;for(const k in liveRead)liveRead[k]=0;if(w)onLive()});
+/* What this page writes itself (not the questions that are sent like a change, nor the marks it sets on its own) */
+const ASKS=/\/rpc\/(dashboard_stats|lead_summary|today_progress|campaign_stats|ads_week_counts|speed_to_lead|automation_overview|wa_unread_count|wa_conversations|wa_mark_read|wa_sequence_report|team_inbox|team_unread|team_mark_read|lead_search|lead_lookup|existing_phone_keys|lost_reasons|newspaper_names|login_email|request_access|training_cal_apply|training_cal_status|openai_capi_status|meta_capi_status|batch_announce_preview|batch_announce_status|batch_interakt_list|contact_batch_preview|contact_batch_waiting)$|\/functions\/v1\/recordings/;
+function dbFetch(u,o){const url=String(u?.url||u).split('?')[0],r=fetch(u,o);
+  if(!/^(GET|HEAD)$/i.test(o?.method||'GET')&&/\/(rest|functions)\/v1\//.test(url)&&!ASKS.test(url)){ownAt=now();r.then(()=>{ownAt=now()},()=>{})}
+  return r}
 // A call recording that is playing in an open lead (or was paused less than a minute ago) is not cut off by a refresh
 const listening=()=>$$('#dwTl audio').some(a=>!a.ended&&(!a.paused||(a.currentTime>0&&now()-avAt<60e3)));
 document.addEventListener('timeupdate',()=>{avAt=now()},true);
@@ -4369,7 +4390,7 @@ async function boot(){
   if(!CFG.url||!CFG.anonKey||/YOUR-/.test(CFG.url+CFG.anonKey))return showSetupMissing();
   if(!window.supabase)return showAuth({text:'Could not load the sign-in library. Check your internet connection and reload.'});
   S.recovery=/type=recovery/.test(location.hash);
-  sb=window.supabase.createClient(CFG.url,CFG.anonKey);
+  sb=window.supabase.createClient(CFG.url,CFG.anonKey,{global:{fetch:dbFetch}});
   sb.auth.onAuthStateChange(ev=>{if(ev==='PASSWORD_RECOVERY'){S.recovery=true;setTimeout(showNewPass,0)}});
   const {data:{session}}=await sb.auth.getSession();
   if(!session)return showAuth(/error_description=/.test(location.hash)?{text:'That reset link has expired or was already used. Press Forgot password again.'}:undefined);
