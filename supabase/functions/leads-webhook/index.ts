@@ -9,7 +9,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 type Obj = Record<string, any>;
-const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json",
+  "Access-Control-Allow-Origin": "*" } });   // our own enquiry pages read whether the lead was saved
 
 async function hmacHex(secret: string, body: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -214,7 +215,8 @@ Deno.serve(async (req) => {
     if (url.searchParams.get("fb")) return await handleFacebook(req, url);
     const id = url.searchParams.get("s") || "";
     if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "Unknown source" }, 404);
-    const { data: src } = await admin.from("lead_sources").select("*").eq("id", id).maybeSingle();
+    const { data: src, error } = await admin.from("lead_sources").select("*").eq("id", id).maybeSingle();
+    if (error) { console.error("lead source", error.message); return json({ error: "Not saved, please try again in a minute" }, 503); }   // e.g. during a restart
     if (!src || !src.active) return json({ error: "Unknown or paused source" }, 404);
     if (req.method !== "POST") return json({ ok: true, message: "Send leads here with POST." });
     const raw = await req.text();
