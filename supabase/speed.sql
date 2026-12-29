@@ -57,11 +57,12 @@ begin
    order by c.at_last desc;
 end $function$;
 
--- 3. Unread WhatsApp badge: "is a manager / who am I" worked out once, not for every unread message.
+-- 3. Unread WhatsApp badge: a manager's number comes straight from the index of unread messages, a caller's from their own leads.
 create or replace function public.wa_unread_count() returns integer language sql stable security definer set search_path to 'public' as $function$
-  select count(*)::int from public.wa_messages w join public.leads l on l.id = w.lead_id
-   where w.direction = 'in' and w.read_at is null
-     and ((select public.is_mgr()) or l.assigned_to = (select auth.uid()))
+  select case when public.is_mgr()
+    then (select count(*)::int from public.wa_messages w where w.direction = 'in' and w.read_at is null and w.lead_id is not null)
+    else (select count(*)::int from public.leads l join public.wa_messages w on w.lead_id = l.id
+           where l.assigned_to = auth.uid() and w.direction = 'in' and w.read_at is null) end
 $function$;
 
 -- 4. Lead summary (Dashboard, menu badge): two narrow passes over leads instead of copying every column and
@@ -90,8 +91,46 @@ begin
   return res || jsonb_build_object('stages', st);
 end $function$;
 
+-- 6. (29 Dec 2026) The website stood still for 15 seconds while 75 WhatsApp messages went out: every message changes a lead, every open
+--    page then counts its leads again, and each counter read all 30,000 leads and old contacts.
+--    a) The counters (Hot, Overdue, Never called …) read this small index of the 4,000 real leads: about 3 ms instead of 25.
+create index if not exists leads_real on public.leads (stage, next_follow_up_at)
+  include (id, assigned_to, priority, call_count, call_group, campaign_id, value) where not contact_only;
+--    b) The index stays quick only while deleted row versions are cleaned up often: at 2 % of the table instead of 20 %.
+alter table public.leads set (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.05);
+alter table public.wa_messages set (autovacuum_vacuum_scale_factor = 0.05);
+
+-- 7. The search box on the Leads page. One search used to read all leads ten times (once for the list, once for each tab), 0.3 to 2 seconds each,
+--    and again after every change. Now the text is looked up once with an index: the ids of the leads that match and that the person may see,
+--    or null when it is not worth it (more than 100 matches, fewer than 3 letters): then the page filters as before.
+--    The page asks the database itself because row security does not let a normal query use this index.
+create index if not exists leads_search on public.leads using gin ((name || E'\n' || city || E'\n' || coalesce(state, '') || E'\n' || company || E'\n' || email
+  || E'\n' || source || E'\n' || source_detail || E'\n' || note || E'\n' || tags_text || E'\n' || coalesce(phone_key, '')) gin_trgm_ops);
+create or replace function public.lead_search(p_q text, p_camps uuid[] default null)
+ returns uuid[] language plpgsql stable security definer set search_path to 'public', 'extensions' set plan_cache_mode to 'force_custom_plan'
+as $function$
+declare me uuid := auth.uid(); boss boolean := public.is_mgr(); ids uuid[];
+  q text := btrim(coalesce(p_q, '')); d text := right(regexp_replace(coalesce(p_q, ''), '\D', '', 'g'), 10);
+begin
+  if not public.is_active() then raise exception 'not approved'; end if;
+  if length(q) < 3 then return null; end if;
+  select array_agg(x.id) into ids from (
+    select l.id from public.leads l
+     where ((l.name || E'\n' || l.city || E'\n' || coalesce(l.state, '') || E'\n' || l.company || E'\n' || l.email
+             || E'\n' || l.source || E'\n' || l.source_detail || E'\n' || l.note || E'\n' || l.tags_text || E'\n' || coalesce(l.phone_key, '')) ilike '%' || q || '%'
+         or (length(d) >= 3 and l.phone_key like '%' || d || '%' and
+            (l.name || E'\n' || l.city || E'\n' || coalesce(l.state, '') || E'\n' || l.company || E'\n' || l.email
+             || E'\n' || l.source || E'\n' || l.source_detail || E'\n' || l.note || E'\n' || l.tags_text || E'\n' || coalesce(l.phone_key, '')) ilike '%' || d || '%')
+         or l.campaign_id = any (p_camps))
+       and (boss or l.assigned_to = me)
+     limit 101) x;
+  if cardinality(ids) > 100 then return null; end if;
+  return coalesce(ids, '{}'::uuid[]);
+end $function$;
+revoke all on function public.lead_search(text, uuid[]) from public, anon;
+grant execute on function public.lead_search(text, uuid[]) to authenticated;
+
 notify pgrst, 'reload schema';
 
 -- Tried and removed: text indexes on city, state, company, email, source_detail and phone for the lead search.
--- With row security on, Postgres still read every lead, so they only slowed down saving. Search reads ~31k leads
--- in about 50 ms in the database; the slower times seen in the app come from the network and the exact count.
+-- With row security on, Postgres still read every lead, so they only slowed down saving. That is why part 7 goes through a function.

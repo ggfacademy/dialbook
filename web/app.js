@@ -594,6 +594,16 @@ function fuList(list,compact){
 }
 
 /* LEADS */
+/* The search box: the database looks the text up once (lead_search, with an index), then the list and the tab counters read only those leads.
+   More than 100 matches, fewer than 3 letters or a database without the function: every query filters by itself, as before. */
+const srchText=q=>String(q||'').replace(/[%,()*\\"]/g,' ').trim();
+const srchCamps=s=>{const lc=s.toLowerCase();return S.campaigns.filter(c=>c.name.toLowerCase().includes(lc)).map(c=>c.id)};
+async function leadFind(){
+  const s=srchText(S.lf.q);if(s.length<3||S.noFind){S.lqHit=null;return}
+  const {data,error}=await sb.rpc('lead_search',{p_q:s,p_camps:srchCamps(s)});
+  if(error&&/PGRST202|lead_search/.test(`${error.code||''} ${error.message||''}`))S.noFind=true;
+  if(srchText(S.lf.q)===s)S.lqHit=!error&&Array.isArray(data)?{s,ids:data}:null;   // the text may have changed while the answer was on its way
+}
 function leadQuery(select='*',opts,f=S.lf){
   let q=sb.from('leads').select(select,opts);
   if(!isMgr())q=q.eq('assigned_to',S.me.id);
@@ -614,8 +624,9 @@ function leadQuery(select='*',opts,f=S.lf){
   const dcol=S.hasEnq?'last_enquiry_at':'created_at';
   if(f.from)q=q.gte(dcol,iso(new Date(f.from+'T00:00:00').getTime()));
   if(f.to)q=q.lt(dcol,iso(new Date(f.to+'T00:00:00').getTime()+DAY));
-  const s=f.q.replace(/[%,()*\\"]/g,' ').trim();
-  if(s){const d0=s.replace(/\D/g,''),d=d0.length>10?d0.slice(-10):d0;const lc=s.toLowerCase();const camps=S.campaigns.filter(c=>c.name.toLowerCase().includes(lc)).map(c=>c.id);
+  const s=srchText(f.q),hit=S.lqHit;
+  if(s&&hit&&hit.s===s)q=q.in('id',hit.ids.length?hit.ids:['00000000-0000-0000-0000-000000000000']);
+  else if(s){const d0=s.replace(/\D/g,''),d=d0.length>10?d0.slice(-10):d0,camps=srchCamps(s);
     // name, phone, city, company, email, course (tags), notes, source and campaign name
     q=q.or([`name.ilike.%${s}%`,`city.ilike.%${s}%`,`state.ilike.%${s}%`,`company.ilike.%${s}%`,`email.ilike.%${s}%`,`source.ilike.%${s}%`,`source_detail.ilike.%${s}%`,`note.ilike.%${s}%`,...(S.hasTagsText?[`tags_text.ilike.%${s}%`]:[]),...(camps.length?[`campaign_id.in.(${camps.join(',')})`]:[]),...(d.length>=3?[`phone_key.like.%${d}%`]:[])].join(','))}
   return q;
@@ -626,9 +637,9 @@ const LTABS=()=>{const pay=S.cfg.stages.find(x=>/pay/i.test(x.name));const has=i
     ...(has('interested')?[['int','Interested',{stage:'interested'}]]:[]),...(pay?[['pay',pay.name,{stage:pay.id}]]:[])]};
 const ltabOn=set=>['fu','prio','stage','scr'].every(k=>(S.lf[k]||'')===(set[k]||''));
 function ltabsHTML(){const c=S.ltc||{};return LTABS().map(([id,l,set])=>`<button class="ltab${ltabOn(set)?' on':''}${id==='over'?' red':''}" role="tab" aria-selected="${ltabOn(set)}" data-act="ltab" data-v="${id}">${esc(l)}<span class="num">${c[id]??'…'}</span></button>`).join('')}
-async function ltabsCount(rv){const base={...S.lf,fu:'',prio:'',stage:'',scr:''};
+async function ltabsCount(rv,tok){const base={...S.lf,fu:'',prio:'',stage:'',scr:''};
   const rs=await Promise.all(LTABS().map(([id,,set])=>leadQuery('id',{count:'exact',head:true},{...base,...set}).then(r=>[id,r.error?'–':(r.count??0)],()=>[id,'–'])));
-  if(rv!==S.rv)return;S.ltc=Object.fromEntries(rs);const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
+  if(rv!==S.rv||tok!==S.lqTok)return;S.ltc=Object.fromEntries(rs);const b=$('#ltabs');if(b)b.innerHTML=ltabsHTML()}
 const thSort=(k,label)=>{const on=S.lsort.k===k;return `<button class="th-sort${on?' on':''}" data-act="lSort" data-v="${k}" title="Sort by ${esc(label.toLowerCase())}">${esc(label)}<span aria-hidden="true">${on?(S.lsort.asc?'▲':'▼'):'↕'}</span></button>`};
 /* When the lead came in (added, or enquired again) and from where; never-called leads older than 30 minutes are flagged */
 function cameIn(l){const t=ts(l.last_enquiry_at||l.created_at);if(!t)return '<span class="muted">—</span>';const age=now()-t;
@@ -709,7 +720,7 @@ V.leads={mount(){const f=S.lf;
    <button class="btn sm ghost more-btn" data-act="moreF" aria-expanded="${!!S.moreF}">${S.moreF?'Fewer filters':'More filters'}${!S.moreF&&['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length?` (${['stage','source','prio','scr','lang','fu'].filter(k=>f[k]).length} on)`:''}</button>
    ${['stage','camp','agent','source','prio','scr','lang','fu','from','to'].some(k=>f[k])||f.q?'<button class="btn sm ghost flt-clear" data-act="lfClear">Clear all filters</button>':''}</div><div class="ltabs" id="ltabs" role="tablist" aria-label="Quick views">${ltabsHTML()}</div>${splitOn()?`<div class="lsplit"><div id="vb" class="lsplit-list">${loadingHTML}</div><div class="lsplit-pane" id="leadPane">${paneEmpty()}</div></div>`:`<div id="vb">${loadingHTML}</div>`}`;
 },async load(){
-  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;ltabsCount(rv);
+  const rv=S.rv,tok=S.lqTok=(S.lqTok||0)+1;const from=S.page*S.PS;await leadFind().catch(()=>{S.lqHit=null});if(rv!==S.rv||tok!==S.lqTok)return;S.ltP=ltabsCount(rv,tok);
   const so=S.lsort,sk=so.k==='came'?(S.hasEnq?'last_enquiry_at':'created_at'):so.k;
   let lq=leadQuery('*',{count:'exact'});lq=sk?lq.order(sk,{ascending:so.asc,nullsFirst:false}).order('updated_at',{ascending:false}):lq.order('updated_at',{ascending:false});
   let res;try{res=await R(lq.range(from,from+S.PS-1))}catch(e){
@@ -2091,7 +2102,9 @@ function readOutcome(p){const fv=$('#'+p+'Fu').value,pc=$('#'+p+'Camp'),sb=$('#'
 // fee Yes) is what the ads count as a qualified lead (supabase/qualified-lead.sql). Starts from the form answers.
 const scrStage=o=>['interested','negotiation'].includes(dispo(o)?.stage);
 function scrAskHTML(p,l){const d=l?.screen_dates||'',f=l?.screen_fee||'';return `<div class="grid2" style="margin-top:12px"><label class="field"><span>Can they attend the dates?</span><select class="input" id="${p}SD">${opt('','Not asked',d)}${opt('yes','Yes',d)}${opt('next','Not these dates: next batch',d)}${opt('no','No',d)}</select></label><label class="field"><span>Is the fee OK?</span><select class="input" id="${p}SF">${opt('','Not asked',f)}${opt('yes','Yes',f)}${opt('discuss','Wants to discuss it',f)}${opt('no','No',f)}</select></label></div><div class="small muted" style="margin-top:4px">Can attend (these or the next dates) and fee Yes: the ads count this as a qualified lead.</div>`}
-function scrAsk(p,l){const b=$('#'+p+'Scr');if(b)b.innerHTML=scrAskHTML(p,l)}
+// The lead can reload while a call is being logged: an answer that was picked but is not saved yet stays
+function scrAsk(p,l){const b=$('#'+p+'Scr');if(!b)return;const d=l?.screen_dates||'',f=l?.screen_fee||'',keep=(id,was,v)=>{const x=$('#'+p+id)?.value;return was!==undefined&&x!==undefined&&x!==was?x:v};
+  b.innerHTML=scrAskHTML(p,{screen_dates:keep('SD',b.dataset.d,d),screen_fee:keep('SF',b.dataset.f,f)});b.dataset.d=d;b.dataset.f=f}
 async function saveScr(leadId,o){if(o.askScr)await rpc('set_lead_screening',{p_lead:leadId,p_dates:o.sd,p_fee:o.sf})}
 // A lead without a program (a new caller, a "Hello! Can I get more info on this?" chat): ask which one they want
 const progList=()=>S.campaigns.filter(c=>c.active!==false);
@@ -2174,13 +2187,13 @@ function openLead(id){const pane=splitOn()?$('#leadPane'):null;
 }
 function closeDrawer(){tStop('dw');S.openLead=null;S.lead=null;$('#dw').innerHTML='';const p=$('#leadPane');if(p)p.innerHTML=paneEmpty()}
 async function loadDrawer(){
-  const id=S.openLead;if(!id)return;
+  const id=S.openLead;if(!id)return;S.dwDue=false;
   const [lr,cr,ar,air,wr,er,hr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('calls').select('*').eq('lead_id',id).order('started_at',{ascending:false}).limit(100),sb.from('activities').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(100),sb.from('ai_calls').select('*').eq('lead_id',id).is('call_id',null).order('created_at',{ascending:false}).limit(5),
     sb.from('wa_messages').select('body,created_at').eq('lead_id',id).eq('direction','in').order('created_at',{ascending:false}).limit(40).then(r=>r,()=>({data:[]})),
     sb.from('activities').select('kind,text,data,created_at',{count:'exact'}).eq('lead_id',id).in('kind',['enquiry','created']).order('created_at',{ascending:false}).limit(200).then(r=>r,()=>({data:[],count:0})),
     sb.from('wa_messages').select('direction,body,template_name,status,error,created_at,sender_id').eq('lead_id',id).order('created_at',{ascending:false}).limit(300).then(r=>r,()=>({data:[]}))]);
   if(S.openLead!==id)return;
-  if(lr.error)throw lr.error;const l=lr.data;if(!l){closeDrawer();toast('This lead is not available to you.');return}
+  if(lr.error){S.dwDue=true;throw lr.error}const l=lr.data;if(!l){closeDrawer();toast('This lead is not available to you.');return}
   S.lead=l;nuLeadBox(l).catch(()=>{});progAsk('dw',l);scrAsk('dw',l);
   const aiOk=aiReady()&&(isMgr()||l.assigned_to===S.me.id)&&!l.dnd;
   const prog=camp(l.campaign_id),det=cDet(prog),lost=l.stage==='lost';
@@ -2420,7 +2433,7 @@ async function saveCall(p){
   try{await logManualCall(leadId,o);if(why&&S.hasLost)await rpc('set_lost_reason',{p_lead:leadId,p_reason:why});if(un)await markUnreach([leadId]);await saveProg(leadId,o);await saveScr(leadId,o)}catch(e){return fail(e)}
   toast('Call saved'+(o.fu?' · follow-up '+fmtDT(o.fu):''));
   if(p==='dc'){const D=S.dialer;D.saved++;if(dispo(o.outcome)?.connected)D.conn++;D.i++;S.pick.dc=null;render()}
-  else{S.pick.dw=null;$$('#dw .dispo').forEach(b=>b.setAttribute('aria-pressed','false'));$('#dwDur').value='00:00';$('#dwNote').value='';$('#dwFu').value='';loadDrawer()}
+  else{S.pick.dw=null;$$('#dw .dispo').forEach(b=>b.setAttribute('aria-pressed','false'));$('#dwDur').value='00:00';$('#dwNote').value='';$('#dwFu').value='';const sx=$('#dwScr');if(sx){sx.removeAttribute('data-d');sx.removeAttribute('data-f')}loadDrawer()}
 }
 
 /* ---------- import / export ---------- */
@@ -2567,7 +2580,7 @@ function xlSheet(wb,{name,rows,sl,total}){
 function saveCSV(name,rows){return saveXLSX(String(name).replace(/\.csv$/i,'.xlsx'),rows)}
 async function fetchAll(mk,onProg){const out=[];for(let p=0;;p++){const {data}=await R(mk().range(p*1000,p*1000+999));out.push(...data);onProg&&onProg(out.length);if(data.length<1000)break}return out}
 async function exportLeads(){toast('Preparing export…');try{
-  const ls=await fetchAll(()=>leadQuery('*').order('created_at'));
+  await leadFind().catch(()=>{S.lqHit=null});const ls=await fetchAll(()=>leadQuery('*').order('created_at'));
   saveCSV(`leads-${toDateInput(now())}.csv`,[['Name','Phone','Alternate phone','Email','City','State','Company','Source','Campaign','Assigned to','Stage','Priority','Deal value','Tags','Notes','Calls','Last outcome','Last call','Next follow-up','Added','Do not call'],...ls.map(l=>[l.name,l.phone,l.alt_phone,l.email,l.city,l.state||'',l.company,l.source,camp(l.campaign_id)?.name||'',nameOf(l.assigned_to),stage(l.stage)?.name||l.stage,l.priority,l.value||'',(l.tags||[]).join('; '),l.note,l.call_count,dispo(l.last_outcome)?.name||'',fmtDT(l.last_call_at),fmtDT(l.next_follow_up_at),fmtDT(l.created_at),l.dnd?'Yes':''])])}catch(e){fail(e)}}
 async function exportCalls(){toast('Preparing export…');try{
   const cs=await fetchAll(()=>callsQuery());
@@ -2605,7 +2618,37 @@ window.addEventListener('popstate',e=>{if(!S.me)return;const st=e.state||{};
   go(v,{back:true})});
 let liveT;
 document.addEventListener('focusout',e=>{if(S.dwStale&&e.target.closest&&e.target.closest('#dwInfo')){S.dwStale=false;setTimeout(()=>{const ae=document.activeElement;if(S.openLead&&!(ae&&ae.closest&&ae.closest('#dwInfo')&&ae.matches('input:not([type=checkbox]),textarea')))loadDrawer().catch(()=>{})},400)}});
-function onLive(){clearTimeout(liveT);liveT=setTimeout(()=>{const v=V[S.view];if(v&&v.live!==false&&v.load&&!$('#md').innerHTML)v.load().catch(()=>{});if(S.openLead){const ae=document.activeElement;if(ae&&ae.matches&&ae.matches('#dwInfo input:not([type=checkbox]),#dwInfo textarea'))S.dwStale=true;else loadDrawer().catch(()=>{})}updateBadge();waBadge()},1500)}
+/* Something changed in the database (a lead, call or message). While WhatsApp messages go out, hundreds of changes come in a row, so an open
+   page reloads 1.5 seconds after the first change and then, while changes keep coming, only every 8 seconds (later if a reload is slow), never
+   while one is still running. A page in a background tab waits until it is opened again. An open lead or chat reloads only when that person's own
+   data changed (S.dwDue, S.wa.due); the chat on the screen always updates at once. */
+let liveBusy=false,liveMore=false,liveSoon=false,liveNext=0,liveLast=0,avAt=0;
+function onLive(p){
+  const id=p&&((p.table==='leads'?p.new?.id||p.old?.id:p.new?.lead_id||p.old?.lead_id)||'?');   // whose change it is; '?' = not told (a deleted call)
+  if(id&&(id==='?'||id===S.openLead))S.dwDue=true;if(id&&(id==='?'||id===S.wa.lead))S.wa.due=true;
+  const chat=!!id&&S.view==='wa'&&p.table==='wa_messages'&&id===S.wa.lead;
+  if(document.hidden||liveBusy){liveMore=true;liveSoon=liveSoon||chat;return}
+  if(liveT&&(!chat||liveSoon))return;   // already on its way
+  clearTimeout(liveT);liveSoon=liveSoon||chat;
+  liveT=setTimeout(liveLoad,liveSoon?1500:Math.min(30e3,Math.max(1500,liveNext-now())));
+}
+async function liveLoad(){
+  liveT=0;if(document.hidden){liveMore=true;return}
+  liveBusy=true;liveMore=liveSoon=false;const t0=now(),v=V[S.view],jobs=[updateBadge(),waBadge()];
+  if(v&&v.live!==false&&v.load&&!$('#md').innerHTML){
+    if(S.view==='wa'&&S.wa.lead&&!S.wa.due&&now()-(S.wa.at||0)<60e3&&$('#waMsgs'))S.wa.skipThread=true;   // only the list changed
+    jobs.push((async()=>{await v.load();await S.ltP})())}
+  if(S.openLead&&S.dwDue&&!listening()){const ae=document.activeElement;if(ae&&ae.matches&&ae.matches('#dwInfo input:not([type=checkbox]),#dwInfo textarea'))S.dwStale=true;else jobs.push((async()=>loadDrawer())())}
+  await Promise.race([Promise.allSettled(jobs),new Promise(r=>setTimeout(r,45e3))]);   // a request that never answers must not stop the refresh
+  liveBusy=false;liveNext=now()+Math.max(t0-liveLast<20e3?8e3:1500,Math.min(now()-t0,6e3)*5);liveLast=t0;
+  if(liveMore)onLive();
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;const due=liveT||liveMore;clearTimeout(liveT);liveT=0;liveNext=0;if(due)onLive()});
+// A call recording that is playing in an open lead (or was paused less than a minute ago) is not cut off by a refresh
+const listening=()=>$$('#dwTl audio').some(a=>!a.ended&&(!a.paused||(a.currentTime>0&&now()-avAt<60e3)));
+document.addEventListener('timeupdate',()=>{avAt=now()},true);
+document.addEventListener('ended',()=>{if(S.openLead&&S.dwDue)onLive()},true);
+document.addEventListener('pause',()=>setTimeout(()=>{if(S.openLead&&S.dwDue)onLive()},61e3),true);
 async function loadBase(){
   const [t,c,s]=await Promise.all([R(sb.from('profiles').select('*').order('created_at')),R(sb.from('campaigns').select('*').order('created_at',{ascending:false})),R(sb.from('settings').select('data').eq('id',1).maybeSingle())]);
   S.team=t.data;S.campaigns=c.data;S.cfg={...clone(DEF),...(s.data?.data||{})};S.cfg.ai={...DEF.ai,...(S.cfg.ai||{})};
@@ -3015,41 +3058,56 @@ V.wa={mount(){
 }};
 const waConvKey=()=>{const f=S.wa.f;return [S.me&&S.me.id,f.agent||'',f.acc||'',f.unread?1:0,(f.q||'').trim()].join('|')};
 
-async function waThread(rv,keepComposer){
-  const id=S.wa.lead;const [lr,mr,ar,pr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('wa_messages').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(300),
+/* Show a list again, replacing only the entries that changed (each entry is one element): the others keep their picture and a playing video */
+function patchList(box,parts){
+  const old=box._parts||[],kids=[...box.children],el=h=>{const t=document.createElement('template');t.innerHTML=h;return t.content};box._parts=parts;
+  if(!old.length||kids.length!==old.length){box.innerHTML=parts.join('');return}
+  if(parts.length===old.length){parts.forEach((h,i)=>{if(h!==old[i])kids[i].replaceWith(el(h))});return}
+  let a=0,z=0;while(a<old.length&&a<parts.length&&old[a]===parts[a])a++;
+  while(z<old.length-a&&z<parts.length-a&&old[old.length-1-z]===parts[parts.length-1-z])z++;
+  kids.slice(a,old.length-z).forEach(k=>k.remove());box.insertBefore(el(parts.slice(a,parts.length-z).join('')),kids[old.length-z]||null);
+}
+/* The open chat. A refresh leaves alone what has not changed: the reply being typed and the place in older messages. jump = a message was sent from here */
+async function waThread(rv,jump){
+  const id=S.wa.lead;S.wa.due=false;const [lr,mr,ar,pr]=await Promise.all([sb.from('leads').select('*').eq('id',id).maybeSingle(),sb.from('wa_messages').select('*').eq('lead_id',id).order('created_at',{ascending:false}).limit(300),
     sb.from('activities').select('text,created_at').eq('lead_id',id).like('text','Came from an ad%').order('created_at',{ascending:false}).limit(1),
     sb.rpc('wa_lead_pause',{p_lead:id})]);   // until when WhatsApp marketing to them is paused (supabase/wa-marketing-pause.sql)
   if(rv!==S.rv||S.wa.lead!==id)return;const th=$('#waThread');if(!th)return;
+  const same=S.wa.threadLead?.id===id&&!!$('#waMsgs');   // this chat is on the screen already
+  if(lr.error||mr.error){S.wa.due=true;if(!same)th.innerHTML='<div class="empty" style="margin:16px">Could not load this chat. Check your internet and open it again.</div>';return}
   const l=lr.data;if(!l){th.innerHTML='<div class="empty" style="margin:16px">This lead is not available to you.</div>';return}
-  const msgs=(mr.data||[]).reverse();const lastIn=[...msgs].reverse().find(m=>m.direction==='in')?.created_at;
+  S.wa.at=now();const msgs=(mr.data||[]).reverse();const lastIn=[...msgs].reverse().find(m=>m.direction==='in')?.created_at;
   const usable=waUsable();
   if(!S.wa.sendAcc||!usable.find(a=>a.id===S.wa.sendAcc)){const lastAcc=[...msgs].reverse().find(m=>m.account_id&&usable.find(a=>a.id===m.account_id))?.account_id;S.wa.sendAcc=lastAcc||usable[0]?.id||''}
   const acc=S.wa.accounts.find(a=>a.id===S.wa.sendAcc);
   const mixed=new Set(msgs.map(m=>waChan(S.wa.accounts.find(x=>x.id===m.account_id)))).size>1;   // this chat used both the company number and someone's own WhatsApp
-  let lastDay='';const bubbles=msgs.map(m=>{const a=S.wa.accounts.find(x=>x.id===m.account_id);const dd=new Date(ts(m.created_at));const day=dd.toDateString();const out=m.direction==='out';
+  let lastDay='';const parts=[];msgs.forEach(m=>{const a=S.wa.accounts.find(x=>x.id===m.account_id);const dd=new Date(ts(m.created_at));const day=dd.toDateString();const out=m.direction==='out';
     const sep=day!==lastDay?`<div class="wa-day"><span>${esc(day===new Date().toDateString()?'Today':day===new Date(now()-DAY).toDateString()?'Yesterday':dd.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}))}</span></div>`:'';lastDay=day;
-    return sep+`<div class="bub ${m.direction} ch-${waChan(a)}${m.error?' has-err':''}"><div class="bub-in">${m.template_name?`<span class="bub-tpl">${ic('flag')}Template · ${esc(m.template_name)}</span>`:''}${waBodyHTML(m)}${m.error?waErrHTML(m.error):''}
-    <div class="bub-meta" title="${esc((a?a.name+' · ':'')+fmtDT(m.created_at))}">${out?waChanTag(a):mixed?waChanTag(a,'to '):''}<span class="bub-when">${out?esc(m.sender_id?nameOf(m.sender_id).split(' ')[0]:'Automatic')+' · ':''}${esc(dd.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} ${out?tick(m.status):''}</span></div></div></div>`}).join('')||'<p class="muted small" style="text-align:center">No messages yet. Say hello, or send an approved template.</p>';
+    if(sep)parts.push(sep);parts.push(`<div class="bub ${m.direction} ch-${waChan(a)}${m.error?' has-err':''}"><div class="bub-in">${m.template_name?`<span class="bub-tpl">${ic('flag')}Template · ${esc(m.template_name)}</span>`:''}${waBodyHTML(m)}${m.error?waErrHTML(m.error):''}
+    <div class="bub-meta" title="${esc((a?a.name+' · ':'')+fmtDT(m.created_at))}">${out?waChanTag(a):mixed?waChanTag(a,'to '):''}<span class="bub-when">${out?esc(m.sender_id?nameOf(m.sender_id).split(' ')[0]:'Automatic')+' · ':''}${esc(dd.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} ${out?tick(m.status):''}</span></div></div></div>`)});
+  if(!msgs.length)parts.push('<p class="muted small" style="text-align:center">No messages yet. Say hello, or send an approved template.</p>');
   const needT=waNeedsTemplate(acc,lastIn);
   // the Facebook/Instagram ad the chat came from ("Hello! Can I get more info on this?" says nothing by itself)
   const adTxt=ar?.data?.[0]?.text||'',adBody=((adTxt.match(/ body: (.*?)(?: · (?:headline|media_type|image_url|video_url):|$)/s)||[])[1]||(adTxt.match(/ headline: (.*?)(?: · |$)/s)||[])[1]||'').split('\n').map(x=>x.trim()).filter(Boolean)[0]||'';
   const adNote=adTxt?`<div class="wa-adnote">Came from a Facebook/Instagram ad${adBody?`: “${esc(adBody.slice(0,140))}”`:''}${camp(l.campaign_id)?`<br>Program: <b>${esc(camp(l.campaign_id).name)}</b>`:'<br><b>Program not known: ask which training and which city.</b>'}</div>`:'';
-  if(!keepComposer||!$('#waMsgs')){
-    th.innerHTML=`<div class="wa-head"><button class="btn sm ghost wa-back" data-act="waBack" aria-label="Back to chats">‹</button>${avatar(l.name||l.phone)}<div class="grow" style="min-width:0"><div class="wa-hname"><b>${esc(l.name||'Unnamed')}</b>${stagePill(l.stage)}<span id="waWin"></span></div><div class="small muted wa-hsub">${esc(l.phone)}${camp(l.campaign_id)?' · '+esc(camp(l.campaign_id).name):' · <b class="wa-noprog">Program not known: ask which training and city</b>'}${isMgr()&&l.assigned_to?' · '+esc(nameOf(l.assigned_to)):''}</div></div><button class="btn sm" data-act="lead" data-id="${l.id}">${ic('leads')}<span class="hide-sm">Open lead</span></button>${l.dnd?'':`<a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a>`}</div>
-      <div class="wa-msgs" id="waMsgs"></div>
-      <div class="wa-comp" id="waComp"></div>`;
-  }
-  $('#waMsgs').innerHTML=adNote+bubbles;$('#waMsgs').scrollTop=$('#waMsgs').scrollHeight;
-  $$('#waMsgs .bub-img').forEach(im=>im.addEventListener(im.tagName==='IMG'?'load':'loadedmetadata',()=>{const b=$('#waMsgs');if(b)b.scrollTop=b.scrollHeight},{once:true}));
+  const headH=`<div class="wa-head"><button class="btn sm ghost wa-back" data-act="waBack" aria-label="Back to chats">‹</button>${avatar(l.name||l.phone)}<div class="grow" style="min-width:0"><div class="wa-hname"><b>${esc(l.name||'Unnamed')}</b>${stagePill(l.stage)}<span id="waWin"></span></div><div class="small muted wa-hsub">${esc(l.phone)}${camp(l.campaign_id)?' · '+esc(camp(l.campaign_id).name):' · <b class="wa-noprog">Program not known: ask which training and city</b>'}${isMgr()&&l.assigned_to?' · '+esc(nameOf(l.assigned_to)):''}</div></div><button class="btn sm" data-act="lead" data-id="${l.id}">${ic('leads')}<span class="hide-sm">Open lead</span></button>${l.dnd?'':`<a class="btn sm call" href="tel:${esc(normPhone(l.phone))}" aria-label="Call ${esc(l.name||'')}">${ic('phone')}</a>`}</div>`;
+  if(!same)th.innerHTML=headH+'<div class="wa-msgs" id="waMsgs"></div><div class="wa-comp" id="waComp"></div>';
+  else if(S.wa.headH!==headH)th.querySelector('.wa-head').outerHTML=headH;
+  S.wa.headH=headH;
+  // the newest message stays in view, unless somebody scrolled up to read older ones
+  const mb=$('#waMsgs'),end=()=>{mb.scrollTop=mb.scrollHeight};if(!mb.onscroll)mb.onscroll=()=>{mb._up=mb.scrollHeight-mb.scrollTop-mb.clientHeight>80};
+  if(jump)mb._up=false;patchList(mb,adNote?[adNote,...parts]:parts);if(!mb._up)end();
+  $$('#waMsgs .bub-img').forEach(im=>{if(im._end)return;im._end=true;im.addEventListener(im.tagName==='IMG'?'load':'loadedmetadata',()=>{if(!mb._up)end()},{once:true})});
   const win=$('#waWin');if(win){const left=lastIn?ts(lastIn)+DAY-now():0;win.innerHTML=!acc||acc.provider==='qr'?'':left>0?`<span class="wa-win ok" title="Free messages are allowed until ${esc(fmtDT(ts(lastIn)+DAY))}"><span class="wa-win-l">Reply window · </span>${left>36e5?Math.floor(left/36e5)+'h':Math.max(1,Math.round(left/6e4))+'m'} left</span>`:'<span class="wa-win tpl" title="The customer has not messaged in the last 24 hours">Template only</span>'}
   const pz=S.wa.pause=pr&&!pr.error&&pr.data&&ts(pr.data)>now()?ts(pr.data):0,off=pz>now()+365*DAY;
-  const comp=$('#waComp');const typed=$('#waText')?.value||'';
-  comp.innerHTML=usable.length?`<div class="wa-tbar"><label class="wa-from ch-${waChan(acc)}">${ic(waChan(acc)==='own'?'mobile':'bldg')}<span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,a.provider==='qr'?waChanName(a):`Company number · ${a.name}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waSaved" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>${ic('msg')}Saved replies</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Opens WhatsApp on your own phone or computer. Messages sent there come from your own number and are not saved in Dialpro.">↗<span> Open in my WhatsApp app</span></a></div>
+  const compH=typed=>usable.length?`<div class="wa-tbar"><label class="wa-from ch-${waChan(acc)}">${ic(waChan(acc)==='own'?'mobile':'bldg')}<span>From</span><select class="input" id="waAcc" aria-label="Send from">${usable.map(a=>opt(a.id,a.provider==='qr'?waChanName(a):`Company number · ${a.name}`,S.wa.sendAcc)).join('')}</select></label><button class="btn sm" data-act="waTpl">${ic('flag')}Template</button><button class="btn sm" data-act="waSaved" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>${ic('msg')}Saved replies</button><button class="btn sm" data-act="waAttach" ${needT?'disabled title="Only templates can be sent until the customer replies"':''}>📎 File</button><span class="spacer"></span><a class="btn sm ghost wa-ext" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener" title="Opens WhatsApp on your own phone or computer. Messages sent there come from your own number and are not saved in Dialpro.">↗<span> Open in my WhatsApp app</span></a></div>
     ${pz?`<p class="wa-note wa-paused">${ic('pause')}<span>${off?'This person turned off marketing messages from us on WhatsApp.':`WhatsApp is blocking marketing messages to this person, so they are paused until <b>${esc(fmtD(pz))}</b>.`} Payment templates still go. Please call.</span></p>`:''}
     ${needT?`<p class="wa-note">This customer has not messaged this number in the last 24 hours, so WhatsApp only allows an approved <b>template</b> right now.</p>`:''}
     <div class="wa-input"><textarea class="input" id="waText" rows="1" placeholder="${needT?'Pick a template to start the chat':'Type a message'}" ${needT?'disabled':''}>${esc(typed)}</textarea><button class="btn primary wa-send" data-act="waSend" ${needT?'disabled':''} aria-label="Send">${ic('send')}</button></div>`
     :`<p class="small muted" style="margin:0">No WhatsApp number is ready to send from. <button class="btn sm" data-act="nav" data-v="settings">Connect one</button> <a class="btn sm ghost" href="${esc(waLink(l.phone))}" target="_blank" rel="noopener">Open in WhatsApp app</a></p>`;
-  S.wa.threadLead=l;
+  if(!same||S.wa.compH!==compH('')){const ta=$('#waText'),at=ta&&document.activeElement===ta?[ta.selectionStart,ta.selectionEnd]:null;
+    $('#waComp').innerHTML=compH(ta?.value||'');const t2=$('#waText');if(at&&t2&&!t2.disabled){t2.focus({preventScroll:true});t2.setSelectionRange(...at)}}
+  S.wa.compH=compH('');S.wa.threadLead=l;if(!mb._up)end();
   if(msgs.some(m=>m.direction==='in'&&!m.read_at)){rpc('wa_mark_read',{p_lead:id}).then(waBadge).catch(()=>{})}
 }
 async function waSendText(btn){
