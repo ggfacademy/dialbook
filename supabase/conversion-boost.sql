@@ -260,7 +260,7 @@ end $$;
 revoke execute on function public.speed_to_lead_run() from anon, authenticated, public;
 
 select cron.unschedule(jobid) from cron.job where jobname = 'speed-to-lead';
-select cron.schedule('speed-to-lead', '*/10 * * * *', $c$ select public.speed_to_lead_run() $c$);
+select cron.schedule('speed-to-lead', '1-56/5 * * * *', $c$ select public.speed_to_lead_run() $c$);
 
 -- 5. Batch countdown: WhatsApp messages before each batch from the training calendar, to the leads of that course and
 --    city who have spoken to the team (last 90 days; never Converted, Lost, "do not contact" or the contact list; never
@@ -578,7 +578,7 @@ end $$;
 revoke execute on function public.campaign_autolink_run() from anon, authenticated, public;
 
 select cron.unschedule(jobid) from cron.job where jobname = 'campaign-autolink';
-select cron.schedule('campaign-autolink', '11,41 * * * *', $c$ select public.campaign_autolink_run() $c$);
+select cron.schedule('campaign-autolink', '0,30 * * * *', $c$ select public.campaign_autolink_run() $c$);
 
 -- 9. Payment proof (fees are paid only through the MSME payment link, so Dialbook cannot see payments itself):
 --    when a lead in Interested or Payment pending sends a photo or PDF on WhatsApp, or a short message like

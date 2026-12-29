@@ -92,6 +92,8 @@ language sql stable security definer set search_path = public as $$
                          order by w.created_at desc limit 1) i
     join public.wa_accounts a on a.id = i.account_id and a.provider <> 'qr'          -- the company number only
    where i.created_at > now() - interval '23 hours'                                  -- normal messages are allowed for 24 hours
+     -- the same 23 hours again, for speed: only the few who wrote are looked at, not every lead (this runs every 2 minutes)
+     and l.id in (select w.lead_id from public.wa_messages w where w.direction = 'in' and w.account_id is not null and w.created_at > now() - interval '23 hours')
      and l.stage in ('new', 'contacted', 'followup', 'interested') and not coalesce(l.dnd, false) and not coalesce(l.contact_only, false)
      -- they enquired (again) or joined the welcome messages in the last 2 days
      and greatest(l.created_at, coalesce(l.last_enquiry_at, l.created_at),

@@ -45,8 +45,14 @@ object CallSync {
     private data class Row(val number: String, val type: Int, val date: Long, val duration: Long)
 
     /** uploads = false: only log calls (used right after a call ends); recordings are queued for the background job. */
-    @Synchronized
     fun run(ctx: Context, uploads: Boolean = true) {
+        logNew(ctx)
+        if (uploads) Recordings.retryPending(ctx)   // outside the lock: a long upload must not hold up the question after the next call
+        Prefs(ctx).lastRun = System.currentTimeMillis()
+    }
+
+    @Synchronized
+    private fun logNew(ctx: Context) {
         val p = Prefs(ctx)
         // First run: only look back 2 hours so personal history is never uploaded in bulk.
         val since = if (p.lastSync == 0L) System.currentTimeMillis() - 2 * 3600_000L else p.lastSync
@@ -95,11 +101,8 @@ object CallSync {
                     if (!o.optBoolean("duplicate")) {
                         val callId = o.getString("call_id")
                         p.callsLogged = p.callsLogged + 1
-                        if (r.duration > 0 && p.recordingsEnabled) {
-                            if (!uploads || !Recordings.tryUpload(ctx, callId, r.date, r.duration, digits)) {
-                                Recordings.addPending(ctx, callId, r.date, r.duration, digits)
-                            }
-                        }
+                        Kept.changed()
+                        if (r.duration > 0 && p.recordingsEnabled) Recordings.addPending(ctx, callId, r.date, r.duration, digits)
                         if (direction == "outgoing" || direction == "incoming") {
                             Notify.askOutcome(ctx, callId, o.optString("lead_name"), o.optString("lead_id"), r.duration, direction)
                         }
@@ -108,8 +111,6 @@ object CallSync {
             }
             p.lastSync = r.date
         }
-        if (uploads) Recordings.retryPending(ctx)
-        p.lastRun = System.currentTimeMillis()
     }
 }
 
@@ -218,26 +219,35 @@ object Recordings {
         return true
     }
 
+    private val pendingLock = Any()
+    private fun pending(ctx: Context) = try { JSONArray(Prefs(ctx).pendingRecs) } catch (e: Exception) { JSONArray() }
+
     fun addPending(ctx: Context, callId: String, start: Long, durationSec: Long, digits: String) {
-        val p = Prefs(ctx)
-        val arr = try { JSONArray(p.pendingRecs) } catch (e: Exception) { JSONArray() }
-        arr.put(JSONObject().put("id", callId).put("start", start).put("dur", durationSec).put("d", digits).put("added", System.currentTimeMillis()))
-        p.pendingRecs = arr.toString()
+        synchronized(pendingLock) {
+            Prefs(ctx).pendingRecs = pending(ctx).put(JSONObject().put("id", callId).put("start", start).put("dur", durationSec).put("d", digits)
+                .put("added", System.currentTimeMillis())).toString()
+        }
         scheduleRetry(ctx)
     }
 
-    /** Some phones save the recording a little after the call ends; try again for up to 30 minutes. */
+    /** Uploads the recordings that wait. Some phones save the recording a little after the call ends; try again for up to 30 minutes.
+     *  One at a time: two background jobs must not upload the same recording. */
+    @Synchronized
     fun retryPending(ctx: Context) {
-        val p = Prefs(ctx)
-        val arr = try { JSONArray(p.pendingRecs) } catch (e: Exception) { JSONArray() }
-        val keep = JSONArray()
+        val arr = pending(ctx)
+        val gone = mutableSetOf<String>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            if (System.currentTimeMillis() - o.optLong("added") > 30 * 60_000) continue
-            val done = try { tryUpload(ctx, o.getString("id"), o.getLong("start"), o.getLong("dur"), o.optString("d")) } catch (e: Exception) { false }
-            if (!done) keep.put(o)
+            val done = System.currentTimeMillis() - o.optLong("added") > 30 * 60_000 ||
+                try { tryUpload(ctx, o.getString("id"), o.getLong("start"), o.getLong("dur"), o.optString("d")) } catch (e: Exception) { false }
+            if (done) gone.add(o.optString("id"))
         }
-        p.pendingRecs = keep.toString()
+        // read again: a call may have been added while the others were uploaded
+        synchronized(pendingLock) {
+            val now = pending(ctx); val keep = JSONArray()
+            for (i in 0 until now.length()) now.getJSONObject(i).let { if (it.optString("id") !in gone) keep.put(it) }
+            Prefs(ctx).pendingRecs = keep.toString()
+        }
     }
 
     fun pendingCount(ctx: Context): Int = try { JSONArray(Prefs(ctx).pendingRecs).length() } catch (e: Exception) { 0 }

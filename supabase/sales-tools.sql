@@ -91,6 +91,7 @@ grant execute on function public.lost_reasons(timestamptz, timestamptz, uuid, uu
 /* ------------------------------------------------------------------ */
 -- Settings → Daily targets stores { calls, connected, converted, agents: { profile id: { … } } }.
 -- Today's progress for me (telecaller) or for everyone (managers, p_all = true).
+-- dm: what each call result counts as, read once. (Before, the settings were opened three times for every call of the day: 1.5 s for the whole team.)
 create or replace function public.today_progress(p_tz text default 'Asia/Kolkata', p_all boolean default false)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare
@@ -99,12 +100,16 @@ declare
 begin
   if not public.is_active() then raise exception 'not approved'; end if;
   select coalesce(data->'targets', '{}'::jsonb) into tg from public.settings where id = 1;
-  with p as (
+  with dm as materialized (
+    select distinct on (x.v->>'id') x.v->>'id' as id, x.v->>'connected' as conn, x.v->>'stage' as stage
+      from public.settings s, jsonb_array_elements(s.data->'dispositions') with ordinality x(v, i) where s.id = 1 order by x.v->>'id', x.i
+  ), p as (
     select id, name from public.profiles where active and (case when everyone then role = 'telecaller' or exists (select 1 from public.calls c where c.agent_id = profiles.id and c.started_at >= t0) else id = auth.uid() end)
   ), c as (
-    select c.agent_id, count(*) n, count(*) filter (where c.connected or coalesce((public.dispo(c.outcome)->>'connected')::boolean, false)) conn,
-           coalesce(sum(c.duration), 0) talk, count(*) filter (where public.dispo(c.outcome)->>'stage' = 'won') conv
-      from public.calls c where c.started_at >= t0 and c.started_at < t0 + interval '1 day' and c.agent_id in (select id from p)
+    select c.agent_id, count(*) n, count(*) filter (where c.connected or coalesce(dm.conn::boolean, false)) conn,
+           coalesce(sum(c.duration), 0) talk, count(*) filter (where dm.stage = 'won') conv
+      from public.calls c left join dm on dm.id = c.outcome
+     where c.started_at >= t0 and c.started_at < t0 + interval '1 day' and c.agent_id in (select id from p)
      group by c.agent_id
   ), f as (
     select assigned_to, count(*) due from public.leads
@@ -225,7 +230,7 @@ grant execute on function public.contact_batch_waiting() to authenticated;
 do $$ begin
   if to_regclass('cron.job') is not null then
     execute $q$select cron.unschedule(jobid) from cron.job where jobname = 'dialbook-fb-fetch'$q$;
-    execute $q$select cron.schedule('dialbook-fb-fetch', '*/15 * * * *', $cron$
+    execute $q$select cron.schedule('dialbook-fb-fetch', '7-52/15 * * * *', $cron$
       select net.http_post(
         url := 'https://yyrovakknsuanlolrlth.supabase.co/functions/v1/leadsources',
         headers := jsonb_build_object('Content-Type', 'application/json',

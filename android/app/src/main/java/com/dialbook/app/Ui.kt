@@ -47,6 +47,9 @@ fun firstName(name: String): String {
 /** Set after the first update check, so the app asks at most once per start. */
 private var updateChecked = false
 
+/** For what is being saved: it goes on when the screen is closed. */
+private val savingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
 /** A downloaded update waiting for "Allow from this source" (Android 8+), installed when the person comes back. */
 private var pendingApk: String? = null
 
@@ -93,10 +96,32 @@ open class BaseActivity : Activity() {
             try {
                 val r = withContext(Dispatchers.IO) { work() }
                 done(r)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e   // the screen was closed
             } catch (e: Exception) {
                 if (e is ApiError && e.code == 401) { Prefs(this@BaseActivity).logout() }
                 failed(e)
             }
+        }
+    }
+
+    /** Like [io], for a button that saves: it shows [busy] ("Saving…") and takes no second tap until the CRM has answered. When it did not
+     *  work, the button is back and everything on the screen is still there. Closing the screen does not stop it: [work] runs to its end,
+     *  and if it fails then, a message says so ([failed] and the reason); if it works, [saved] says that. */
+    fun <T> saving(btn: TextView, busy: String, failed: String, work: suspend () -> T, done: (T) -> Unit, saved: String = "") {
+        if (!btn.isEnabled) return
+        val label = btn.text
+        btn.isEnabled = false; btn.alpha = .6f; btn.text = busy
+        Kept.changed()   // the screen may be closed while this is on its way: the lists are asked again
+        savingScope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) { work() }
+                if (!isDestroyed) done(r) else if (saved.isNotEmpty()) Toast.makeText(applicationContext, saved, Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                if (e is ApiError && e.code == 401) Prefs(this@BaseActivity).logout()
+                val why = e.message ?: "Something went wrong"
+                Toast.makeText(applicationContext, if (isDestroyed) "$failed: $why" else why, Toast.LENGTH_LONG).show()
+            }
+            if (!isFinishing) { btn.isEnabled = true; btn.alpha = 1f; btn.text = label }
         }
     }
 
@@ -268,10 +293,11 @@ open class BaseActivity : Activity() {
     }
 
     /** "Which program do they want?" for a lead without one: the CRM's programs, then "Not sure yet".
-     *  [onPick] gets the program's id, or "" for Not sure yet. Stays hidden when the programs can't be loaded. */
-    fun programChoices(box: LinearLayout, onPick: (String) -> Unit) {
+     *  [onPick] gets the program's id, or "" for Not sure yet. Stays hidden when the programs can't be loaded.
+     *  [ready]: the question is on the screen, or can't be asked. */
+    fun programChoices(box: LinearLayout, ready: () -> Unit = {}, onPick: (String) -> Unit) {
         box.visibility = View.GONE
-        io({ org.json.JSONArray(Api.get(this, "/rest/v1/campaigns?select=id,name&active=eq.true&order=name.asc")) }, { arr ->
+        io({ org.json.JSONArray(Kept.get(this, "programs", 5 * 60_000L, true) { Api.get(this, "/rest/v1/campaigns?select=id,name&active=eq.true&order=name.asc") }) }, { arr ->
             box.removeAllViews()
             val opts = (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.optString("id").isNotEmpty() }
                 .map { it.optString("id") to it.optString("name") }
@@ -295,10 +321,12 @@ open class BaseActivity : Activity() {
                     views.add(id to v)
                 }
             }
-        }, { box.visibility = View.GONE })
+            ready()
+        }, { box.visibility = View.GONE; ready() })
     }
 
     fun startCall(phone: String) {
+        Kept.dueAgain(this, "sync")   // look for this call the next time the home screen opens
         val uri = Uri.parse("tel:" + Fmt.e164(phone))
         val intent = if (has(android.Manifest.permission.CALL_PHONE)) Intent(Intent.ACTION_CALL, uri) else Intent(Intent.ACTION_DIAL, uri)
         try { startActivity(intent) } catch (e: Exception) { startActivity(Intent(Intent.ACTION_DIAL, uri)) }

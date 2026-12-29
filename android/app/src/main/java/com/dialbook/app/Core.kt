@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.telephony.TelephonyManager
 import android.util.Base64
 import androidx.core.app.NotificationCompat
@@ -22,6 +23,9 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,6 +36,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /* ------------------------------------------------------------------ */
@@ -178,6 +183,7 @@ object Api {
     @Synchronized
     private fun refreshToken(ctx: Context) {
         val p = Prefs(ctx)
+        if (p.refresh.isEmpty()) throw ApiError("Please sign in again.", 401)
         val body = JSONObject().put("refresh_token", p.refresh).toString()
         val req = Request.Builder().url("${p.url}/auth/v1/token?grant_type=refresh_token")
             .header("apikey", p.anonKey).post(body.toRequestBody(JSON)).build()
@@ -264,17 +270,21 @@ object Api {
         return if (o.optBoolean("active")) o else null
     }
 
+    /** Two questions at the same time: the screen waits for the slower answer, not for both in turn. */
+    fun <A, B> both(a: () -> A, b: () -> B): Pair<A, B> = runBlocking(Dispatchers.IO) { val y = async { b() }; a() to y.await() }
+
     fun loadDispositions(ctx: Context): JSONArray {
         val p = Prefs(ctx)
         loadSettings(ctx)
         return try { JSONArray(p.dispositions) } catch (e: Exception) { JSONArray() }
     }
 
-    /** The CRM's settings (outcomes, lost reasons, call scripts, company name); the last copy is kept for offline use. */
+    /** The CRM's settings (outcomes, lost reasons, call scripts, company name); the last copy is kept for offline use.
+     *  They hardly ever change: asked again after five minutes, or with the Refresh button. */
     fun loadSettings(ctx: Context): JSONObject {
         val p = Prefs(ctx)
         try {
-            val arr = JSONArray(get(ctx, "/rest/v1/settings?select=data&id=eq.1"))
+            val arr = JSONArray(Kept.get(ctx, "settings", 5 * 60_000L, true) { get(ctx, "/rest/v1/settings?select=data&id=eq.1") })
             if (arr.length() > 0) {
                 val data = arr.getJSONObject(0).getJSONObject("data")
                 data.optJSONArray("dispositions")?.let { p.dispositions = it.toString() }
@@ -283,6 +293,61 @@ object Api {
         } catch (e: Exception) { /* use cached copy */ }
         return try { JSONObject(p.settingsJson) } catch (e: Exception) { JSONObject() }
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* Answers kept for a moment                                           */
+/* ------------------------------------------------------------------ */
+/** The CRM's last answers, only in the phone's memory. A screen that opens again shows them at once and asks the CRM again only when
+ *  they are older than a few seconds or something was saved since. The same question is never on its way twice: a second tap gets the
+ *  answer (or the problem) of the first one. */
+object Kept {
+    private class Answer(val asked: Long, val came: Long, val body: String)
+    private class Problem(val asked: Long, val came: Long, val e: Exception)
+    private val answers = ConcurrentHashMap<String, Answer>()
+    private val problems = ConcurrentHashMap<String, Problem>()
+    private val locks = ConcurrentHashMap<String, Any>()
+    private val times = ConcurrentHashMap<String, Long>()
+    @Volatile private var savedAt = 0L
+
+    private fun now() = SystemClock.elapsedRealtime()
+    private fun key(ctx: Context, name: String) = Prefs(ctx).userId + " " + name
+
+    /** Something was saved (an outcome, a call, a new lead): all lists are asked again. */
+    fun changed() { savedAt = now() }
+
+    /** The answer to [load], at most [maxAgeMs] old. fixed = saving an outcome does not change it (settings, programs, colleagues). */
+    fun get(ctx: Context, name: String, maxAgeMs: Long, fixed: Boolean = false, load: () -> String): String {
+        val k = key(ctx, name); val t = now()
+        synchronized(locks.getOrPut(k) { Any() }) {
+            val a = answers[k]
+            if (a != null && (fixed || a.asked > savedAt) && (a.came > t || t - a.asked < maxAgeMs)) return a.body
+            val p = problems[k]
+            if (p != null && p.came > t && (fixed || p.asked > savedAt)) throw p.e   // the one we waited for did not get through
+            val asked = now()
+            val body = try {
+                load().also { if (it.trimStart().startsWith("<")) throw ApiError("No answer from the CRM. Check your internet.", 0) }   // a web page (a hotel's or operator's sign-in page)
+            } catch (e: Exception) { problems[k] = Problem(asked, now(), e); throw e }
+            if (answers.size > 60) answers.clear()
+            answers[k] = Answer(asked, now(), body)
+            return body
+        }
+    }
+
+    /** The last answer, to show while a new one is on its way: only when nothing was saved since, and at most ten minutes old. */
+    fun last(ctx: Context, name: String): String? =
+        answers[key(ctx, name)]?.takeIf { it.asked > savedAt && now() - it.asked < 10 * 60_000L }?.body
+
+    /** For the small checks of the home screen: true when the last one is at least [ms] ago. */
+    fun due(ctx: Context, name: String, ms: Long): Boolean {
+        val k = key(ctx, name); val t = now(); val before = times[k]
+        if (before != null && t - before < ms) return false
+        times[k] = t
+        return true
+    }
+    fun dueAgain(ctx: Context, name: String) { times.remove(key(ctx, name)) }
+    fun forget(ctx: Context, name: String) { answers.remove(key(ctx, name)) }
+    fun clear() { savedAt = now(); answers.clear(); problems.clear(); times.clear() }
 }
 
 /* ------------------------------------------------------------------ */

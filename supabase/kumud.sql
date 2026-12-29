@@ -33,7 +33,7 @@ on conflict (key) do nothing;
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 select cron.unschedule(jobid) from cron.job where jobname = 'kumud-retry';
-select cron.schedule('kumud-retry', '*/15 * * * *', $cron$
+select cron.schedule('kumud-retry', '2-47/15 * * * *', $cron$
   select net.http_post(
     url := 'https://yyrovakknsuanlolrlth.supabase.co/functions/v1/kumud-webhook',
     headers := jsonb_build_object('Content-Type', 'application/json',

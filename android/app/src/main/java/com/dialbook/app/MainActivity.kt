@@ -175,54 +175,90 @@ class MainActivity : BaseActivity() {
             "chat" -> chatTab(body)
             else -> statusTab(body)
         }
-        if (tab != "chat") io({ Api.rpc(this, "team_unread", JSONObject()).trim().toIntOrNull() ?: 0 }, { n ->
+        if (tab != "chat") io({ Kept.get(this, "unread", 30_000, true) { Api.rpc(this, "team_unread", JSONObject()) }.trim().toIntOrNull() ?: 0 }, { n ->
             if (n != chatUnread) { chatUnread = n; home() }
         }, { })
-        SyncWorker.runSoon(this, 0)
-        io({ Api.profile(this) }, { prof -> if (prof == null) pendingScreen() }, { e ->
+        // This screen opens many times an hour: new calls are looked for at most every 30 seconds (and right after each call, see
+        // CallReceiver and startCall), whether the account is still switched on every two minutes.
+        if (Kept.due(this, "sync", 30_000)) SyncWorker.runSoon(this, 0)
+        if (Kept.due(this, "profile", 120_000)) io({ Api.profile(this) }, { prof -> if (prof == null) { Kept.dueAgain(this, "profile"); pendingScreen() } }, { e ->
+            Kept.dueAgain(this, "profile")
             if (e is ApiError && e.code == 401) route()
         })
     }
 
+    /** A list of the home screen: the last one is there at once, the CRM's new answer replaces it when it differs. */
+    private fun keptList(list: LinearLayout, name: String, problem: String, load: () -> String, show: (JSONArray) -> Unit) {
+        var shown: String? = null
+        fun put(body: String) { if (body != shown) { shown = body; list.tag = Any(); first = maxOf(20, list.childCount); list.removeAllViews(); show(JSONArray(body)) } }
+        val last = Kept.last(this, name)
+        if (last != null) put(last) else list.add(text("Loading…", 14f, MUTED))
+        io({ Kept.get(this, name, 20_000, false, load) }, { put(it) }, { e ->
+            if (e is ApiError && e.code == 401) { route(); return@io }   // signed out: the sign-in form
+            if (shown == null) list.removeAllViews()
+            list.addView(text((if (shown == null) "" else "Not up to date. ") + (e.message ?: problem), 15f, DANGER), 0)
+        })
+    }
+
+    /** Long lists (up to 200 cards) are drawn 20 at a time, so the first ones are there at once and the phone never stands still.
+     *  A newer list (keptList gives the list a new tag) stops the rest of the old one. It starts with as many cards as the old one had,
+     *  so the place in the list stays the same. */
+    private var first = 20
+    private fun inSteps(list: LinearLayout, steps: List<() -> Unit>, from: Int = 0) {
+        val to = minOf(from + (if (from == 0) first else 20), steps.size); val mine = list.tag
+        for (i in from until to) steps[i]()
+        if (to < steps.size) list.post { if (list.tag === mine) inSteps(list, steps, to) }
+    }
+
     /** The header's Refresh button: fresh settings and lists from the CRM, then the update check. */
     private fun refreshApp() {
+        if (refreshing) return
+        refreshing = true
         toast("Refreshing…")
-        io({ Api.loadSettings(this); SyncWorker.runSoon(this, 0) }, { home(); checkForUpdate(true) }, { home(); checkForUpdate(true) })
+        Kept.clear()
+        io({ Api.loadSettings(this) }, { refreshing = false; home(); checkForUpdate(true) }, { refreshing = false; home(); checkForUpdate(true) })
     }
+    private var refreshing = false
 
     /** Today's calls, connected calls and conversions against the targets set in Settings → Daily targets. */
     private fun loadTarget(box: LinearLayout) {
-        io({ JSONArray(Api.rpc(this, "today_progress", JSONObject().put("p_tz", "Asia/Kolkata").put("p_all", false))) }, { arr ->
-            box.removeAllViews()
-            if (arr.length() == 0) return@io
-            val r = arr.getJSONObject(0); val t = r.optJSONObject("target") ?: JSONObject()
-            val items = listOf(Triple("Calls today", "calls", "calls"), Triple("Connected", "connected", "connected"), Triple("Converted", "converted", "converted"))
-                .filter { t.optInt(it.third) > 0 }
-            if (items.isEmpty()) return@io
-            val r1 = row().apply { background = rounded(android.graphics.Color.argb(22, 255, 255, 255), 0, 16); setPadding(dp(14), dp(12), dp(14), dp(12)) }
-            items.forEachIndexed { i, (label, key, tk) ->
-                val v = r.optInt(key); val g = t.optInt(tk)
-                val col = column(0)
-                val num = row()
-                num.addView(text("$v", 22f, android.graphics.Color.WHITE, true))
-                num.addView(text(" / $g", 13f, ON_NAVY))
-                col.add(num)
-                col.add(text(label, 11f, ON_NAVY), 0)
-                val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                    max = g; progress = minOf(v, g)
-                    progressTintList = android.content.res.ColorStateList.valueOf(if (v >= g) android.graphics.Color.parseColor("#3FCF80") else GOLD_HI)
-                    progressBackgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.argb(60, 255, 255, 255))
-                }
-                col.add(bar, 4)
-                r1.add(col, if (i == 0) 0 else 14, 1f)
+        var shown: String? = null
+        fun put(body: String) { if (body != shown) { shown = body; showTarget(box, JSONArray(body)) } }
+        Kept.last(this, "today")?.let { put(it) }
+        io({ Kept.get(this, "today", 20_000) { Api.rpc(this, "today_progress", JSONObject().put("p_tz", "Asia/Kolkata").put("p_all", false)) } }, { put(it) },
+            { /* database not updated yet, or offline: no target card */ })
+    }
+
+    private fun showTarget(box: LinearLayout, arr: JSONArray) {
+        box.removeAllViews()
+        if (arr.length() == 0) return
+        val r = arr.getJSONObject(0); val t = r.optJSONObject("target") ?: JSONObject()
+        val items = listOf(Triple("Calls today", "calls", "calls"), Triple("Connected", "connected", "connected"), Triple("Converted", "converted", "converted"))
+            .filter { t.optInt(it.third) > 0 }
+        if (items.isEmpty()) return
+        val r1 = row().apply { background = rounded(android.graphics.Color.argb(22, 255, 255, 255), 0, 16); setPadding(dp(14), dp(12), dp(14), dp(12)) }
+        items.forEachIndexed { i, (label, key, tk) ->
+            val v = r.optInt(key); val g = t.optInt(tk)
+            val col = column(0)
+            val num = row()
+            num.addView(text("$v", 22f, android.graphics.Color.WHITE, true))
+            num.addView(text(" / $g", 13f, ON_NAVY))
+            col.add(num)
+            col.add(text(label, 11f, ON_NAVY), 0)
+            val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = g; progress = minOf(v, g)
+                progressTintList = android.content.res.ColorStateList.valueOf(if (v >= g) android.graphics.Color.parseColor("#3FCF80") else GOLD_HI)
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.argb(60, 255, 255, 255))
             }
-            box.add(r1, 14)
-            val left = t.optInt("calls") - r.optInt("calls")
-            val due = r.optInt("due")
-            val note = listOfNotNull(if (t.optInt("calls") > 0) (if (left > 0) "$left more calls to go" else "Calls target reached 🎉") else null,
-                if (due > 0) "$due follow-ups due today" else null).joinToString(" · ")
-            if (note.isNotEmpty()) box.add(text(note, 13f, ON_NAVY), 8)
-        }, { /* database not updated yet, or offline: no target card */ })
+            col.add(bar, 4)
+            r1.add(col, if (i == 0) 0 else 14, 1f)
+        }
+        box.add(r1, 14)
+        val left = t.optInt("calls") - r.optInt("calls")
+        val due = r.optInt("due")
+        val note = listOfNotNull(if (t.optInt("calls") > 0) (if (left > 0) "$left more calls to go" else "Calls target reached 🎉") else null,
+            if (due > 0) "$due follow-ups due today" else null).joinToString(" · ")
+        if (note.isNotEmpty()) box.add(text(note, 13f, ON_NAVY), 8)
     }
 
     /** One lead as a card: initials, name, number, what is next, and a Call button. */
@@ -271,7 +307,6 @@ class MainActivity : BaseActivity() {
         }
         body.add(hs, 12)
         val list = column(0); body.add(list, 12)
-        list.add(text("Loading…", 14f, MUTED))
         var path = "/rest/v1/leads?select=id,name,phone,city,stage,next_follow_up_at,last_outcome,call_count,priority" +
             "&assigned_to=eq.${p.userId}&stage=not.in.(won,lost)&dnd=eq.false&order=next_follow_up_at.asc.nullslast,created_at.asc&limit=200"
         when (filter) {
@@ -284,15 +319,14 @@ class MainActivity : BaseActivity() {
             val q = Uri.encode(query.replace(Regex("[,()*]"), " "))
             path += "&or=(name.ilike.*$q*,phone.ilike.*$q*,city.ilike.*$q*)"
         }
-        io({ JSONArray(Api.get(this, path)) }, { arr ->
-            list.removeAllViews()
-            if (arr.length() == 0) {
-                list.add(emptyState(if (query.isEmpty() && filter == "all") "No open leads assigned to you yet." else "No leads match."))
-                return@io
-            }
-            list.add(section("${arr.length()} lead${if (arr.length() == 1) "" else "s"}"))
-            for (i in 0 until arr.length()) list.add(leadCard(arr.getJSONObject(i)), if (i == 0) 8 else 10)
-        }, { e -> list.removeAllViews(); list.add(text(e.message ?: "Could not load leads", 15f, DANGER)) })
+        val none = if (query.isEmpty() && filter == "all") "No open leads assigned to you yet." else "No leads match."
+        keptList(list, "leads $filter $query", "Could not load leads", { Api.get(this, path) }) { arr ->
+            if (arr.length() == 0) list.add(emptyState(none))
+            else list.add(section("${arr.length()} lead${if (arr.length() == 1) "" else "s"}"))
+            val steps = mutableListOf<() -> Unit>()
+            for (i in 0 until arr.length()) steps.add { list.add(leadCard(arr.getJSONObject(i)), if (i == 0) 8 else 10) }
+            inSteps(list, steps)
+        }
     }
 
     private fun emptyState(msg: String): LinearLayout = card().apply {
@@ -304,28 +338,26 @@ class MainActivity : BaseActivity() {
     private fun followUpsTab(body: LinearLayout) {
         val p = Prefs(this)
         val list = column(0); body.add(list)
-        list.add(text("Loading…", 14f, MUTED))
         val path = "/rest/v1/leads?select=id,name,phone,city,stage,next_follow_up_at,last_outcome,call_count,priority" +
             "&assigned_to=eq.${p.userId}&stage=not.in.(won,lost)&dnd=eq.false&next_follow_up_at=lt.${Uri.encode(Fmt.iso(endOfToday()))}" +
             "&order=next_follow_up_at.asc&limit=200"
-        io({ JSONArray(Api.get(this, path)) }, { arr ->
-            list.removeAllViews()
-            if (arr.length() == 0) { list.add(emptyState("No follow-ups due today. 🎉")); return@io }
+        keptList(list, "followups", "Could not load follow-ups", { Api.get(this, path) }) { arr ->
+            if (arr.length() == 0) { list.add(emptyState("No follow-ups due today. 🎉")); return@keptList }
             val now = System.currentTimeMillis()
             val all = (0 until arr.length()).map { arr.getJSONObject(it) }
             val over = all.filter { Fmt.parse(it.optString("next_follow_up_at")) < now }
             val later = all - over.toSet()
-            var top = 0
+            val steps = mutableListOf<() -> Unit>()
             if (over.isNotEmpty()) {
-                list.add(text("Overdue · ${over.size}", 15f, DANGER, true))
-                over.forEach { list.add(leadCard(it), 8) }
-                top = 18
+                steps.add { list.add(text("Overdue · ${over.size}", 15f, DANGER, true)) }
+                over.forEach { l -> steps.add { list.add(leadCard(l), 8) } }
             }
             if (later.isNotEmpty()) {
-                list.add(text("Later today · ${later.size}", 15f, ACCENT, true), top)
-                later.forEach { list.add(leadCard(it), 8) }
+                steps.add { list.add(text("Later today · ${later.size}", 15f, ACCENT, true), if (over.isEmpty()) 0 else 18) }
+                later.forEach { l -> steps.add { list.add(leadCard(l), 8) } }
             }
-        }, { e -> list.removeAllViews(); list.add(text(e.message ?: "Could not load follow-ups", 15f, DANGER)) })
+            inSteps(list, steps)
+        }
     }
 
     /** Team chat: everyone, then each colleague, newest conversation first. */
@@ -334,7 +366,7 @@ class MainActivity : BaseActivity() {
         body.add(section("Team chat"))
         val list = column(0); body.add(list, 8)
         list.add(text("Loading…", 14f, MUTED))
-        io({ Pair(TeamChat.people(this, true), JSONArray(Api.rpc(this, "team_inbox", JSONObject()))) }, { (names, inbox) ->
+        io({ Pair(TeamChat.people(this, true), JSONArray(Kept.get(this, "inbox", 0) { Api.rpc(this, "team_inbox", JSONObject()) })) }, { (names, inbox) ->
             list.removeAllViews()
             val by = (0 until inbox.length()).associate { inbox.getJSONObject(it).let { o -> o.optString("channel") to o } }
             val rows = listOf("team" to "Everyone") + names.filterKeys { it != me }.map { (id, n) -> TeamChat.dm(me, id) to n }
@@ -365,8 +397,8 @@ class MainActivity : BaseActivity() {
                 k.setOnClickListener { startActivity(Intent(this, ChatActivity::class.java).putExtra("channel", ch).putExtra("title", name)) }
                 list.add(k, if (i == 0) 0 else 8)
             }
-            chatUnread = total
-        }, { e -> list.removeAllViews(); list.add(text(if (e is ApiError && e.code == 404) "Team chat is not switched on yet. Ask your admin to run supabase/team-chat.sql." else (e.message ?: "Could not load chats"), 15f, DANGER)) })
+            chatUnread = total; Kept.forget(this, "unread")   // counted just now: an older number must not come back
+        }, { e -> if (e is ApiError && e.code == 401) { route(); return@io }; list.removeAllViews(); list.add(text(if (e is ApiError && e.code == 404) "Team chat is not switched on yet. Ask your admin to run supabase/team-chat.sql." else (e.message ?: "Could not load chats"), 15f, DANGER)) })
     }
 
     private fun pendingScreen() {
@@ -405,9 +437,8 @@ class MainActivity : BaseActivity() {
         body.add(section("Calls to log"), if (unknown.length() > 0) 20 else 0)
         body.add(text("Calls with leads that still need an outcome. Tap one to log it.", 13f, MUTED), 4)
         val list = column(0); body.add(list, 10)
-        list.add(text("Loading…", 14f, MUTED))
-        io({
-            try { JSONArray(Api.rpc(this, "calls_to_log", JSONObject().put("p_days", 3))) }
+        keptList(list, "to log", "Could not load calls", {
+            try { Api.rpc(this, "calls_to_log", JSONObject().put("p_days", 3)) }
             catch (e: ApiError) {
                 if (e.code != 404) throw e
                 // Database not updated yet: older list (names only for your own leads)
@@ -418,11 +449,10 @@ class MainActivity : BaseActivity() {
                     val o = old.getJSONObject(i); val l = o.optJSONObject("lead")
                     o.put("lead_name", l?.optString("name") ?: ""); o.put("lead_phone", l?.optString("phone") ?: "")
                 }
-                old
+                old.toString()
             }
-        }, { arr ->
-            list.removeAllViews()
-            if (arr.length() == 0) { list.add(emptyState("All caught up.")); return@io }
+        }) { arr ->
+            if (arr.length() == 0) { list.add(emptyState("All caught up.")); return@keptList }
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val name = o.optString("lead_name").let { if (it.isEmpty() || it == "null") "Lead" else it }
@@ -445,7 +475,7 @@ class MainActivity : BaseActivity() {
                 }
                 list.add(k, 10)
             }
-        }, { e -> list.removeAllViews(); list.add(text(e.message ?: "Could not load calls", 15f, DANGER)) })
+        }
     }
 
     private fun statusTab(body: LinearLayout) {
@@ -463,9 +493,11 @@ class MainActivity : BaseActivity() {
         if (p.lastError.isNotEmpty()) k.add(text("Last problem: ${p.lastError}", 14f, DANGER), 8)
         body.add(k)
 
-        body.add(button("Check for new calls now") {
-            io({ CallSync.run(this) }, { toast("Done"); home() }, { e -> toast(e.message ?: "Check failed") })
-        }, 12)
+        lateinit var check: android.widget.TextView
+        check = button("Check for new calls now") {
+            saving(check, "Checking…", "The check for new calls did not work", { CallSync.run(this) }, { toast("Done"); home() })
+        }
+        body.add(check, 12)
 
         val rk = card()
         rk.add(text("Call recordings", 16f, FG, true))
