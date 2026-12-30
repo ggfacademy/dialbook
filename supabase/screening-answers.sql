@@ -70,8 +70,7 @@ begin
   end if;
   return new;
 end $$;
-drop trigger if exists leads_a_screening on public.leads;
-create trigger leads_a_screening before insert or update of extra, screen_dates, screen_fee on public.leads
+create or replace trigger leads_a_screening before insert or update of extra, screen_dates, screen_fee on public.leads
   for each row execute function public.leads_screening();
 
 alter table public.leads disable trigger user;

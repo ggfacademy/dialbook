@@ -22,9 +22,14 @@ end $$;
 -- 2. WhatsApp chat list: count per chat without dragging every message's text through a big sort,
 --    then fetch only the last message of the 200 newest chats. Same filters and same results (checked
 --    for admin and caller, with every filter). About 9 s before, about 0.2 s after.
+--    30 Dec 2026: the first opening after a pause still took 2 s, because the server had to fetch all messages (21 MB) and all leads (15 MB)
+--    back into its small memory, only to count. Now it counts in two narrow indexes (3 MB and 0.3 MB) that hold nothing but the needed columns.
+--    Same results again: 4,608 comparisons (admin, manager, two callers, every filter).
+create index if not exists wa_messages_chats on public.wa_messages (lead_id, created_at desc) include (direction, read_at, sender_id, account_id) where lead_id is not null;
+create index if not exists leads_mine on public.leads (assigned_to, id) where assigned_to is not null;
 create or replace function public.wa_conversations(p_agent uuid default null, p_account uuid default null, p_unread boolean default false, p_search text default '', p_limit integer default 100)
  returns table(lead_id uuid, lead_name text, phone text, assigned_to uuid, last_body text, last_dir text, last_at timestamptz, last_sender uuid, last_account uuid, unread integer, last_in_at timestamptz)
- language plpgsql stable security definer set search_path to 'public'
+ language plpgsql stable security definer set search_path to 'public' set plan_cache_mode to 'force_custom_plan'
 as $function$
 declare mgr boolean := public.is_mgr(); me uuid := auth.uid();
   q text := btrim(coalesce(p_search, '')); d text := right(regexp_replace(coalesce(p_search, ''), '\D', '', 'g'), 10);
@@ -35,11 +40,12 @@ begin
     select w.lead_id as lid, max(w.created_at) as at_last,
            count(*) filter (where w.direction = 'in' and w.read_at is null)::int as n_unread,
            max(w.created_at) filter (where w.direction = 'in') as in_at
-      from public.wa_messages w join public.leads l on l.id = w.lead_id
-     where (mgr or l.assigned_to = me or w.sender_id = me)
+      from public.wa_messages w
+     where w.lead_id is not null
+       and (mgr or w.sender_id = me or w.lead_id in (select a.id from public.leads a where a.assigned_to = me))
        and (p_account is null or w.account_id = p_account)
-       and (p_agent is null or l.assigned_to = p_agent or w.sender_id = p_agent)
-       and (q = '' or l.name ilike '%' || q || '%' or (d <> '' and l.phone_key like '%' || d || '%'))
+       and (p_agent is null or w.sender_id = p_agent or w.lead_id in (select a.id from public.leads a where a.assigned_to = p_agent))
+       and (q = '' or w.lead_id in (select a.id from public.leads a where a.name ilike '%' || q || '%' or (d <> '' and a.phone_key like '%' || d || '%')))
      group by w.lead_id
     having (not p_unread or count(*) filter (where w.direction = 'in' and w.read_at is null) > 0)
      order by max(w.created_at) desc
