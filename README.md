@@ -6,7 +6,7 @@ Dialbook Pro has three parts that work together:
 |---|---|---|
 | **CRM website** | Leads, calling mode, follow-ups, pipeline, campaigns, team, reports, AI calling, settings | Free on GitHub Pages |
 | **Android app** | Logs every call with a lead on its own (real duration), uploads the phone's call recording, asks the caller for the outcome | Each telecaller's Android phone |
-| **Cloud database** | Stores leads and calls. No lead limit. Call recordings go to your Dropbox every night. | Supabase (free to start) |
+| **Cloud database** | Stores leads and calls. No lead limit. Call recordings are kept in your Dropbox. | Supabase (free to start) |
 
 The **AI calling agent** uses Bolna (bolna.ai), an Indian voice-AI service that speaks Hindi, English and other Indian languages and works with Exotel and Plivo numbers.
 
@@ -100,7 +100,7 @@ Do this on each telecaller's **Android** phone. (iPhones do not allow apps to re
 
 **Privacy:** the app only sends calls with numbers that are already leads (or, if you keep that setting on, unknown numbers that call in). Personal calls are never uploaded. You can turn off adding unknown incoming callers in **Settings**.
 
-If recordings don't appear: open the app → **Status** and check "Can read recordings". Make sure the phone's dialer is really saving recordings. You can also type the phone's recording folder under **Status → Extra folder**. Some phones (for example Google Pixel and Motorola, which use the Google Phone app) keep recordings where other apps can't reach them. On those phones, calls are still logged but recordings can't be uploaded.
+If recordings don't appear: open the app → **Status** and check "Last recording sent" and "Can read recordings". After five answered calls without a recording the app itself says **Your calls are not being recorded** and shows how to switch it on. Make sure the phone's dialer is really saving recordings. You can also type the phone's recording folder under **Status → Extra folder**. Some phones (for example Google Pixel and Motorola, which use the Google Phone app) keep recordings where other apps can't reach them. On those phones, calls are still logged but recordings can't be saved; switch **Status → Saving recordings** off there, then the reminder stops.
 
 ---
 
@@ -264,7 +264,7 @@ Settings → **My WhatsApp** → **Link my WhatsApp**. On the phone, open WhatsA
 - A person gets another number: the login email is changed in the database (ask Claude). The person keeps their leads, calls and password. When a phone goes to someone else: **Status → Sign out** in the phone app, then the new person signs in with the email of their main number. Otherwise their calls are saved under the old name.
 - Check **Settings → Lead sources** (who gets which language) and the numbers in WhatsApp messages, posters and the assistant's **team_contact** text.
 .github/workflows/backup.yml         nightly backup to Dropbox (.github/backup.sh; setup page web/backup-setup.html)
-.github/workflows/recordings.yml     moves call recordings to Dropbox every night (.github/recordings.py, supabase/recordings-dropbox.sql, edge function recordings)
+.github/workflows/recordings.yml     every night: checks the phones' way to Dropbox and moves recordings that came through Supabase (.github/recordings.py, supabase/recordings-dropbox.sql, edge function recordings)
 
 **Contact list (old data for messages).** Run `supabase/contacts.sql` once in the SQL Editor. Then **Leads → Import → Assign to: “Don’t assign: contact list for messages only”**. These contacts are not given to telecallers and are left out of calling lists, share-outs, AI calling lists and automatic nurture. Find them with **Leads → status filter → Contact list**. Message them with a nurture sequence (**Add existing leads**) or export the filtered list for an Interakt campaign. When a contact enquires again through Facebook/Instagram/a form, or replies on WhatsApp, they become a normal new lead and are assigned by your rules. Giving one to a telecaller by hand does the same.
 
@@ -434,9 +434,9 @@ Restoring is work for a developer (or Claude): the zip holds all data, but not t
 
 ## Call recordings (in Dropbox)
 
-The phone app uploads a call recording to Supabase. Every night the GitHub action **Call recordings to Dropbox** moves the new ones to `/CRM/recordings/<year-month>/` in your Dropbox (on the PC: `F:\Dropbox\CRM\recordings`), with the time, the lead's name and number and the caller in the file name. So Supabase never fills up (the free plan allows 1 GB of files). **Play recording** in Dialpro plays the file from Dropbox, for the same people as before: admins and managers, the lead's caller, and the caller who made the call.
+The phone app sends each call recording straight to `/CRM/recordings/<year-month>/` in your Dropbox (on the PC: `F:\Dropbox\CRM\recordings`), within minutes after the call, with the time, the lead's name and number and the caller in the file name. The phone gets a link from Dialpro that works once and only for that one file; it never gets the key of your Dropbox. Supabase stays empty and its monthly download allowance is not used (the free plan allows 1 GB of files and 5 GB of downloads a month). Without internet the recording waits on the phone, up to three days. **Play recording** in Dialpro plays the file from Dropbox, for the same people as before: admins and managers, the lead's caller, and the caller who made the call.
 
-A recording is deleted from Supabase only after its copy was checked: same size and checksum when it is uploaded, looked up in Dropbox once more by the `recordings` function, and one file of each batch is played from Dropbox as a test. If anything is wrong (Dropbox full, key expired), the recordings stay in Supabase, the action turns red and GitHub sends you an e-mail.
+When the straight way does not work, and from phones with an app older than 30 December 2026, a recording goes to Supabase first. Every night the GitHub action **Call recordings to Dropbox** moves those to the same folder, and checks that the straight way works (the small file `Dialpro can save here.txt` in the folder comes from this check). A recording is deleted from Supabase only after its copy was checked: same size and checksum when it is uploaded, looked up in Dropbox once more by the `recordings` function, and one file of each batch is played from Dropbox as a test. If anything is wrong (Dropbox full, key expired), the recordings stay in Supabase, the action turns red and GitHub sends you an e-mail.
 
 - You may rename or move files inside Dropbox, they still play. If you delete one there, it is gone from Dialpro too (Dropbox keeps it under **Deleted files** for 30 days).
 - GitHub switches off nightly actions when nothing in the project was changed for 60 days. If that happens to this one or to **Daily backup to Dropbox**, open **Actions**, choose it on the left and press **Enable workflow**.
@@ -453,7 +453,7 @@ A recording is deleted from Supabase only after its copy was checked: same size 
 
 ## Updating the app later
 
-Edit any file on GitHub (or upload a new version). The **Actions** tab rebuilds the website and app automatically. To update phones, download the app again from Settings and install it over the old one. Your data is kept.
+Edit any file on GitHub (or upload a new version). The **Actions** tab rebuilds the website and app automatically. Phones notice a new version of the app by themselves, at the latest three hours later when the app is opened: a bar **New version of the app is ready** stays on the home screen until **Update** is tapped. Changes of the website alone do not ask for an update. Your data is kept.
 
 ## Files in this package
 

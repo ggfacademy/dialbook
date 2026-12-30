@@ -168,6 +168,7 @@ class MainActivity : BaseActivity() {
             Triple("log", "To log", R.drawable.ic_tolog), Triple("chat", "Chat", R.drawable.ic_chat), Triple("status", "Status", R.drawable.ic_status)),
             tab, mapOf("log" to unknown, "chat" to chatUnread)) { tab = it; home() }
         val body = shell(h, nav)
+        notices = column(0).also { body.add(it) }; showUpdate()
         when (tab) {
             "leads" -> leadsTab(body)
             "fu" -> followUpsTab(body)
@@ -185,6 +186,24 @@ class MainActivity : BaseActivity() {
             Kept.dueAgain(this, "profile")
             if (e is ApiError && e.code == 401) route()
         })
+    }
+
+    /** One notice on top of every tab. "New version of the app" stays until it is installed: many tap Later in the middle of a call.
+     *  Otherwise: this phone does not record the calls. */
+    private var notices: LinearLayout? = null
+    override fun showUpdate() {
+        val box = notices ?: return
+        val v = Updates.ready(this); val rec = v == 0L && tab != "status" && Recordings.missing(this)
+        box.removeAllViews(); box.setPadding(0, 0, 0, if (v > 0 || rec) dp(14) else 0)
+        fun bar(title: String, detail: String, label: String, onClick: () -> Unit) {
+            val r = row().apply { background = rounded(ACCENT_SOFT, ACCENT, 16); setPadding(dp(14), dp(10), dp(10), dp(10)) }
+            val what = column(0)
+            what.add(text(title, 15f, FG, true)); what.add(text(detail, 13f, MUTED), 2)
+            r.add(what, 0, 1f); r.add(button(label, onClick = onClick), 10)
+            box.add(r)
+        }
+        if (v > 0) bar("New version of the app is ready", "Takes a minute. You stay logged in.", "Update") { downloadUpdate(v) }
+        else if (rec) bar("Your calls are not being recorded", "Switch it on in your Phone app.", "How?") { tab = "status"; home() }
     }
 
     /** A list of the home screen: the last one is there at once, the CRM's new answer replaces it when it differs. */
@@ -495,7 +514,8 @@ class MainActivity : BaseActivity() {
         }
         line("Signed in as", p.email)
         line("Calls logged by this phone", p.callsLogged.toString())
-        line("Recordings uploaded", p.recordingsUploaded.toString())
+        line("Recordings sent", p.recordingsUploaded.toString())
+        line("Last recording sent", if (p.lastRecording == 0L) "None yet" else Fmt.when_(p.lastRecording))
         line("Recordings waiting", Recordings.pendingCount(this).toString())
         line("Last check", if (p.lastRun == 0L) "Not yet" else Fmt.when_(p.lastRun))
         line("Can read recordings", if (Recordings.canRead(this)) "Yes" else "No", if (Recordings.canRead(this)) CALL else DANGER)
@@ -510,8 +530,12 @@ class MainActivity : BaseActivity() {
 
         val rk = card()
         rk.add(text("Call recordings", 16f, FG, true))
-        rk.add(text("Turn on automatic call recording in your phone's own dialer (Phone app → Settings → Record calls). Dialbook finds each recording and uploads it to the lead.", 14f, MUTED), 4)
-        rk.add(chip(if (p.recordingsEnabled) "Uploading recordings: On" else "Uploading recordings: Off", p.recordingsEnabled) {
+        val missing = Recordings.missing(this)
+        if (missing) rk.add(text("No recording was found for your last ${p.callsWithoutRecording} answered calls." +
+            (if (Recordings.canRead(this)) "" else " Tap Review permissions below and allow Call recordings."), 14f, DANGER, true), 4)
+        rk.add(text("Your phone records the calls, Dialbook saves each recording in the company's Dropbox and ties it to the lead. Switch it on once: open the Phone app (the one you make calls with) → ⋮ at the top → Settings → Call recording → all calls. " +
+            "Samsung: Record calls → Auto record calls → All calls." + (if (missing) " If this phone cannot record calls, tap here to stop the reminder:" else ""), 14f, MUTED), 4)
+        rk.add(chip(if (p.recordingsEnabled) "Saving recordings: On" else "Saving recordings: Off", p.recordingsEnabled) {
             p.recordingsEnabled = !p.recordingsEnabled; home()
         }, 10)
         val folder = input("Extra folder, e.g. Recordings/MyCalls").apply { setText(p.extraFolder) }

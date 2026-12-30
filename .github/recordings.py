@@ -1,5 +1,8 @@
 """Moves the call recordings from Supabase to the owner's Dropbox (CRM/recordings).
 
+The phones send theirs straight to Dropbox (edge function "recordings"). Only when that did not work, and from phones with an older version
+of the app, they come to Supabase first and are moved here. The job also looks whether the straight way works.
+
 For each recording: download it from Supabase, compare size and checksum, upload it to Dropbox, compare Dropbox's own checksum,
 write down where it is (table recording_archive). When that is done, the edge function "recordings" looks at every copy again and
 deletes the copied files from Supabase. A recording without a checked copy always stays in Supabase and is tried again the next night.
@@ -247,6 +250,14 @@ def main():
         sql(save % "true")
         say("Dialpro has the new Dropbox key now.")
 
+    direct = None
+    try:
+        if not function(token, {"action": "check"}).get("ok"):
+            raise Stop("No clear answer.")
+        say("The phones' straight way to Dropbox works.")
+    except Stop as e:
+        direct = Stop("Phones cannot send recordings straight to Dropbox at the moment, so they come through Supabase (nothing is lost). %s" % e)
+
     todo = json.loads(sql("select public.recordings_todo(%d);" % (LIMIT or 100000)) or "[]")
     total = sum(x["bytes"] for x in todo)
     say("Recordings to copy: %d (%.0f MB)" % (len(todo), total / 1e6))
@@ -280,6 +291,8 @@ def main():
         raise problem
     if failed:
         raise Stop("%d recordings could not be copied. They are still in Supabase and are tried again the next night." % failed)
+    if direct:
+        raise direct
     say("::notice title=Recordings::%s recordings are in Dropbox, %s MB are left in Supabase" % (s["in_dropbox"], s["in_supabase_mb"]))
 
 

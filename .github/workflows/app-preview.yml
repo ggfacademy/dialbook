@@ -26,6 +26,8 @@ jobs:
           gradle-version: "8.9"
       - name: Render screens
         working-directory: android
+        env:
+          APP_TREE: preview
         run: gradle testDebugUnitTest --tests 'com.dialbook.app.PreviewTest' --no-daemon --stacktrace
       - name: Save them to the app-previews branch
         if: always()

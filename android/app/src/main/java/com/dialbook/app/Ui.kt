@@ -44,8 +44,39 @@ fun firstName(name: String): String {
     return parts.firstOrNull { it.length > 2 } ?: parts.firstOrNull() ?: ""
 }
 
-/** Set after the first update check, so the app asks at most once per start. */
-private var updateChecked = false
+/** New versions of this app. The website says which one is the newest. The app stays open for days, so it looks not only when it starts but
+ *  again whenever it comes to the front and the last look is three hours old. The home screen shows a bar until the new version is installed. */
+object Updates {
+    /** Where the website is (another address only in the tests). */
+    @Volatile var site = WEB_URL
+    private const val EVERY = 3 * 3600_000L
+    @Volatile private var nextLook = 0L
+    /** The version the question was already on the screen for: it comes once per version, and again when the app starts. */
+    @Volatile var offered = 0L
+
+    private fun now() = android.os.SystemClock.elapsedRealtime()
+    fun due() = now() >= nextLook
+    fun reset() { nextLook = 0; offered = 0 }
+
+    fun mine(ctx: android.content.Context): Long =
+        androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(ctx.packageName, 0))
+
+    /** The version that waits to be installed, 0 = none. */
+    fun ready(ctx: android.content.Context): Long = Prefs(ctx).update.let { if (it > mine(ctx)) it else 0L }
+
+    /** Asks the website. Every change of the website gets a new number too, so the number alone says little: only when the fingerprint of the
+     *  app's own files ("app") is a different one, there is something to install. */
+    fun look(ctx: android.content.Context): Long {
+        nextLook = now() + 5 * 60_000L   // no internet: again in five minutes
+        val c = java.net.URL(site + "download/version.json?t=" + System.currentTimeMillis()).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 8000; c.useCaches = false
+        val o = try { org.json.JSONObject(c.inputStream.bufferedReader().readText()) } finally { c.disconnect() }
+        nextLook = now() + EVERY
+        val app = o.optString("app")
+        Prefs(ctx).update = if (app.isNotEmpty() && app == BuildConfig.APP_TREE) 0L else o.optLong("code")
+        return ready(ctx)
+    }
+}
 
 /** For what is being saved: it goes on when the screen is closed. */
 private val savingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -343,31 +374,29 @@ open class BaseActivity : Activity() {
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$d$q"))) } catch (e: Exception) { toast("WhatsApp is not installed") }
     }
 
-    /** The MSME application form the candidate fills in and prints (web/forms/msme-application.html). */
-    /** Once per app start (or when the person taps Refresh / Check for update): if the website has a newer
-     *  app build, offer it. The update downloads inside the app and Android's installer puts it over this
+    /** When the app starts, every three hours, and when the person taps Refresh / Check for update: if there is a newer
+     *  version of the app, offer it. The update downloads inside the app and Android's installer puts it over this
      *  one: no browser, no uninstalling, and the login and data stay. */
     fun checkForUpdate(manual: Boolean = false) {
-        if (android.os.Build.FINGERPRINT == "robolectric") return
-        if (!manual) { if (updateChecked) return; updateChecked = true }
-        io({ latestVersion() }, { latest ->
-            val mine = myVersion()
-            if (latest > mine && !isFinishing) android.app.AlertDialog.Builder(this)
-                .setTitle("New version of the app")
-                .setMessage("An update is ready (version 1.$latest). Tap Update: it downloads here, then Android asks \"Do you want to update this app?\" Tap Update there too. No need to uninstall, and you stay logged in.")
-                .setPositiveButton("Update") { _, _ -> downloadUpdate(latest) }
-                .setNegativeButton("Later", null).show()
-            else if (manual) toast("You have the latest version (1.$mine)")
+        if (android.os.Build.FINGERPRINT == "robolectric" && Updates.site == WEB_URL) return
+        if (!manual && !Updates.due()) return
+        io({ Updates.look(this) }, { latest ->
+            showUpdate()
+            if (latest > 0 && !isFinishing && (manual || Updates.offered != latest)) {
+                Updates.offered = latest
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("New version of the app")
+                    .setMessage("An update is ready (version 1.$latest). Tap Update: it downloads here, then Android asks \"Do you want to update this app?\" Tap Update there too. No need to uninstall, and you stay logged in.")
+                    .setPositiveButton("Update") { _, _ -> downloadUpdate(latest) }
+                    .setNegativeButton("Later", null).show()
+            } else if (latest == 0L && manual) toast("You have the latest version (1.${myVersion()})")
         }, { if (manual) toast("Could not check for updates. Check your internet and try again.") })
     }
 
-    fun myVersion(): Long = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
+    /** The home screen shows a bar as long as an update waits. */
+    open fun showUpdate() {}
 
-    private fun latestVersion(): Long {
-        val c = java.net.URL(WEB_URL + "download/version.json?t=" + System.currentTimeMillis()).openConnection() as java.net.HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 8000; c.useCaches = false
-        try { return org.json.JSONObject(c.inputStream.bufferedReader().readText()).optLong("code") } finally { c.disconnect() }
-    }
+    fun myVersion(): Long = Updates.mine(this)
 
     /** Downloads the new version into the app's own storage, checks it really is newer, then hands it to Android's installer. */
     fun downloadUpdate(latest: Long) {

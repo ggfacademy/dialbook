@@ -31,6 +31,12 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Fingerprint of the phone app's own files
+        # the same as long as only the website changes: then no phone is asked to update (Updates in Ui.kt)
+        run: |
+          T=$(git rev-parse HEAD:android/app/src/main HEAD:android/app/build.gradle.kts HEAD:android/build.gradle.kts | sha1sum | cut -c1-12)
+          echo "APP_TREE=$T" >> "$GITHUB_ENV"
+
       - name: Build Android app
         working-directory: android
         env:
@@ -41,7 +47,7 @@ jobs:
         run: |
           mkdir -p web/download
           cp android/app/build/outputs/apk/release/app-release.apk web/download/dialbook.apk
-          echo "{\"code\": ${{ github.run_number }}}" > web/download/version.json
+          echo "{\"code\": ${{ github.run_number }}, \"app\": \"$APP_TREE\"}" > web/download/version.json
           # website: a fresh copy of the scripts on each build, and the build number for the "Refresh" prompt
           echo "{\"v\": \"${{ github.run_number }}\"}" > web/version.json
           sed -i 's#src="config.js"#src="config.js?v=${{ github.run_number }}"#; s#src="app.js"#src="app.js?v=${{ github.run_number }}"#' web/index.html
