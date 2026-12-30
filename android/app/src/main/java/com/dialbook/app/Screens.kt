@@ -73,7 +73,7 @@ class LeadActivity : BaseActivity() {
         val wc = column(0).apply { setPadding(dp(14), 0, 0, 0) }
         wc.add(text((if (l.optString("priority") == "hot") "🔥 " else "") + name, 22f, android.graphics.Color.WHITE, true))
         wc.add(text(phone + (if (city.isNotEmpty()) " · $city" else ""), 15f, ON_NAVY), 2)
-        wc.add(pill(l.optString("stage").replace('_', ' ').replaceFirstChar { it.uppercase() }, NAVY, GOLD_HI), 8, 0f, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+        wc.add(pill(stageName(l, settings), NAVY, GOLD_HI), 8, 0f, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
         who.add(wc, 0, 1f)
         hb.add(who)
 
@@ -130,6 +130,16 @@ class LeadActivity : BaseActivity() {
             box.add(k, 8)
         }
     }
+}
+
+/** The status as the website calls it: "Payment pending", "Converted", or "Old converted" (they joined a training with us before). */
+internal fun stageName(l: JSONObject, settings: JSONObject): String {
+    val id = l.optString("stage")
+    val tags = l.optJSONArray("tags") ?: JSONArray()
+    if (id == "won" && (0 until tags.length()).any { tags.optString(it) == "Old converted" }) return "Old converted"
+    val all = settings.optJSONArray("stages") ?: JSONArray()
+    val name = (0 until all.length()).mapNotNull { all.optJSONObject(it) }.firstOrNull { it.optString("id") == id }?.optString("name") ?: ""
+    return name.ifEmpty { id.replace('_', ' ').replaceFirstChar { it.uppercase() } }
 }
 
 /** The best call script for this lead (Settings → Call scripts, then the program's own script). Tap to open or close it. */
@@ -242,6 +252,8 @@ class OutcomeActivity : BaseActivity() {
     private var progWrap: LinearLayout? = null
     /** Interested, Payment pending and Converted need the program they want ("Not sure yet" is not enough). */
     private fun hot(d: JSONObject?) = d != null && d.optString("stage") in setOf("interested", "negotiation", "won")
+    /** They joined a training with us before (supabase/old-converted.sql): no follow-up, and nobody asks which program they want. */
+    private fun old(d: JSONObject?) = d != null && d.optString("id") == "old_converted"
     /** Can they attend the dates, is the fee OK: asked for Interested and Payment pending. A call that confirms
      *  both (these or the next dates, fee Yes) is what the ads count as a qualified lead (supabase/qualified-lead.sql). */
     private var scrLead = ""
@@ -305,9 +317,9 @@ class OutcomeActivity : BaseActivity() {
                 if (program == "" && hot(d)) { toast("“Not sure yet” isn't enough for ${d.optString("name")}: pick the program they want"); return@button }
             }
             val args = JSONObject().put("p_call", callId).put("p_outcome", d.getString("id")).put("p_note", notes.text.toString().trim())
-                .put("p_follow_up", if (followUp > 0) Fmt.iso(followUp) else JSONObject.NULL)
+                .put("p_follow_up", if (followUp > 0 && !old(d)) Fmt.iso(followUp) else JSONObject.NULL)
             val leadId = intent.getStringExtra("lead_id") ?: ""
-            val prog = program ?: ""
+            val prog = if (old(d)) "" else program ?: ""
             val scrSet = scrLead.isNotEmpty() && scrBox?.visibility == android.view.View.VISIBLE && (dates != dates0 || fee != fee0)
             val scrArgs = JSONObject().put("p_lead", scrLead).put("p_dates", dates).put("p_fee", fee)
             val reason = lostReason; val forLead = progLead   // as they are now: the screen can still be tapped while this is saved
@@ -455,7 +467,7 @@ class OutcomeActivity : BaseActivity() {
         if (progLater) {
             progWrap?.visibility = if (hot(d)) android.view.View.VISIBLE else android.view.View.GONE
             if (!hot(d)) program = null
-        }
+        } else progWrap?.visibility = if (old(d)) android.view.View.GONE else android.view.View.VISIBLE
         showReasons(needsReason(d))
         for ((id, v) in dispoViews) {
             val sel = id == d.getString("id")
@@ -464,9 +476,11 @@ class OutcomeActivity : BaseActivity() {
         }
         if (d.optBoolean("fu") && followUp == 0L) setFollowUp(if (d.optBoolean("connected")) 24 else 3)
         if (!d.optBoolean("fu")) setFollowUp(0)
+        if (old(d)) fuLabel?.text = "No more follow-ups: they joined a training with us before. Not counted as a new conversion."
     }
 
     private fun setFollowUp(hours: Int) {
+        if (hours != 0 && old(picked)) { toast("Old converted: no follow-up needed"); return }
         followUp = when {
             hours == 0 -> 0
             hours >= 24 -> Calendar.getInstance().apply {

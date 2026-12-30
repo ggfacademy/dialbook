@@ -8,6 +8,7 @@
 --                                                  people back into the follow-ups; a corrected outcome is no conversion
 --   dashboard_stats        schema.sql              "Converted" counts people, from the same entries as Reports > Conversions
 --   campaign_stats         schema.sql              Converted without the old ones
+--   today_progress         sales-tools.sql         "Converted today" by the same rule as dashboard_stats
 --   lead_summary           speed.sql               its own line "old_converted" (and the index leads_old_converted)
 --   ads_week_counts        dnd-and-web-counts.sql  a new lead, but not contacted, qualified or paid
 --   meta_capi_queue(_wa)   meta-capi.sql           nothing but the enquiry itself goes to Meta

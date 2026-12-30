@@ -56,13 +56,17 @@ class PreviewTest {
     private val dispos = """[{"id":"interested","name":"Interested","connected":true,"stage":"interested","fu":true},{"id":"callback","name":"Call back later","connected":true,"stage":"followup","fu":true},
       {"id":"info_shared","name":"Details shared","connected":true,"stage":"contacted","fu":true},{"id":"converted","name":"Converted / Sale","connected":true,"stage":"won","fu":false},
       {"id":"not_interested","name":"Not interested","connected":true,"stage":"lost","fu":false},{"id":"no_answer","name":"Did not pick","connected":false,"stage":"","fu":true},
-      {"id":"busy","name":"Busy / Cut the call","connected":false,"stage":"","fu":true},{"id":"unreachable","name":"Switched off","connected":false,"stage":"","fu":true}]"""
+      {"id":"busy","name":"Busy / Cut the call","connected":false,"stage":"","fu":true},{"id":"unreachable","name":"Switched off","connected":false,"stage":"","fu":true},
+      {"id":"old_converted","name":"Old converted","connected":true,"stage":"","fu":false,"tag":"Old converted"}]"""
 
     /** Everything the app asked the CRM for; [failOnce] fails one time, every answer takes [slow] ms, [many] = a caller with 120 open leads. */
     private val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
     @Volatile private var failOnce = ""
     @Volatile private var slow = 0L
     @Volatile private var many = false
+    /** The call scripts come on their own, with this version ("" = with the settings, "old" = the database does not know versions yet). */
+    @Volatile private var scriptsV = ""
+    private val sent = java.util.concurrent.ConcurrentHashMap<String, String>()
     private fun count(part: String) = synchronized(asked) { asked.count { it.contains(part) } }
 
     @Before fun setUp() {
@@ -70,6 +74,8 @@ class PreviewTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path ?: ""
                 asked.add(path)
+                if (path.contains("/rpc/")) sent[path.substringAfter("/rpc/")] = request.body.clone().readUtf8()
+                if (scriptsV == "old" && path.contains("settings_lite")) return MockResponse().setResponseCode(400).setBody("""{"message":"column settings.settings_lite does not exist"}""")
                 if (failOnce.isNotEmpty() && path.contains(failOnce)) {
                     failOnce = ""
                     return MockResponse().setResponseCode(500).setBody("""{"message":"Please try again"}""").setHeadersDelay(slow, TimeUnit.MILLISECONDS)
@@ -88,6 +94,8 @@ class PreviewTest {
                     path.startsWith("/rest/v1/rpc/today_progress") -> """[{"agent":"u1","name":"Priya","calls":37,"connected":15,"converted":1,"talk":1800,"due":4,"target":{"calls":60,"connected":20,"converted":1}}]"""
                     path.startsWith("/rest/v1/rpc/calls_to_log") -> """[{"id":"k1","started_at":"${at(-0.3)}","duration":184,"direction":"outgoing","lead_id":"l1","lead_name":"Karthik Raja","lead_phone":"+91 97890 44556"},
                         {"id":"k2","started_at":"${at(-1.2)}","duration":0,"direction":"outgoing","lead_id":"l2","lead_name":"Madhavan R","lead_phone":"+91 98401 23456"}]"""
+                    path.contains("settings_lite") && scriptsV.isNotEmpty() -> """[{"data":{"company":"Global Gold Foundation","dispositions":$dispos},"v":"$scriptsV"}]"""
+                    path.contains("s:data-") -> """[{"s":[{"name":"GAC Tamil","language":"Tamil","body":"Script $scriptsV"}],"v":"$scriptsV"}]"""
                     path.startsWith("/rest/v1/settings") -> """[{"data":{"company":"Global Gold Foundation","dispositions":$dispos,
                         "scripts":[{"name":"GAC Tamil","language":"Tamil","body":"Vanakkam {first_name}, I am {agent} from {company}..."}]}}]"""
                     path.startsWith("/rest/v1/leads") && path.contains("id=eq.l2") -> "[" + "{" + leads.substringAfter("{\"id\":\"l2\"").substringBefore("},").let { "\"id\":\"l2\"$it" } + "}]"
@@ -232,6 +240,58 @@ class PreviewTest {
         assertEquals("Save outcome", save.text.toString())
         save.performClick(); pass(1_500)
         assertEquals(2, count("rpc/set_call_outcome")); assertTrue(oc.isFinishing)
+    }
+
+    /** Old converted: no question which program they want, no follow-up, one request. Another outcome brings the question back. */
+    @Test fun oldConverted() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val oc = Robolectric.buildActivity(OutcomeActivity::class.java, Intent(app, OutcomeActivity::class.java)
+            .putExtra("call_id", "k2").putExtra("lead_name", "Madhavan R").putExtra("lead_id", "l2").putExtra("seconds", 60L)).setup().get()
+        pass(1_500)
+        val v = oc.window.decorView
+        val program = find(v, "Gold Appraisal Training - Hyderabad")!!
+        assertTrue("the question is there", program.isShown)
+        assertTrue(clickText(v, "Gold Appraisal Training - Hyderabad"))
+        assertTrue(clickText(v, "●  Old converted")); assertFalse("the question is gone", program.isShown)
+        clickText(v, "Tomorrow 11 AM"); shot(oc, "5d-call-outcome-old-converted")
+        clickText(v, "●  Call back later"); assertTrue("the question is back", program.isShown)
+        clickText(v, "●  Old converted")
+        find(v, "Save outcome")!!.performClick(); pass(1_000)
+        assertEquals(1, count("rpc/set_call_outcome")); assertEquals("no program is set", 0, count("rpc/set_lead_program"))
+        val o = org.json.JSONObject(sent["set_call_outcome"]!!)
+        assertEquals("old_converted", o.getString("p_outcome")); assertTrue("no follow-up", o.isNull("p_follow_up"))
+        assertTrue(oc.isFinishing)
+    }
+
+    @Test fun statusNames() {
+        val s = org.json.JSONObject("""{"stages":[{"id":"negotiation","name":"Payment pending"},{"id":"won","name":"Converted"}]}""")
+        fun name(l: String, st: org.json.JSONObject = s) = stageName(org.json.JSONObject(l), st)
+        assertEquals("Payment pending", name("""{"stage":"negotiation","tags":["Old converted"]}"""))
+        assertEquals("Converted", name("""{"stage":"won","tags":["VIP"]}"""))
+        assertEquals("Old converted", name("""{"stage":"won","tags":["VIP","Old converted"]}"""))
+        assertEquals("Won", name("""{"stage":"won","tags":null}""", org.json.JSONObject()))
+        assertEquals("Follow up", name("""{"stage":"follow_up"}"""))
+    }
+
+    /** The call scripts are downloaded once, and again only when their version is a new one. */
+    @Test fun scriptsOnlyWhenNew() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        fun load(v: String): org.json.JSONObject {
+            scriptsV = v; Kept.clear(); var r = org.json.JSONObject()
+            Thread { r = Api.loadSettings(app) }.apply { start(); join() }
+            return r
+        }
+        fun body(s: org.json.JSONObject) = s.getJSONArray("scripts").getJSONObject(0).getString("body")
+        assertEquals("Script a", body(load("a"))); assertEquals(1, count("s:data-"))
+        repeat(3) { assertEquals("Script a", body(load("a"))) }
+        assertEquals("same version: not downloaded again", 1, count("s:data-"))
+        assertEquals("Script b", body(load("b"))); assertEquals("new version", 2, count("s:data-"))
+        assertEquals("the outcomes are kept as before", 9, org.json.JSONArray(Prefs(app).dispositions).length())
+        failOnce = "s:data-"
+        assertEquals("no answer: the last copy", "Script b", body(load("c")))
+        assertEquals("next time it is fetched", "Script c", body(load("c")))
+        assertTrue("database without versions: everything at once", body(load("old")).startsWith("Vanakkam"))
+        assertEquals(1, count("settings?select=data&"))
     }
 
     /** The home screen opened again and again asks nothing twice; after something was saved it asks for the list again. */
