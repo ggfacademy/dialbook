@@ -138,7 +138,7 @@ declare k text := right(regexp_replace(coalesce(p_phone, ''), '\D', '', 'g'), 10
 begin
   if not public.is_active() then raise exception 'not approved'; end if;
   if length(k) < 6 then return null; end if;
-  select jsonb_build_object('id', l.id, 'name', l.name, 'phone', l.phone, 'stage', l.stage, 'assigned_to', l.assigned_to,
+  select jsonb_build_object('id', l.id, 'name', l.name, 'phone', l.phone, 'stage', l.stage, 'tags', to_jsonb(l.tags), 'assigned_to', l.assigned_to,
            'agent', (select p.name from public.profiles p where p.id = l.assigned_to),
            'campaign_id', l.campaign_id, 'program', (select c.name from public.campaigns c where c.id = l.campaign_id),
            'source', l.source, 'source_detail', l.source_detail, 'contact_only', coalesce(l.contact_only, false), 'created_at', l.created_at,

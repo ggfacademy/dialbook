@@ -31,7 +31,7 @@ declare res jsonb;
 begin
   if not public.is_mgr() then raise exception 'managers only'; end if;
   with c as (
-    select l.id, l.stage, l.campaign_id, l.screen_dates, l.screen_fee, l.source,
+    select l.id, case when l.stage = 'won' and 'Old converted' = any(l.tags) then 'old_converted' else l.stage end stage, l.campaign_id, l.screen_dates, l.screen_fee, l.source,
            l.created_at >= p_from and l.created_at < p_to is_new,
            case when l.source = 'FACEBOOK' or exists (select 1 from public.lead_refs r where r.lead_id = l.id and r.ref like 'fb:%') then 'form'
                 when l.source in ('INTERAKT', 'WHATSAPP') or exists (select 1 from public.wa_ctwa w where w.lead_id = l.id) then 'wa'
@@ -53,8 +53,8 @@ begin
                                             else 'No ad details' end
                        else 'Other sources' end name,
            c.is_new, c.spoke or c.stage = 'won' contacted,
-           c.stage = 'won' or (c.stage in ('interested', 'negotiation') and c.screen_dates in ('yes', 'next') and c.screen_fee = 'yes' and c.spoke)
-             or exists (select 1 from public.meta_capi_events e where e.lead_id = c.id and e.event = 'QualifiedLead') qualified,
+           c.stage <> 'old_converted' and (c.stage = 'won' or (c.stage in ('interested', 'negotiation') and c.screen_dates in ('yes', 'next') and c.screen_fee = 'yes' and c.spoke)
+             or exists (select 1 from public.meta_capi_events e where e.lead_id = c.id and e.event = 'QualifiedLead')) qualified,   -- an old student is not a new customer
            c.stage = 'won' paid, c.stage = 'lost' lost
       from c)
   select jsonb_build_object('at', now(), 'rows', coalesce(jsonb_agg(jsonb_build_object('kind', kind, 'name', name, 'n', n, 'repeat', rep,

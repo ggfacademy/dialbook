@@ -41,7 +41,11 @@ revoke execute on function public.meta_capi_contacted(uuid) from anon, authentic
 create or replace function public.meta_capi_on_stage() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  if new.stage is not distinct from old.stage then return new; end if;
+  -- an old student who paid for another training loses the tag "Old converted" and stays Converted: that is a new conversion
+  if new.stage is not distinct from old.stage
+     and not (new.stage = 'won' and 'Old converted' = any(old.tags) and not ('Old converted' = any(new.tags))) then return new; end if;
+  -- marked as "Old converted": nothing that happened now, so nothing to report
+  if new.stage = 'won' and 'Old converted' = any(new.tags) then return new; end if;
   if new.stage in ('contacted', 'interested', 'negotiation', 'won')
      or (new.stage = 'followup' and public.meta_capi_reached(new.id)) then
     perform public.meta_capi_contacted(new.id);
