@@ -32,6 +32,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,6 +80,11 @@ class Prefs(ctx: Context) {
     var lastError: String get() = p.getString("lastError", "") ?: ""; set(v) = p.edit().putString("lastError", v).apply()
     var callsLogged: Int get() = p.getInt("logged", 0); set(v) = p.edit().putInt("logged", v).apply()
     var recordingsUploaded: Int get() = p.getInt("recs", 0); set(v) = p.edit().putInt("recs", v).apply()
+    /** When the last recording was sent, and how many answered calls since then had none (is call recording switched off in the phone?). */
+    var lastRecording: Long get() = p.getLong("lastRec", 0); set(v) = p.edit().putLong("lastRec", v).apply()
+    var callsWithoutRecording: Int get() = p.getInt("noRec", 0); set(v) = p.edit().putInt("noRec", v).apply()
+    /** A newer version of this app that waits to be installed (0 = none), see Updates. */
+    var update: Long get() = p.getLong("update", 0); set(v) = p.edit().putLong("update", v).apply()
     var recordingsEnabled: Boolean get() = p.getBoolean("recOn", true); set(v) = p.edit().putBoolean("recOn", v).apply()
     var extraFolder: String get() = p.getString("folder", "") ?: ""; set(v) = p.edit().putString("folder", v).apply()
     var dispositions: String get() = p.getString("dispos", "") ?: ""; set(v) = p.edit().putString("dispos", v).apply()
@@ -139,6 +145,8 @@ object Api {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(180, TimeUnit.SECONDS)
+        // the version of the app: Supabase shows it at each phone's sign-in
+        .addInterceptor { it.proceed(it.request().newBuilder().header("User-Agent", "Dialpro/${BuildConfig.VERSION_NAME} okhttp/4.12.0").build()) }
         .build()
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
@@ -226,6 +234,32 @@ object Api {
     fun rpc(ctx: Context, fn: String, args: JSONObject): String = send(ctx, "POST", "/rest/v1/rpc/$fn", args.toString())
     fun post(ctx: Context, path: String, body: String): String = send(ctx, "POST", path, body, mapOf("Prefer" to "return=minimal"))
 
+    /** Sends a call recording straight to the owner's Dropbox: the CRM gives a link that works once, the phone sends the file there, then the
+     *  CRM looks at it and ties it to the call. Nothing of it goes through the CRM's own storage (small monthly allowance).
+     *  ApiError: this way did not work (410 = the call is gone). Any other exception: the CRM cannot be reached, try again later. */
+    fun sendRecording(ctx: Context, callId: String, ext: String, bytes: ByteArray) {
+        val q = JSONObject().put("call", callId).put("ext", ext).put("hash", dropboxHash(bytes)).put("bytes", bytes.size)
+        val t = JSONObject(send(ctx, "POST", "/functions/v1/recordings", q.put("action", "upload").toString()))
+        if (t.optBoolean("done")) return   // sent before, only the answer did not come through
+        try {
+            val req = Request.Builder().url(t.getString("url")).post(bytes.toRequestBody("application/octet-stream".toMediaType())).build()
+            // 410 = the link was used already: this very upload, whose answer got lost. The CRM looks whether the recording is really there.
+            http.newCall(req).execute().use { r -> if (!r.isSuccessful && r.code != 410) throw ApiError("Dropbox did not take the recording (${r.code})", 0) }
+            send(ctx, "POST", "/functions/v1/recordings", q.put("action", "uploaded").put("place", t.getString("place")).toString())
+        } catch (e: ApiError) { throw e
+        } catch (e: Exception) { throw ApiError("Dropbox could not be reached", 0) }
+    }
+
+    /** Dropbox's own checksum of a file: SHA-256 of the SHA-256s of every 4 MB. */
+    fun dropboxHash(bytes: ByteArray): String {
+        val all = MessageDigest.getInstance("SHA-256")
+        for (i in bytes.indices step 4 * 1024 * 1024) {
+            val part = MessageDigest.getInstance("SHA-256"); part.update(bytes, i, minOf(4 * 1024 * 1024, bytes.size - i)); all.update(part.digest())
+        }
+        return all.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
+    }
+
+    /** The way through the CRM's storage; every night GitHub moves these to Dropbox. Only when the straight way does not work. */
     fun upload(ctx: Context, objectPath: String, bytes: ByteArray, contentType: String) {
         val p = Prefs(ctx)
         val req = Request.Builder().url("${p.url}/storage/v1/object/recordings/$objectPath")

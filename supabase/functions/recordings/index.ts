@@ -6,12 +6,17 @@
 // Actions (POST JSON { action, ... }):
 //   play   { path }            signed-in user → { url }: plays the recording for 4 hours. Only for the people who may see it
 //                              (row level security of recording_archive, the same rule as for the files in Supabase Storage)
+//   upload { call, ext, hash, bytes }   phone app → { url, place }: a link that works once, to send the recording of the caller's own call
+//                              straight to Dropbox. { done: true } = it is there already
+//   uploaded { call, ext, hash, place } phone app → { ok: true }: looks at the file in Dropbox and ties it to the call
+//   check  {}                  GitHub job only → { ok: true }: the phones' way to Dropbox works (sends one small file that way, always the same)
 //   links  { paths: [...] }    GitHub job only → { links: [{ path, url }] }: download links of up to 100 files still in Supabase
 //   clear  { limit? }          GitHub job only → { cleared, forgotten, left, type }: deletes files from Supabase, but only after looking
 //                              at each copy in Dropbox again (same size and checksum) and opening one of them as a test. A copy that is
 //                              missing or changed there is forgotten: the next run copies that recording again
 //
-// The Dropbox key is the one of the nightly backup. Here it is only used to read.
+// The Dropbox key is the one of the nightly backup. Here it reads, and it makes the upload links: always for a place that Dialpro
+// chooses, and never over another file.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
@@ -37,33 +42,34 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 class DropboxError extends Error {
   constructor(public status: number, public summary: string) { super(`Dropbox answered ${status}: ${summary}`); }
 }
-let key = { token: "", until: 0 };
-async function dropboxToken(): Promise<string> {
-  if (key.token && Date.now() < key.until) return key.token;
+// a key that can do only what is needed, although the backup's key can do more
+const READ = "files.content.read files.metadata.read", WRITE = "files.content.write";
+const keys: Record<string, { token: string; until: number }> = {};
+async function dropboxToken(scope: string): Promise<string> {
+  if (keys[scope] && Date.now() < keys[scope].until) return keys[scope].token;
   const { data: k, error } = await admin.rpc("dropbox_key");
   if (error) throw new Error(error.message);
   if (!k?.refresh_token) throw new UserError("Dialpro has no Dropbox key yet. The next run of “Call recordings to Dropbox” (GitHub → Actions) saves it.");
-  // a key that can only read, although the backup's key can also write
   const r = await fetch(`${DROPBOX}/oauth2/token`, {
     method: "POST",
-    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: k.refresh_token, client_id: k.app_key, scope: "files.content.read files.metadata.read" }),
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: k.refresh_token, client_id: k.app_key, scope }),
   });
   const j: Obj = await r.json().catch(() => ({}));
   if (r.status === 429 || r.status >= 500) throw new Error(`Dropbox is busy (${r.status}). Please try again.`);
   if (!r.ok || !j.access_token) throw new UserError(`Dropbox did not accept Dialpro's key (${String(j.error_description || j.error || r.status).slice(0, 150)}).`);
-  key = { token: j.access_token, until: Date.now() + Math.max(60, Number(j.expires_in || 14400) - 600) * 1000 };
-  return key.token;
+  keys[scope] = { token: j.access_token, until: Date.now() + Math.max(60, Number(j.expires_in || 14400) - 600) * 1000 };
+  return j.access_token;
 }
-async function dropbox(call: string, body: Obj, tries = 0): Promise<Obj> {
+async function dropbox(call: string, body: Obj, scope = READ, tries = 0): Promise<Obj> {
   const r = await fetch(`${DROPBOX}/2/${call}`, {
-    method: "POST", headers: { Authorization: `Bearer ${await dropboxToken()}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method: "POST", headers: { Authorization: `Bearer ${await dropboxToken(scope)}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (r.ok) return await r.json();
   const t = await r.text();
   if (tries < 3 && (r.status === 401 || r.status === 429 || r.status >= 500)) {
-    if (r.status === 401) key = { token: "", until: 0 };   // expired early: get a new one
+    if (r.status === 401) delete keys[scope];   // expired early: get a new one
     else await sleep(Math.min(Number(r.headers.get("retry-after")) || 1 + tries, 8) * 1000);
-    return dropbox(call, body, tries + 1);
+    return dropbox(call, body, scope, tries + 1);
   }
   let s = t; try { s = JSON.parse(t).error_summary || t; } catch (_) { /* plain text */ }
   throw new DropboxError(r.status, String(s).slice(0, 200));
@@ -82,10 +88,15 @@ async function linkTo(row: Obj): Promise<string> {
 }
 
 /* ---------------------------------------------------------------- play */
-async function play(req: Request, b: Obj): Promise<Response> {
+/** Who is asking, and Supabase with that person's own rights. */
+async function signedIn(req: Request) {
   const user = createClient(SB_URL, ANON, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
   const { data: { user: u } } = await user.auth.getUser();
-  if (!u) return json({ error: "Please sign in again." }, 401);
+  return { user, id: u?.id };
+}
+async function play(req: Request, b: Obj): Promise<Response> {
+  const { user, id } = await signedIn(req);
+  if (!id) return json({ error: "Please sign in again." }, 401);
   const { data: row, error } = await user.from("recording_archive").select("dropbox_id").eq("path", String(b.path || "")).maybeSingle();
   if (error) throw new Error(error.message);
   if (!row) throw new UserError("This recording was not found, or it belongs to another caller's lead.");
@@ -96,6 +107,55 @@ async function play(req: Request, b: Obj): Promise<Response> {
     if (gone(e)) throw new UserError("This recording is no longer in Dropbox (folder CRM/recordings). An admin can bring it back there under “Deleted files”.");
     throw e;
   }
+}
+
+/* ---------------------------------------------------------------- from the phone straight to Dropbox */
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, HASH = /^[0-9a-f]{64}$/;
+const MAX = 60_000_000;   // bytes; the phone app sends at most 50 MB
+/** The phone asks where the recording of its call may go. Dialpro chooses the place, the same as the nightly job would. */
+async function upload(req: Request, b: Obj): Promise<Response> {
+  const { id } = await signedIn(req);
+  if (!id) return json({ error: "Please sign in again." }, 401);
+  if (!UUID.test(String(b.call)) || !HASH.test(String(b.hash)) || !(Number(b.bytes) > 0 && Number(b.bytes) <= MAX)) throw new UserError("This recording cannot be saved.");
+  const { data: t, error } = await admin.rpc("recording_target", { p_user: id, p_call: b.call, p_ext: String(b.ext || ""), p_hash: b.hash });
+  if (error) throw new Error(error.message);
+  if (!t) return json({ error: "This call was not found." }, 410);   // deleted, or somebody else's: the phone forgets it
+  if (t.done) return json({ done: true });
+  // "add" without another name: the same recording once more is fine, a different file at this place is refused and nothing is overwritten
+  const j = await dropbox("files/get_temporary_upload_link", {
+    commit_info: { path: t.dropbox_path, mode: "add", autorename: false, mute: true, client_modified: t.made_at }, duration: 3600 }, WRITE);
+  return json({ url: j.link, place: t.dropbox_path });
+}
+/** The phone says that it is there: look at it, then tie it to the call. The database accepts only a file of this very call. */
+async function uploaded(req: Request, b: Obj): Promise<Response> {
+  const { id } = await signedIn(req);
+  if (!id) return json({ error: "Please sign in again." }, 401);
+  if (!UUID.test(String(b.call)) || !HASH.test(String(b.hash)) || !/^\/CRM\/recordings\//i.test(String(b.place))) throw new UserError("This recording cannot be saved.");
+  let f: Obj | null = null;
+  for (let i = 0; i < 3 && !f; i++) {
+    if (i) await sleep(1000);   // just uploaded: give Dropbox a moment
+    f = await dropbox("files/get_metadata", { path: String(b.place) }).catch((e) => { if (gone(e)) return null; throw e; });
+  }
+  if (!f || f[".tag"] !== "file" || f.content_hash !== b.hash) throw new UserError("The recording did not arrive in Dropbox.");
+  const { data: ok, error } = await admin.rpc("recording_saved", { p_user: id, p_call: b.call, p_ext: String(b.ext || ""), p_id: f.id,
+    p_place: f.path_display || f.path_lower, p_bytes: Number(f.size), p_hash: f.content_hash });
+  if (error) throw new Error(error.message);
+  if (!ok) throw new UserError("This call was not found.");
+  return json({ ok: true });
+}
+
+/** Does the phones' way work? When it does not, they go through Supabase and nobody would notice. Always the same small file at the same
+ *  place, so nothing piles up and nothing has to be deleted. */
+async function check(): Promise<Response> {
+  const path = "/CRM/recordings/Dialpro can save here.txt";
+  const text = new TextEncoder().encode("Dialpro can save call recordings in this folder. This small file proves it and may stay here.\n");
+  const j = await dropbox("files/get_temporary_upload_link", { commit_info: { path, mode: "overwrite", autorename: false, mute: true }, duration: 300 }, WRITE);
+  const r = await fetch(j.link, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: text }).catch(() => null);
+  const hash = ((await r?.json().catch(() => null)) as Obj)?.["content-hash"];
+  if (!r?.ok) throw new UserError(`Dropbox did not take the test file (${r?.status || "no answer"}).`);
+  const f = await dropbox("files/get_metadata", { path });
+  if (Number(f.size) !== text.length || (hash && f.content_hash !== hash)) throw new UserError("The test file did not arrive in Dropbox.");
+  return json({ ok: true });
 }
 
 /* ---------------------------------------------------------------- the nightly job */
@@ -188,14 +248,16 @@ Deno.serve(async (req) => {
   try {
     const b: Obj = await req.json().catch(() => ({}));
     if (b.action === "play") return await play(req, b);
-    if (b.action === "links" || b.action === "clear") {
+    if (b.action === "upload") return await upload(req, b);
+    if (b.action === "uploaded") return await uploaded(req, b);
+    if (b.action === "links" || b.action === "clear" || b.action === "check") {
       if (!(await jobAllowed(req))) return json({ error: "Not allowed." }, 401);
-      return await (b.action === "links" ? links(b) : clear(b));
+      return await (b.action === "links" ? links(b) : b.action === "clear" ? clear(b) : check());
     }
     return json({ error: "Unknown action." }, 400);
   } catch (e) {
     const user = e instanceof UserError;
     if (!user) console.error("recordings:", (e as Error)?.message || e);
-    return json({ error: user ? (e as Error).message : `The recording could not be opened: ${(e as Error)?.message || "unknown error"}` }, user ? 400 : 500);
+    return json({ error: user ? (e as Error).message : `The recording could not be opened or saved: ${(e as Error)?.message || "unknown error"}` }, user ? 400 : 500);
   }
 });

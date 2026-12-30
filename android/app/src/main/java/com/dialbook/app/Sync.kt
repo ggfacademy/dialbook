@@ -128,9 +128,11 @@ object Recordings {
 
     private data class Candidate(val uri: Uri?, val file: File?, val name: String, val mime: String, val modified: Long)
 
+    /** "All files access". (Some test setups and odd phones throw here instead of answering; treat that as "no".) */
+    private fun allFiles() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (try { Environment.isExternalStorageManager() } catch (e: Exception) { false })
+
     fun canRead(ctx: Context): Boolean {
-        // (some test setups and odd phones throw here instead of answering; treat that as "no")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (try { Environment.isExternalStorageManager() } catch (e: Exception) { false })) return true
+        if (allFiles()) return true
         return if (Build.VERSION.SDK_INT >= 33) ctx.has(Manifest.permission.READ_MEDIA_AUDIO)
         else ctx.has(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
@@ -174,7 +176,7 @@ object Recordings {
         } catch (e: Exception) { Log.w("Dialbook", "media query failed", e) }
 
         // 2) Direct folder scan (needs "All files access", used when the media index misses a folder)
-        if (found.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) {
+        if (found.isEmpty() && allFiles()) {
             val root = Environment.getExternalStorageDirectory()
             val folders = FOLDERS + listOfNotNull(Prefs(ctx).extraFolder.trim().trim('/').ifEmpty { null })
             for (f in folders) {
@@ -203,19 +205,25 @@ object Recordings {
         return if (e.isNotEmpty() && e.length <= 4) e else "m4a"
     }
 
-    /** Returns true when a recording was uploaded (or there is nothing to wait for). */
+    /** Returns true when the recording was sent (or there is nothing to wait for), false when the phone has not saved one (yet).
+     *  An exception: there is one, but it did not get through. */
     fun tryUpload(ctx: Context, callId: String, start: Long, durationSec: Long, digits: String): Boolean {
-        if (!canRead(ctx)) return true
+        val p = Prefs(ctx)
+        if (!canRead(ctx)) { p.callsWithoutRecording = p.callsWithoutRecording + 1; return true }
         val c = find(ctx, start, durationSec, digits) ?: return false
+        if (System.currentTimeMillis() - c.modified < 5_000) return false   // the phone may still be writing it
         val bytes = try {
             if (c.uri != null) ctx.contentResolver.openInputStream(c.uri)?.use { it.readBytes() } else c.file?.readBytes()
         } catch (e: Exception) { null } ?: return false
         if (bytes.size > 50 * 1024 * 1024) return true
-        val p = Prefs(ctx)
-        val path = "${p.userId}/$callId.${extFor(c)}"
-        Api.upload(ctx, path, bytes, c.mime.ifEmpty { "audio/mp4" })
-        Api.rpc(ctx, "attach_recording", JSONObject().put("p_call", callId).put("p_path", path))
-        p.recordingsUploaded = p.recordingsUploaded + 1
+        try { Api.sendRecording(ctx, callId, extFor(c), bytes) } catch (e: ApiError) {
+            if (e.code == 410) return true   // the call was deleted
+            Log.w("Dialbook", "not straight to Dropbox, through the CRM instead", e)
+            val path = "${p.userId}/$callId.${extFor(c)}"
+            Api.upload(ctx, path, bytes, c.mime.ifEmpty { "audio/mp4" })
+            Api.rpc(ctx, "attach_recording", JSONObject().put("p_call", callId).put("p_path", path))
+        }
+        p.recordingsUploaded = p.recordingsUploaded + 1; p.lastRecording = System.currentTimeMillis(); p.callsWithoutRecording = 0
         return true
     }
 
@@ -224,22 +232,30 @@ object Recordings {
 
     fun addPending(ctx: Context, callId: String, start: Long, durationSec: Long, digits: String) {
         synchronized(pendingLock) {
-            Prefs(ctx).pendingRecs = pending(ctx).put(JSONObject().put("id", callId).put("start", start).put("dur", durationSec).put("d", digits)
-                .put("added", System.currentTimeMillis())).toString()
+            val p = Prefs(ctx)
+            p.pendingRecs = pending(ctx).put(JSONObject().put("id", callId).put("start", start).put("dur", durationSec).put("d", digits)
+                .put("added", System.currentTimeMillis()).put("u", p.userId)).toString()
         }
         scheduleRetry(ctx)
     }
 
-    /** Uploads the recordings that wait. Some phones save the recording a little after the call ends; try again for up to 30 minutes.
-     *  One at a time: two background jobs must not upload the same recording. */
+    /** Sends the recordings that wait. Some phones save the recording a little after the call ends: they are looked for during 30 minutes.
+     *  One that is there but does not get through (no internet) is tried again for three days.
+     *  One at a time: two background jobs must not send the same recording. */
     @Synchronized
     fun retryPending(ctx: Context) {
+        val p = Prefs(ctx)
         val arr = pending(ctx)
         val gone = mutableSetOf<String>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            val done = System.currentTimeMillis() - o.optLong("added") > 30 * 60_000 ||
-                try { tryUpload(ctx, o.getString("id"), o.getLong("start"), o.getLong("dur"), o.optString("d")) } catch (e: Exception) { false }
+            val age = System.currentTimeMillis() - o.optLong("added")
+            var done = age > 3 * 24 * 3600_000L
+            if (!done && o.optString("u", p.userId) == p.userId) done = try {   // the phone changed hands: that person's calls wait for their next sign-in
+                val sent = tryUpload(ctx, o.getString("id"), o.getLong("start"), o.getLong("dur"), o.optString("d"))
+                if (!sent && age > 30 * 60_000) p.callsWithoutRecording = p.callsWithoutRecording + 1
+                sent || age > 30 * 60_000
+            } catch (e: Exception) { Log.w("Dialbook", "recording waits", e); false }
             if (done) gone.add(o.optString("id"))
         }
         // read again: a call may have been added while the others were uploaded
@@ -249,6 +265,10 @@ object Recordings {
             Prefs(ctx).pendingRecs = keep.toString()
         }
     }
+
+    /** The phone's own call recording seems to be switched off: several answered calls in a row and no recording. "Saving recordings: Off" on
+     *  the Status tab ends the reminder (some phones cannot record, or keep recordings where no other app gets them). */
+    fun missing(ctx: Context): Boolean = Prefs(ctx).let { it.recordingsEnabled && it.callsWithoutRecording >= 5 }
 
     fun pendingCount(ctx: Context): Int = try { JSONArray(Prefs(ctx).pendingRecs).length() } catch (e: Exception) { 0 }
 }

@@ -15,7 +15,11 @@ android {
         val build = (System.getenv("APP_BUILD") ?: "1").toIntOrNull() ?: 1
         versionCode = build
         versionName = "1.$build"
+        // A fingerprint of the app's own files (.github/workflows/build.yml): the number above goes up with every change of the website,
+        // but a phone is asked to update only when the app itself is a different one
+        buildConfigField("String", "APP_TREE", "\"${System.getenv("APP_TREE") ?: ""}\"")
     }
+    buildFeatures { buildConfig = true }
 
     signingConfigs {
         create("release") {

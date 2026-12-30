@@ -3,10 +3,17 @@ package com.dialbook.app
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Intent
+import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -16,6 +23,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +36,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowSystemClock
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Duration
@@ -35,6 +45,26 @@ import java.util.concurrent.TimeUnit
 
 class PreviewApp : Application() {
     override fun onCreate() { super.onCreate(); WorkManagerTestInitHelper.initializeTestWorkManager(this) }
+}
+
+/** The phone's list of sound files, with the recordings that the test puts there: name, folder, when it was saved. */
+class FakeMedia : ContentProvider() {
+    class Rec(val id: Long, val path: String, val modified: Long, val data: ByteArray)
+    companion object { val files = mutableListOf<Rec>() }
+    override fun onCreate() = true
+    override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) =
+        MatrixCursor(projection!!).apply {
+            val span = args!!.map { it.toLong() }
+            files.filter { it.modified / 1000 in span[0]..span[1] }.forEach { f ->
+                addRow(projection.map { c -> when (c) { MediaStore.MediaColumns._ID -> f.id; MediaStore.MediaColumns.DISPLAY_NAME -> f.path.substringAfterLast('/')
+                    MediaStore.MediaColumns.DATE_MODIFIED -> f.modified / 1000; MediaStore.MediaColumns.MIME_TYPE -> "audio/mp4"
+                    MediaStore.MediaColumns.DATA -> f.path; else -> f.data.size.toLong() } })
+            }
+        }
+    override fun getType(uri: Uri) = "audio/mp4"
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
 }
 
 /** Renders the main screens with sample data as PNG files in build/previews, so the design can be checked without a phone. */
@@ -67,6 +97,11 @@ class PreviewTest {
     /** The call scripts come on their own, with this version ("" = with the settings, "old" = the database does not know versions yet). */
     @Volatile private var scriptsV = ""
     private val sent = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** What the website says about the newest app, and how the way to Dropbox answers ("" = well). */
+    @Volatile private var newest = ""
+    @Volatile private var dropbox = ""
+    private class Got(val path: String, val headers: okhttp3.Headers, val body: ByteArray)
+    private val got = java.util.Collections.synchronizedList(mutableListOf<Got>())
     private fun count(part: String) = synchronized(asked) { asked.count { it.contains(part) } }
 
     @Before fun setUp() {
@@ -75,6 +110,10 @@ class PreviewTest {
                 val path = request.path ?: ""
                 asked.add(path)
                 if (path.contains("/rpc/")) sent[path.substringAfter("/rpc/")] = request.body.clone().readUtf8()
+                if (path.contains("version.json")) return if (newest.isEmpty()) MockResponse().setResponseCode(404) else MockResponse().setBody(newest)
+                if (path.contains("/functions/") || path.contains("/apitul/") || path.contains("/storage/") || path.contains("attach_recording")) {
+                    got.add(Got(path, request.headers, request.body.clone().readByteArray())); return recordings(path, request.body.clone().readUtf8())
+                }
                 if (scriptsV == "old" && path.contains("settings_lite")) return MockResponse().setResponseCode(400).setBody("""{"message":"column settings.settings_lite does not exist"}""")
                 if (failOnce.isNotEmpty() && path.contains(failOnce)) {
                     failOnce = ""
@@ -124,7 +163,24 @@ class PreviewTest {
         app.getSharedPreferences("dialbook", 0).edit().putBoolean("permsDone", true).apply()
     }
 
-    @After fun tearDown() { server.shutdown() }
+    @After fun tearDown() { Updates.site = WEB_URL; Updates.reset(); FakeMedia.files.clear(); server.shutdown() }
+
+    /** Stands in for the CRM's function "recordings", Dropbox and the CRM's own storage. */
+    private fun recordings(path: String, body: String): MockResponse {
+        fun bad(code: Int, why: String) = MockResponse().setResponseCode(code).setBody("""{"error":"$why"}""")
+        return when {
+            path.contains("/apitul/") -> when (dropbox) { "full" -> MockResponse().setResponseCode(409).setBody("conflict"); "cut" -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                "used" -> MockResponse().setResponseCode(410).setBody("Temporary upload link has been recently consumed.")
+                else -> MockResponse().setBody("""{"content-hash":"x"}""") }
+            path.contains("/storage/") || path.contains("attach_recording") -> if (dropbox == "offline") MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START) else MockResponse().setBody("{}")
+            dropbox == "offline" -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+            dropbox == "none" -> MockResponse().setResponseCode(404).setBody("""{"code":"NOT_FOUND","message":"Requested function was not found"}""")
+            dropbox == "key" -> bad(400, "Dropbox did not accept Dialpro's key."); dropbox == "gone" -> bad(410, "This call was not found.")
+            body.contains("\"uploaded\"") -> if (dropbox == "lost") bad(400, "The recording did not arrive in Dropbox.") else MockResponse().setBody("""{"ok":true}""")
+            dropbox == "done" -> MockResponse().setBody("""{"done":true}""")
+            else -> MockResponse().setBody("""{"url":"${server.url("/apitul/1/once")}","place":"/CRM/recordings/2026-12/2026-12-30 13.05 Karthik 1.m4a"}""")
+        }
+    }
 
     private fun settle() { repeat(30) { Thread.sleep(60); shadowOf(Looper.getMainLooper()).idle() } }
 
@@ -321,5 +377,112 @@ class PreviewTest {
         Robolectric.buildActivity(ChatActivity::class.java, Intent(app, ChatActivity::class.java).putExtra("channel", "team").putExtra("title", "Everyone")).setup()
         pass(12_000)
         assertTrue("asked ${count("/rest/v1/team_messages")} times", count("/rest/v1/team_messages") in 1..3)
+    }
+
+    /* ---------------- updates ---------------- */
+    /** The app stays open for days: it looks again after three hours, and the bar stays until the new version is installed. */
+    @Test fun updateReachesTheHomeScreen() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val v = Updates.mine(app); fun site(code: Long, tree: String?) { newest = if (tree == null) """{"code": $code}""" else """{"code": $code, "app": "$tree"}""" }
+        Updates.site = server.url("/").toString(); Updates.reset(); site(v, "other")
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = home.get()
+        fun bar() = find(a.window.decorView, "New version of the app is ready") != null
+        fun again() { home.pause().resume(); pass(500) }
+        pass(1_000)
+        assertEquals("asked when it starts", 1, count("version.json")); assertFalse("this is the newest one", bar())
+        site(v + 1, "other"); again()
+        assertEquals("not at every opening", 1, count("version.json")); assertFalse(bar())
+        ShadowSystemClock.advanceBy(Duration.ofHours(3)); again()
+        assertEquals("again after three hours", 2, count("version.json")); assertTrue("the bar is there without a restart", bar())
+        val q = ShadowAlertDialog.getLatestAlertDialog(); assertTrue(q.isShowing); q.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick(); pass(200)
+        assertTrue("Later: the bar stays", bar()); shot(a, "10-update-ready")
+        clickText(a.window.decorView, "Follow-ups"); pass(300); assertTrue("on every tab", bar())
+        ShadowSystemClock.advanceBy(Duration.ofHours(4)); again()
+        assertEquals(3, count("version.json")); assertTrue("the question comes once per version", ShadowAlertDialog.getLatestAlertDialog() === q)
+        newest = ""; ShadowSystemClock.advanceBy(Duration.ofHours(4)); again()
+        assertEquals(4, count("version.json")); assertTrue("no answer from the website: the bar stays", bar())
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(6)); site(v + 2, "newer"); again()
+        assertEquals("no answer: again after five minutes", 5, count("version.json"))
+        assertTrue("a newer version: a new question", ShadowAlertDialog.getLatestAlertDialog() !== q); assertTrue(bar())
+        // a phone with the version that waits (it was installed): no bar
+        Prefs(app).update = v; home.pause().resume(); pass(300); assertFalse("installed", bar())
+        if (BuildConfig.APP_TREE.isEmpty()) return
+        site(v + 9, BuildConfig.APP_TREE); ShadowSystemClock.advanceBy(Duration.ofHours(4)); again()
+        assertFalse("only the website changed: nothing to install", bar())
+        site(v + 9, null); ShadowSystemClock.advanceBy(Duration.ofHours(4)); again()
+        assertTrue("a website without fingerprints: by the number", bar())
+    }
+
+    /* ---------------- recordings ---------------- */
+    private val call = "7d3b8c5e-1111-4222-8333-944455566677"
+    private fun rec(size: Int, minutesAgo: Double = 2.0, path: String = "/storage/emulated/0/Recordings/Call/Call recording Karthik_261230_130512.m4a"): ByteArray {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        if (FakeMedia.files.isEmpty()) Robolectric.buildContentProvider(FakeMedia::class.java).create("media")
+        val data = ByteArray(size) { (it * 31 + it / 7).toByte() }; val id = 40L + FakeMedia.files.size
+        FakeMedia.files.add(FakeMedia.Rec(id, path, System.currentTimeMillis() - (minutesAgo * 60_000).toLong(), data))
+        shadowOf(app.contentResolver).registerInputStreamSupplier(ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), id)) { data.inputStream() }
+        return data
+    }
+    private fun waits(minutesAgo: Double = 1.0, user: String? = "u1", id: String = call) {
+        val o = org.json.JSONObject().put("id", id).put("start", System.currentTimeMillis() - 4 * 60_000).put("dur", 120).put("d", "919789044556").put("added", System.currentTimeMillis() - (minutesAgo * 60_000).toLong())
+        if (user != null) o.put("u", user)
+        val p = Prefs(ApplicationProvider.getApplicationContext()); p.pendingRecs = org.json.JSONArray(p.pendingRecs).put(o).toString()
+    }
+    private fun send() { val app = ApplicationProvider.getApplicationContext<Application>(); got.clear(); Thread { Recordings.retryPending(app) }.apply { start(); join() } }
+    private fun left() = Recordings.pendingCount(ApplicationProvider.getApplicationContext())
+    private fun paths() = got.map { it.path.substringAfter("/v1/").substringBefore("/once") }
+    private fun hash(b: ByteArray): String { fun s(x: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(x)
+        return s(b.toList().chunked(4 * 1024 * 1024).fold(ByteArray(0)) { a, c -> a + s(c.toByteArray()) }).joinToString("") { "%02x".format(it) } }
+
+    /** The recording goes from the phone to Dropbox; only two short questions go to the CRM. */
+    @Test fun recordingStraightToDropbox() {
+        val p = Prefs(ApplicationProvider.getApplicationContext()); p.callsWithoutRecording = 4
+        val data = rec(4 * 1024 * 1024 + 12_345); waits(); send()
+        assertEquals(listOf("recordings", "/apitul/1", "recordings"), paths().map { if (it.contains("apitul")) "/apitul/1" else it })
+        val ask = org.json.JSONObject(got[0].body.decodeToString()); val there = org.json.JSONObject(got[2].body.decodeToString())
+        assertEquals("upload", ask.getString("action")); assertEquals(call, ask.getString("call")); assertEquals("m4a", ask.getString("ext")); assertEquals(data.size, ask.getInt("bytes"))
+        assertEquals("Dropbox's checksum, over blocks of 4 MB", hash(data), ask.getString("hash"))
+        assertTrue("byte for byte", data.contentEquals(got[1].body)); assertEquals("application/octet-stream", got[1].headers["Content-Type"])
+        assertTrue("no key of the CRM goes to Dropbox", got[1].headers["Authorization"] == null && got[1].headers["apikey"] == null)
+        assertEquals("uploaded", there.getString("action")); assertTrue(there.getString("place").startsWith("/CRM/recordings/")); assertEquals(ask.getString("hash"), there.getString("hash"))
+        assertTrue("the version is in every request", got[0].headers["User-Agent"]!!.startsWith("Dialpro/1.") && got[0].headers["User-Agent"]!!.contains("okhttp"))
+        assertEquals(0, left()); assertEquals(1, p.recordingsUploaded); assertEquals(0, p.callsWithoutRecording); assertTrue(p.lastRecording > 0)
+        send(); assertEquals("sent once", 0, got.size)
+    }
+
+    /** When Dropbox cannot be used, the recording goes through the CRM as before, at once. */
+    @Test fun recordingFallsBack() {
+        rec(9_000)
+        for (why in listOf("full", "cut", "key", "lost", "none")) {
+            dropbox = why; waits(); send()
+            assertEquals("$why: the old way", listOf("object/recordings/u1/$call.m4a", "rpc/attach_recording"), paths().takeLast(2)); assertEquals(why, 0, left())
+            assertEquals("audio/mp4", got[got.size - 2].headers["Content-Type"])
+        }
+        assertEquals(5, Prefs(ApplicationProvider.getApplicationContext()).recordingsUploaded)
+        dropbox = "used"; waits(); send(); assertEquals("the answer got lost: the CRM looks", listOf("recordings", "/apitul/1", "recordings"), paths()); assertEquals(0, left())
+        dropbox = "done"; waits(); send(); assertEquals("there already", listOf("recordings"), paths()); assertEquals(0, left())
+        dropbox = "gone"; waits(); send(); assertEquals("the call was deleted: nothing is sent", listOf("recordings"), paths()); assertEquals(0, left())
+    }
+
+    /** No internet: the recording waits up to three days, not 30 minutes. No recording: looked for during 30 minutes. */
+    @Test fun recordingWaits() {
+        val p = Prefs(ApplicationProvider.getApplicationContext())
+        dropbox = "offline"; rec(9_000); waits(1.0); waits(200.0, id = "b"); waits(3 * 24 * 60 + 1.0, id = "c"); waits(5.0, "u9", "d"); send()
+        assertEquals("waiting; only the one of four days ago is given up", 3, left()); assertEquals(0, p.callsWithoutRecording)
+        dropbox = ""; send(); assertEquals("internet is back: both are sent", 2, paths().count { it.contains("apitul") }); assertEquals("a colleague's recording waits for the colleague", 1, left())
+        p.userId = "u9"; send(); assertEquals(0, left()); p.userId = "u1"
+        FakeMedia.files.clear(); waits(1.0); send(); assertEquals("not saved by the phone yet", 1, left()); assertEquals(0, got.size)
+        p.pendingRecs = "[]"; waits(31.0, null); send(); assertEquals("never came", 0, left()); assertEquals(1, p.callsWithoutRecording)
+        rec(9_000, 0.02); waits(); send(); assertEquals("the phone is still writing it", 0, got.size); assertEquals(1, left())
+    }
+
+    /** Five answered calls without a recording: the home screen says so, and How? shows what to do. */
+    @Test fun notRecordingHint() {
+        val app = ApplicationProvider.getApplicationContext<Application>(); val p = Prefs(app); p.callsWithoutRecording = 4
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = home.get(); pass(1_000)
+        fun bar() = find(a.window.decorView, "Your calls are not being recorded") != null
+        assertFalse(bar()); p.callsWithoutRecording = 6; home.pause().resume(); pass(500); assertTrue(bar()); shot(a, "11-not-recording")
+        assertTrue(clickText(a.window.decorView, "How?")); pass(500); assertFalse(bar()); shot(a, "12-status-not-recording")
+        clickText(a.window.decorView, "Saving recordings: On"); pass(300); clickText(a.window.decorView, "My leads"); pass(500); assertFalse("switched off: no reminder", bar())
     }
 }
