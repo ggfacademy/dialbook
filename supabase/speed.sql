@@ -68,6 +68,8 @@ $function$;
 -- 4. Lead summary (Dashboard, menu badge): one narrow pass over leads instead of copying every column and
 --    scanning the copy six times (29 Dec 2026: one pass instead of two, and nothing is sorted on the disk any more).
 --    Same numbers (checked for admin, caller, one program, one caller).
+--    "Old converted" (Converted with that tag) is its own line. The tags are not in the narrow index, so these leads come from their own small one.
+create index if not exists leads_old_converted on public.leads (id) where stage = 'won' and 'Old converted' = any(tags);
 create or replace function public.lead_summary(p_agent uuid default null, p_campaign uuid default null, p_tz text default 'Asia/Kolkata')
  returns jsonb language plpgsql stable security definer set search_path to 'public'
 as $function$
@@ -80,14 +82,15 @@ begin
     'total', coalesce(sum(n), 0), 'overdue', coalesce(sum(late), 0), 'today', coalesce(sum(due), 0), 'fresh', coalesce(sum(fresh), 0), 'unassigned', coalesce(sum(free), 0),
     'stages', coalesce(jsonb_object_agg(stage, jsonb_build_object('n', n, 'value', v)), '{}'::jsonb))
     into res
-    from (select stage, count(*) n, coalesce(sum(value), 0) v,
+    from (select case when stage = 'won' and id in (select o.id from public.leads o where o.stage = 'won' and 'Old converted' = any(o.tags)) then 'old_converted' else stage end stage,
+                 count(*) n, coalesce(sum(value), 0) v,
                  count(*) filter (where stage not in ('won','lost') and next_follow_up_at < now()) late,
                  count(*) filter (where stage not in ('won','lost') and next_follow_up_at >= now() and next_follow_up_at < t0 + interval '1 day') due,
                  count(*) filter (where call_count = 0 and stage not in ('won','lost')) fresh,
                  count(*) filter (where assigned_to is null) free
             from public.leads
            where (agent is null or assigned_to = agent) and (p_campaign is null or campaign_id = p_campaign) and not contact_only
-           group by stage) t;
+           group by 1) t;
   return res;
 end $function$;
 

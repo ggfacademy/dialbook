@@ -99,8 +99,8 @@ async function handle(ac: Obj, p: Obj): Promise<string> {
   await admin.from("ai_calls").update({ status, raw: p, updated_at: new Date().toISOString() }).eq("id", ac.id);
   if (!TERMINAL.includes(status) || ac.call_id) return "stored";
 
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
-  const dispos: Dispo[] = st?.data?.dispositions || [];
+  const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
+  const dispos: Dispo[] = (st?.data?.dispositions || []).filter((x: Dispo) => x.id !== "old_converted");   // only a caller can know that
   const tel = (p.telephony_data || {}) as Obj;
   const duration = Math.round(Number(p.conversation_duration ?? tel.duration ?? 0)) || 0;
   const userSpoke = /(^|\n)\s*user\s*:/i.test(String(p.transcript || ""));

@@ -697,7 +697,7 @@ export function awayNow(a: Obj, at = Date.now()): string {
   return "";
 }
 async function awayReply(b: Obj): Promise<Obj> {
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
   const cfg = st?.data || {}, a = cfg.away || {};
   if (!a.on || !String(a.text || "").trim()) return { skipped: "off" };
   const why = awayNow(a);
@@ -742,7 +742,7 @@ export function askProgramText(firstName: string, opts: ProgOption[]): string {
     ...opts.map((o) => `${o.n}. ${o.label}`)].join("\n");
 }
 async function askProgram(b: Obj): Promise<Obj> {
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
   const cfg = st?.data || {};
   if (cfg.askProgram?.on === false) return { skipped: "off" };
   const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", b.account_id).maybeSingle();
@@ -840,7 +840,7 @@ export function screenText(step: string, o: Obj): string {
   return "Thank you 🙏 Our team will contact you shortly.";
 }
 async function askScreen(b: Obj): Promise<Obj> {
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
   const cfg = st?.data || {};
   if (cfg.askProgram?.on === false || cfg.askProgram?.screening === false) return { skipped: "off" };
   const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", b.account_id).maybeSingle();
@@ -895,7 +895,7 @@ async function askScreen(b: Obj): Promise<Obj> {
    lead's City and State (public.lead_place_answer, supabase/city-state.sql). Chats in the "which city's training" flow are
    asked it as their last screening question instead. Settings → Messaging switches it off (askPlace.on). */
 async function askPlace(b: Obj): Promise<Obj> {
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
   const cfg = st?.data || {};
   if (cfg.askPlace?.on === false) return { skipped: "off" };
   const { data: acc } = await admin.from("wa_accounts").select("*").eq("id", b.account_id).maybeSingle();
@@ -1040,7 +1040,7 @@ async function programOfTemplate(tpl: Obj, words: string, stages: Obj): Promise<
 
 async function runNurture(): Promise<Obj> {
   const late = runClock();
-  const { data: st, error: stErr } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st, error: stErr } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
   if (stErr) throw new Error(stErr.message);   // without the settings nobody knows whose code "Payment - CHN" carries
   const cfg: Obj = st?.data || {};
   const nu: Obj = cfg.nurture || {};

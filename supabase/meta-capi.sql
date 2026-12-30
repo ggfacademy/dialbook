@@ -49,6 +49,8 @@ create or replace function public.meta_capi_queue(p_lead uuid, p_event text, p_m
 returns void language plpgsql security definer set search_path = public as $$
 declare m text := p_meta;
 begin
+  -- "Old converted" is nothing that happened now (supabase/old-converted.sql): only the enquiry itself is reported
+  if p_event <> 'LeadSubmitted' and exists (select 1 from public.leads x where x.id = p_lead and x.stage = 'won' and 'Old converted' = any(x.tags)) then return; end if;
   if m is null then
     select substring(r.ref from 4) into m from public.lead_refs r
      where r.lead_id = p_lead and r.ref ~ '^fb:[0-9]+$' order by r.created_at desc nulls last limit 1;
@@ -215,6 +217,7 @@ create or replace function public.meta_capi_queue_wa(p_lead uuid, p_event text, 
 returns void language plpgsql security definer set search_path = public as $$
 declare k text := p_clid;
 begin
+  if p_event <> 'LeadSubmitted' and exists (select 1 from public.leads x where x.id = p_lead and x.stage = 'won' and 'Old converted' = any(x.tags)) then return; end if;
   if k is null then select w.ctwa_clid into k from public.wa_ctwa w where w.lead_id = p_lead order by w.seen_at desc limit 1; end if;
   if k is null then return; end if;
   if p_event = 'Purchase' and coalesce(public.meta_capi_value(p_lead), 0) <= 0 then return; end if;   -- Meta needs a value

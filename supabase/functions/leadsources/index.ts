@@ -76,7 +76,7 @@ export function campaignByFormKeywords(map: Record<string, string>, text: string
 /** Finds the campaign for an unlinked form and saves the link on the lead source, so the Forms window shows it. */
 async function linkFormByKeywords(srcId: string, formId: string, formName: string, adCampaign: string): Promise<string | null> {
   if (!formId) return null;
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
   const hit = campaignByFormKeywords(st?.data?.waKeywords || {}, `${formName} ${adCampaign || ""}`);
   if (!hit) return null;
   const { data: c } = await admin.from("campaigns").select("id,active").eq("id", hit.id).maybeSingle();

@@ -103,7 +103,7 @@ export function adHints(o: unknown, path = "", out: string[] = [], depth = 0): s
 /** Puts a lead without a campaign into the campaign whose WhatsApp keywords appear in the message or its ad details. */
 async function campaignByKeywords(lead: Obj, text: string) {
   if (!lead || lead.campaign_id || !text.trim()) return;
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
   const map = (st?.data?.waKeywords || {}) as Record<string, string>;
   const t = text.toLowerCase();
   // Every program whose keywords appear, scored by how many of its keywords appear: "solar class in Trichy" → Solar
@@ -283,7 +283,7 @@ async function leadFor(acc: Obj, phone: string, name: string | undefined, create
   const data = need(await admin.from("leads").select("id,name,assigned_to,campaign_id").eq("phone_key", k).order("updated_at", { ascending: false }).limit(1));
   if (data && data.length) return data[0];
   if (!createIfMissing) return null;
-  const st = need(await admin.from("settings").select("data").eq("id", 1).single());
+  const st = need(await admin.from("settings").select("data:settings_lite").eq("id", 1).single());
   if (st?.data?.autoCreateIncoming === false) return null;
   // Source shows where the enquiry came from: "Interakt" for an Interakt number, otherwise "WhatsApp"
   const source = /interakt/i.test(String(acc.name || "") + JSON.stringify(acc.config || {})) ? "Interakt" : "WhatsApp";
@@ -402,7 +402,7 @@ async function agentReply(acc: Obj, leadId: string, messageId: string): Promise<
 /** Settings → WhatsApp → Away message: when it is on, the "whatsapp" function decides (office hours, holidays,
  *  at most once in 12 hours) and sends it. Only called for company numbers, never for personal (QR) ones. */
 async function awayReply(acc: Obj, leadId: string) {
-  const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+  const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
   if (!st?.data?.away?.on) return;
   const { data: tk } = await admin.from("integration_secrets").select("value").eq("key", "nurture_cron").maybeSingle();
   if (!tk?.value?.token) { console.error("away: no scheduler token (nurture.sql)"); return; }

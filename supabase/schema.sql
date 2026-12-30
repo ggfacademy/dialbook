@@ -89,7 +89,8 @@ insert into public.settings(id, data) values (1, $json${
     {"id":"no_answer","name":"Did not pick","connected":false,"stage":"","fu":true},
     {"id":"busy","name":"Busy / Cut the call","connected":false,"stage":"","fu":true},
     {"id":"unreachable","name":"Switched off / Not reachable","connected":false,"stage":"","fu":true},
-    {"id":"wrong_number","name":"Wrong number","connected":false,"stage":"lost","fu":false}],
+    {"id":"wrong_number","name":"Wrong number","connected":false,"stage":"lost","fu":false},
+    {"id":"old_converted","name":"Old converted","connected":true,"stage":"","fu":false,"tag":"Old converted"}],
   "sources": ["Facebook Ads","Google Ads","Website","IndiaMART","JustDial","Referral","Walk-in","Incoming call","Excel import"],
   "templates": [
     {"id":"t1","name":"Intro after call","channel":"whatsapp","body":"Hi {name}, this is {agent} from {company}. Thanks for your time on the call. Sharing the details we discussed."},
@@ -253,9 +254,15 @@ create or replace function public.calls_after() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
   l public.leads%rowtype;
-  d jsonb;
-  st text;
+  d jsonb; e jsonb; st text; fu timestamptz;
   apply_outcome boolean := false;
+  old_tag constant text := 'Old converted';
+  tagged boolean;              -- the lead has the tag now
+  again boolean := false;      -- the outcome of this call is corrected
+  s0 text; t0 boolean;         -- the lead before this call: stage, has the tag
+  s1 text; t1 boolean;         -- and after it
+  joined boolean := false;     -- a new conversion
+  stopped jsonb;
 begin
   select * into l from public.leads where id = new.lead_id;
   if not found then return new; end if;
@@ -275,17 +282,76 @@ begin
   end if;
 
   if apply_outcome then
+    select * into l from public.leads where id = new.lead_id for no key update;   -- nobody else changes the lead until this is done
     d := public.dispo(new.outcome);
     st := nullif(d->>'stage', '');
-    if st is null and l.stage = 'new' then st := 'contacted'; end if;
+    fu := new.follow_up_at;
+    tagged := old_tag = any(l.tags);
+    s0 := l.stage; t0 := tagged;
+    -- A corrected outcome counts as if it had been chosen at first: when the last change of the lead's status came from this very call,
+    -- start from what the lead was before the call. (Somebody else has changed it since: start from what it is now.)
+    if tg_op = 'UPDATE' and old.outcome is distinct from new.outcome then
+      select a.data into e from public.activities a where a.lead_id = l.id and a.kind = 'stage' order by a.created_at desc limit 1;
+      if e->>'call' = new.id::text and (case when l.stage = 'won' and tagged then e->>'to' = old_tag when l.stage = 'won' then e->>'to' in ('won', 'Converted') else e->>'to' = l.stage end) then
+        again := true;
+        select a.data into e from public.activities a where a.lead_id = l.id and a.kind = 'stage' and a.data->>'call' = new.id::text order by a.created_at limit 1;
+        s0 := case when e->>'from' = old_tag then 'won' else coalesce(e->>'from', l.stage) end;
+        t0 := coalesce(e->>'from' = old_tag, false) or e ? 'tag';
+      end if;
+    end if;
+
+    if st is null and s0 = 'new' then st := 'contacted'; end if;
+    s1 := coalesce(st, s0); t1 := t0;
+    if new.outcome = 'old_converted' and coalesce(new.source, '') <> 'ai' then
+      -- "Old converted": did a training with us before Dialpro knew about it. Saved as Converted with that tag: no follow-up, no message,
+      -- no report to Meta, and not a new conversion (supabase/old-converted.sql). An AI call never decides this.
+      -- Somebody who is counted as a conversion already is Converted, without the tag, and stays counted.
+      fu := null; s1 := 'won';
+      t1 := t0 or not exists (select 1 from public.activities a where a.lead_id = l.id and a.kind = 'stage' and a.data->>'to' = 'won'
+                     and (a.actor_id is not null or a.data ? 'student') and a.data->>'call' is distinct from new.id::text);
+    elsif st = 'won' then
+      t1 := false; joined := s0 <> 'won' or t0;      -- also an old student who paid for another training
+    elsif s0 = 'won' and st = 'followup' and not coalesce((d->>'connected')::boolean, false) then
+      -- a call that was not answered does not bring somebody who joined back into the follow-ups
+      s1 := 'won'; fu := case when again then null else l.next_follow_up_at end;
+    end if;
+
+    if again and not joined then
+      update public.activities set data = data || '{"to":"Converted","was":"won","why":"the outcome of the call was corrected"}'
+       where lead_id = l.id and kind = 'stage' and data->>'to' = 'won' and data->>'call' = new.id::text;
+      -- not reported to Meta yet: taken back (the lead's new stage puts "QualifiedLead" in again when it is true)
+      if found then
+        delete from public.meta_capi_events where lead_id = l.id and status = 'queued' and event in ('RegistrationPaid', 'Purchase', 'QualifiedLead') and event_time >= new.created_at;
+      end if;
+    end if;
+
+    if t1 and tagged and s1 = 'won' and l.stage <> 'won' then
+      -- leads_zx_old_converted reads "has the tag, becomes Converted" as a new conversion: the tag is taken off first and set again below
+      update public.leads set tags = array_remove(tags, old_tag) where id = l.id;
+    end if;
     update public.leads
        set last_outcome = new.outcome,
-           next_follow_up_at = new.follow_up_at,
-           stage = coalesce(st, stage)
+           next_follow_up_at = fu,
+           stage = s1,
+           tags = case when t1 then array_remove(tags, old_tag) || old_tag else array_remove(tags, old_tag) end
      where id = l.id;
-    if st is not null and st <> l.stage then
+
+    if t1 and s1 = 'won' then
+      with x as (update public.nurture_enrollments set status = 'stopped', stop_reason = old_tag where lead_id = l.id and status = 'active' returning id)
+      select jsonb_agg(id) into stopped from x;
+    elsif again and s1 not in ('won', 'lost') and new.created_at > now() - interval '1 day' then   -- only what this call had stopped
+      update public.nurture_enrollments n set status = 'active', stop_reason = null
+       where n.lead_id = l.id and n.status = 'stopped' and n.stop_reason = old_tag
+         and exists (select 1 from public.activities a where a.lead_id = l.id and a.kind = 'stage' and a.data->>'call' = new.id::text and a.data->'stopped' ? n.id::text);
+    end if;
+
+    -- "to" is 'won' only for a new conversion: the reports count these entries. "call": changed by this call, not by hand (activities_stage_undone).
+    if s1 <> l.stage or (s1 = 'won' and t1 <> tagged) then
       insert into public.activities(lead_id, actor_id, kind, data)
-      values (l.id, new.agent_id, 'stage', jsonb_build_object('from', l.stage, 'to', st));
+      values (l.id, new.agent_id, 'stage', jsonb_strip_nulls(jsonb_build_object(
+        'from', case when l.stage = 'won' and tagged then old_tag else l.stage end,
+        'to', case when s1 = 'won' and t1 then old_tag when s1 = 'won' and not joined then 'Converted' else s1 end,
+        'call', new.id, 'tag', case when t0 and s0 <> 'won' then true end, 'stopped', stopped)));
     end if;
   elsif tg_op = 'INSERT' and new.connected and l.stage = 'new' then
     update public.leads set stage = 'contacted' where id = l.id;
@@ -467,11 +533,17 @@ begin
      where c.started_at >= p_from and c.started_at < p_to
        and (agent is null or c.agent_id = agent)
        and (p_campaign is null or l.campaign_id = p_campaign)
+  ), w as (   -- converted = different people, not calls: the same entries as in Reports > Conversions (somebody moved them to Converted, or they are on the student list)
+    select a.lead_id, a.actor_id from public.activities a join public.leads l on l.id = a.lead_id
+     where a.kind = 'stage' and a.data->>'to' = 'won' and a.created_at >= p_from and a.created_at < p_to
+       and (a.actor_id is not null or a.data ? 'student')
+       and (agent is null or a.actor_id = agent)
+       and (p_campaign is null or l.campaign_id = p_campaign)
   )
   select jsonb_build_object(
     'totals', (select jsonb_build_object(
         'n', count(*), 'conn', count(*) filter (where connected), 'talk', coalesce(sum(duration),0),
-        'conv', count(*) filter (where dstage = 'won'), 'intr', count(*) filter (where dstage = 'interested'),
+        'conv', (select count(distinct lead_id) from w), 'intr', count(*) filter (where dstage = 'interested'),
         'fus', count(*) filter (where follow_up_at is not null),
         'ai', count(*) filter (where source = 'ai'), 'auto', count(*) filter (where source = 'phone'),
         'recorded', count(*) filter (where recording_path is not null or recording_url is not null)) from c),
@@ -485,11 +557,13 @@ begin
           from c group by 1) t),
     'outcomes', (select coalesce(jsonb_object_agg(coalesce(outcome,'_none'), n), '{}'::jsonb) from (
         select outcome, count(*) n from c group by 1) t),
-    'by_agent', (select coalesce(jsonb_object_agg(coalesce(agent_id::text,'ai'), v), '{}'::jsonb) from (
+    'by_agent', (select coalesce(jsonb_object_agg(coalesce(t.agent_id, x.actor_id)::text, coalesce(t.v, '{"n":0,"conn":0,"talk":0,"intr":0,"fus":0}'::jsonb) || jsonb_build_object('conv', coalesce(x.n, 0)))
+                                   filter (where coalesce(t.agent_id, x.actor_id) is not null), '{}'::jsonb)
+                        || coalesce(jsonb_object_agg('ai', t.v || '{"conv":0}') filter (where t.agent_id is null and x.actor_id is null), '{}'::jsonb) from (
         select agent_id, jsonb_build_object('n', count(*), 'conn', count(*) filter (where connected),
-               'talk', coalesce(sum(duration),0), 'conv', count(*) filter (where dstage = 'won'),
+               'talk', coalesce(sum(duration),0),
                'intr', count(*) filter (where dstage = 'interested'), 'fus', count(*) filter (where follow_up_at is not null)) v
-          from c group by 1) t)
+          from c group by 1) t full join (select actor_id, count(distinct lead_id) n from w where actor_id is not null group by 1) x on x.actor_id = t.agent_id)
   ) into res;
   return res;
 end $$;
@@ -524,7 +598,8 @@ begin
   select coalesce(jsonb_object_agg(campaign_id, v), '{}'::jsonb) into res from (
     select campaign_id, jsonb_build_object(
       'n', count(*), 'called', count(*) filter (where call_count > 0),
-      'intr', count(*) filter (where stage = 'interested'), 'won', count(*) filter (where stage = 'won'),
+      'intr', count(*) filter (where stage = 'interested'), 'won', count(*) filter (where stage = 'won' and not ('Old converted' = any(tags))),
+      'old', count(*) filter (where stage = 'won' and 'Old converted' = any(tags)),
       'due', count(*) filter (where stage not in ('won','lost') and next_follow_up_at < now() + interval '1 day')) v
     from public.leads
     where campaign_id is not null and (public.is_mgr() or assigned_to = auth.uid())

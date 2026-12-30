@@ -621,8 +621,9 @@ begin
       select max(t.ends) into prev_end from public.training_batches t where t.title ~* r.title_match and t.starts < b.starts and t.uid <> b.uid;
       n := 0;
       for lid in select l.id from public.leads l
-                  where l.campaign_id = r.campaign_id and l.stage = 'won' and not coalesce(l.dnd, false)
-                    and (select max(a.created_at) from public.activities a where a.lead_id = l.id and a.kind = 'stage' and a.data->>'to' = 'won')
+                  where l.campaign_id = r.campaign_id and l.stage = 'won' and not ('Old converted' = any(l.tags)) and not coalesce(l.dnd, false)
+                    -- entries from the student list ("student") are batches that are over, not people who paid for this one
+                    and (select max(a.created_at) from public.activities a where a.lead_id = l.id and a.kind = 'stage' and a.data->>'to' = 'won' and not (a.data ? 'student'))
                         > greatest(coalesce((prev_end + 1)::timestamp at time zone 'Asia/Kolkata', '-infinity'::timestamptz), now() - interval '60 days') loop
         if not p_dry then
           insert into public.nurture_enrollments(sequence_id, lead_id, next_at) values (r.paid_sequence_id, lid, now())

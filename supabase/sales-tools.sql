@@ -104,13 +104,19 @@ begin
     select distinct on (x.v->>'id') x.v->>'id' as id, x.v->>'connected' as conn, x.v->>'stage' as stage
       from public.settings s, jsonb_array_elements(s.data->'dispositions') with ordinality x(v, i) where s.id = 1 order by x.v->>'id', x.i
   ), p as (
-    select id, name from public.profiles where active and (case when everyone then role = 'telecaller' or exists (select 1 from public.calls c where c.agent_id = profiles.id and c.started_at >= t0) else id = auth.uid() end)
+    select id, name from public.profiles where active and (case when everyone then role = 'telecaller' or exists (select 1 from public.calls c where c.agent_id = profiles.id and c.started_at >= t0)
+        or exists (select 1 from public.activities a where a.actor_id = profiles.id and a.kind = 'stage' and a.data->>'to' = 'won' and a.created_at >= t0) else id = auth.uid() end)
   ), c as (
     select c.agent_id, count(*) n, count(*) filter (where c.connected or coalesce(dm.conn::boolean, false)) conn,
-           coalesce(sum(c.duration), 0) talk, count(*) filter (where dm.stage = 'won') conv
+           coalesce(sum(c.duration), 0) talk
       from public.calls c left join dm on dm.id = c.outcome
      where c.started_at >= t0 and c.started_at < t0 + interval '1 day' and c.agent_id in (select id from p)
      group by c.agent_id
+  ), w as (   -- converted = different people, by a call or by hand: the same rule as in dashboard_stats (schema.sql)
+    select a.actor_id, count(distinct a.lead_id) conv
+      from public.activities a
+     where a.kind = 'stage' and a.data->>'to' = 'won' and a.created_at >= t0 and a.created_at < t0 + interval '1 day' and a.actor_id in (select id from p)
+     group by a.actor_id
   ), f as (
     select assigned_to, count(*) due from public.leads
      where assigned_to in (select id from p) and stage not in ('won','lost') and not dnd
@@ -119,14 +125,14 @@ begin
   )
   select coalesce(jsonb_agg(jsonb_build_object(
       'agent', p.id, 'name', p.name,
-      'calls', coalesce(c.n, 0), 'connected', coalesce(c.conn, 0), 'talk', coalesce(c.talk, 0), 'converted', coalesce(c.conv, 0),
+      'calls', coalesce(c.n, 0), 'connected', coalesce(c.conn, 0), 'talk', coalesce(c.talk, 0), 'converted', coalesce(w.conv, 0),
       'due', coalesce(f.due, 0),
       'target', jsonb_build_object(
         'calls', coalesce(nullif(tg->'agents'->(p.id::text)->>'calls', '')::int, nullif(tg->>'calls', '')::int, 0),
         'connected', coalesce(nullif(tg->'agents'->(p.id::text)->>'connected', '')::int, nullif(tg->>'connected', '')::int, 0),
         'converted', coalesce(nullif(tg->'agents'->(p.id::text)->>'converted', '')::int, nullif(tg->>'converted', '')::int, 0)))
       order by coalesce(c.n, 0) desc, p.name), '[]'::jsonb) into res
-    from p left join c on c.agent_id = p.id left join f on f.assigned_to = p.id;
+    from p left join c on c.agent_id = p.id left join w on w.actor_id = p.id left join f on f.assigned_to = p.id;
   return res;
 end $$;
 revoke execute on function public.today_progress(text, boolean) from anon, public;

@@ -284,7 +284,7 @@ object Api {
     fun loadSettings(ctx: Context): JSONObject {
         val p = Prefs(ctx)
         try {
-            val arr = JSONArray(Kept.get(ctx, "settings", 5 * 60_000L, true) { get(ctx, "/rest/v1/settings?select=data&id=eq.1") })
+            val arr = JSONArray(Kept.get(ctx, "settings", 5 * 60_000L, true) { settingsNow(ctx) })
             if (arr.length() > 0) {
                 val data = arr.getJSONObject(0).getJSONObject("data")
                 data.optJSONArray("dispositions")?.let { p.dispositions = it.toString() }
@@ -292,6 +292,26 @@ object Api {
             }
         } catch (e: Exception) { /* use cached copy */ }
         return try { JSONObject(p.settingsJson) } catch (e: Exception) { JSONObject() }
+    }
+
+    /** The call scripts are nearly all of the settings' size, and the free server plan counts every download: they are fetched only when
+     *  their version is a new one (supabase/settings-lite.sql). Otherwise the copy on this phone is used, which carries its version. */
+    private fun settingsNow(ctx: Context): String {
+        val lite = try { get(ctx, "/rest/v1/settings?select=data:settings_lite,v:scripts_ver&id=eq.1") }
+            catch (e: ApiError) { if (e.code != 400) throw e; return get(ctx, "/rest/v1/settings?select=data&id=eq.1") }   // database not updated yet
+        val row = JSONArray(lite).optJSONObject(0) ?: return "[]"
+        val data = row.getJSONObject("data")
+        val v = if (row.isNull("v")) "" else row.optString("v")
+        if (v.isNotEmpty()) {
+            val own = try { JSONObject(Prefs(ctx).settingsJson) } catch (e: Exception) { JSONObject() }
+            val scripts = own.optJSONArray("scripts")
+            if (scripts != null && own.optString("scripts_v") == v) data.put("scripts", scripts).put("scripts_v", v)
+            else {
+                val s = JSONArray(get(ctx, "/rest/v1/settings?select=s:data-%3Escripts,v:scripts_ver&id=eq.1")).getJSONObject(0)
+                data.put("scripts", s.optJSONArray("s") ?: JSONArray()).put("scripts_v", s.optString("v"))
+            }
+        }
+        return JSONArray().put(JSONObject().put("data", data)).toString()
     }
 }
 
