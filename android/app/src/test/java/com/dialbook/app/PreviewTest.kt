@@ -133,9 +133,9 @@ class PreviewTest {
                     path.startsWith("/rest/v1/rpc/today_progress") -> """[{"agent":"u1","name":"Priya","calls":37,"connected":15,"converted":1,"talk":1800,"due":4,"target":{"calls":60,"connected":20,"converted":1}}]"""
                     path.startsWith("/rest/v1/rpc/calls_to_log") -> """[{"id":"k1","started_at":"${at(-0.3)}","duration":184,"direction":"outgoing","lead_id":"l1","lead_name":"Karthik Raja","lead_phone":"+91 97890 44556"},
                         {"id":"k2","started_at":"${at(-1.2)}","duration":0,"direction":"outgoing","lead_id":"l2","lead_name":"Madhavan R","lead_phone":"+91 98401 23456"}]"""
-                    path.contains("settings_lite") && scriptsV.isNotEmpty() -> """[{"data":{"company":"Global Gold Foundation","dispositions":$dispos},"v":"$scriptsV"}]"""
+                    path.contains("settings_lite") && scriptsV.isNotEmpty() -> """[{"data":{"company":"Global Gold Foundation","stages":[{"id":"new","name":"New"},{"id":"followup","name":"Follow-up"},{"id":"negotiation","name":"Payment pending"}],"dispositions":$dispos},"v":"$scriptsV"}]"""
                     path.contains("s:data-") -> """[{"s":[{"name":"GAC Tamil","language":"Tamil","body":"Script $scriptsV"}],"v":"$scriptsV"}]"""
-                    path.startsWith("/rest/v1/settings") -> """[{"data":{"company":"Global Gold Foundation","dispositions":$dispos,
+                    path.startsWith("/rest/v1/settings") -> """[{"data":{"company":"Global Gold Foundation","stages":[{"id":"new","name":"New"},{"id":"followup","name":"Follow-up"},{"id":"negotiation","name":"Payment pending"}],"dispositions":$dispos,
                         "scripts":[{"name":"GAC Tamil","language":"Tamil","body":"Vanakkam {first_name}, I am {agent} from {company}..."}]}}]"""
                     path.startsWith("/rest/v1/leads") && path.contains("id=eq.l2") -> "[" + "{" + leads.substringAfter("{\"id\":\"l2\"").substringBefore("},").let { "\"id\":\"l2\"$it" } + "}]"
                     path.startsWith("/rest/v1/leads") && path.contains("id=eq.") -> "[" + leads.substringAfter("[").substringBefore("},") + "}]"
@@ -327,6 +327,19 @@ class PreviewTest {
         assertEquals("Old converted", name("""{"stage":"won","tags":["VIP","Old converted"]}"""))
         assertEquals("Won", name("""{"stage":"won","tags":null}""", org.json.JSONObject()))
         assertEquals("Follow up", name("""{"stage":"follow_up"}"""))
+    }
+
+    /** The lists use the CRM's names too, also on a new phone, which has no settings before its first list. */
+    @Test fun statusNamesInLists() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals("a new phone", "{}", Prefs(app).settingsJson)
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup(); pass(1_500)
+        fun has(t: String) = find(home.get().window.decorView, t) != null
+        assertTrue("Leads", has("Follow-up")); assertFalse(has("Followup"))
+        assertEquals("the settings came once", 1, count("/rest/v1/settings"))
+        clickText(home.get().window.decorView, "Follow-ups"); pass(1_500)
+        assertTrue("Follow-ups", has("Follow-up")); assertFalse(has("Followup"))
+        assertEquals("and are not asked for again", 1, count("/rest/v1/settings"))
     }
 
     /** The call scripts are downloaded once, and again only when their version is a new one. */

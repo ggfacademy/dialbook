@@ -283,6 +283,21 @@ class MainActivity : BaseActivity() {
     /** The customer may have paid and nobody has checked it yet (supabase/payment-alert.sql). */
     private fun mayHavePaid(l: JSONObject) = Fmt.parse(l.optString("pay_alert_at")) > 0
 
+    /** The CRM's own names for the statuses ("Payment pending", not "Negotiation"), from the settings on this phone; read again only when they change. */
+    private var stages = JSONObject()
+    private var stagesOf = ""
+    private fun stageNames(): JSONObject {
+        val s = Prefs(this).settingsJson
+        if (s != stagesOf) { stagesOf = s; stages = try { JSONObject(s) } catch (e: Exception) { JSONObject() } }
+        return stages
+    }
+
+    /** The leads of a list. A new phone has no settings yet: it gets them with its first list, so the statuses have the right names at once. */
+    private fun leads(path: String): String {
+        if (Prefs(this).settingsJson.length < 3) Api.loadSettings(this)
+        return Api.get(this, path)
+    }
+
     /** One lead as a card: initials, name, number, what is next, and a Call button. */
     private fun leadCard(l: JSONObject): LinearLayout {
         val now = System.currentTimeMillis()
@@ -295,7 +310,7 @@ class MainActivity : BaseActivity() {
         info.add(text(l.optString("phone") + (if (city.isNotEmpty()) " · $city" else ""), 14f, MUTED), 2)
         val fu = Fmt.parse(l.optString("next_follow_up_at"))
         val st = row()
-        st.addView(pill(l.optString("stage").replace('_', ' ').replaceFirstChar { it.uppercase() }, FG, BG))
+        st.addView(pill(stageName(l, stageNames()), FG, BG))
         when {
             mayHavePaid(l) -> st.add(text("₹ May have paid: check it", 13f, CALL, true), 8)
             fu in 1L until now -> st.add(text("Overdue · " + Fmt.when_(fu), 13f, DANGER, true), 8)
@@ -343,7 +358,7 @@ class MainActivity : BaseActivity() {
             path += "&or=(name.ilike.*$q*,phone.ilike.*$q*,city.ilike.*$q*)"
         }
         val none = if (query.isEmpty() && filter == "all") "No open leads assigned to you yet." else "No leads match."
-        keptList(list, "leads $filter $query", "Could not load leads", { Api.get(this, path) }) { arr ->
+        keptList(list, "leads $filter $query", "Could not load leads", { leads(path) }) { arr ->
             if (arr.length() == 0) list.add(emptyState(none))
             else list.add(section("${arr.length()} lead${if (arr.length() == 1) "" else "s"}"))
             val steps = mutableListOf<() -> Unit>()
@@ -364,7 +379,7 @@ class MainActivity : BaseActivity() {
         val path = "/rest/v1/leads?select=id,name,phone,city,stage,next_follow_up_at,last_outcome,call_count,priority,pay_alert_at" +
             "&assigned_to=eq.${p.userId}&stage=not.in.(won,lost)&dnd=eq.false&or=(next_follow_up_at.lt.${Uri.encode(Fmt.iso(endOfToday()))},pay_alert_at.not.is.null)" +
             "&order=pay_alert_at.desc.nullslast,next_follow_up_at.asc&limit=200"
-        keptList(list, "followups", "Could not load follow-ups", { Api.get(this, path) }) { arr ->
+        keptList(list, "followups", "Could not load follow-ups", { leads(path) }) { arr ->
             if (arr.length() == 0) { list.add(emptyState("No follow-ups due today. 🎉")); return@keptList }
             val now = System.currentTimeMillis()
             val all = (0 until arr.length()).map { arr.getJSONObject(it) }
