@@ -274,16 +274,18 @@ Settings → **My WhatsApp** → **Link my WhatsApp**. On the phone, open WhatsA
 
 - **Converted**: the person joined. It counts as a conversion for whoever moved the lead there, by a call outcome or by hand. Dashboard,
   "Converted today" and **Reports → Conversions** count different people from the same entries of the lead's history. When it is
-  corrected within a day, it no longer counts.
+  corrected within a day, it no longer counts. After that, the numbers of a finished month do not change by what happens to the lead later.
 - **Old converted**: they did a training with us before. No follow-ups, no automatic messages, and not a new conversion. Callers press the
   call outcome **Old converted** (website and phone app); on the lead page there is a button for it, and it is in every list of statuses.
   Saved as the stage Converted plus the tag "Old converted". When an old student pays for another training, choose **Converted**: the tag
-  goes and it counts.
+  goes and it counts. Somebody who is counted as a conversion already becomes Converted again instead, and stays counted.
+- A Converted person marked Old converted by hand on the website: Dialpro asks whether to take them out of the conversions.
 - A call that nobody answers no longer brings a Converted person back into the follow-ups.
 - People from the admissions list who had never been called stand under **Direct admission (no caller)** in the report, in the month their
   training started.
 
-Install: run `supabase/old-converted.sql` after the files named at its top.
+Install: apply the functions listed at the top of `supabase/old-converted.sql` (only these functions, never the whole older files: they also
+hold older versions of others), then run that file.
 
 ### Call scripts are downloaded only when they change
 
@@ -477,7 +479,7 @@ supabase/team-files.sql              photos and files in team chat (private stor
 supabase/sources-caps.sql            lead sources always saved in CAPITAL letters
 supabase/training-calendar.sql        Training calendar: batches read from a Google Calendar (iCal link) every 30 min
 supabase/batch-files.sql             posters, pamphlets and payment code of each batch (run it last, and again after the files named at its top)
-supabase/old-converted.sql           the status "Old converted" (after the files named at its top)
+supabase/old-converted.sql           the status "Old converted" (after the functions named at its top)
 supabase/settings-lite.sql           the settings without the call scripts (before the server functions of 30 Dec 2026)
 supabase/courses.sql                 course details per campaign (fee, duration, timing, dates, venue) and the Gold Audit campaign
 supabase/gold-audit-scripts.sql      Gold Audit and Appraisal call scripts (English, Hindi, Tamil, Telugu)

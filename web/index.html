@@ -1054,7 +1054,8 @@ th{font-size:.78rem;font-weight:500}
 .tg-hot{background:var(--danger-soft);border-color:transparent;color:var(--danger)}
 .tg-warm{background:var(--warn-soft);border-color:transparent;color:var(--warn)}
 .tg-cold{background:var(--accent-soft);border-color:transparent;color:var(--soft-on-fg)}
-.sa-row{display:flex;gap:8px;align-items:center;margin:12px 0 14px}
+.sa-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 14px}.sa-row .stage-arrows{flex:1 1 700px}
+@media(min-width:861px){.sa-row .stage-arrows{flex-wrap:wrap;row-gap:4px}.sa-row .sa{min-width:max-content;padding:0 8px 0 19px}.sa-row .sa:first-child{padding-left:12px}}   /* a narrow split view: equal steps as far as every name fits, the last ones go to a second line */
 .sa-lost{flex:none;height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font:inherit;font-size:.82rem;font-weight:600;cursor:pointer}
 .sa-lost.on{background:var(--danger);border-color:var(--danger);color:#fff}
 .dw-cols{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;align-items:start}

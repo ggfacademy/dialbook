@@ -111,7 +111,7 @@ begin
   if r.stage is distinct from l.stage then
     insert into public.activities(lead_id, actor_id, kind, text, data)
     values (l.id, auth.uid(), 'stage', case when r.stage = 'lost' and v_reason <> '' then 'Reason: ' || v_reason else '' end,
-            jsonb_build_object('from', l.stage, 'to', r.stage) || case when v_reason <> '' and r.stage = 'lost' then jsonb_build_object('reason', v_reason) else '{}'::jsonb end);
+            jsonb_build_object('from', case when l.stage = 'won' and 'Old converted' = any(l.tags) then 'Old converted' else l.stage end, 'to', r.stage) || case when v_reason <> '' and r.stage = 'lost' then jsonb_build_object('reason', v_reason) else '{}'::jsonb end);
   end if;
   if r.campaign_id is distinct from l.campaign_id then chg := chg || ('program set to ' || (select name from public.campaigns where id = r.campaign_id)); end if;
   if r.source is distinct from l.source then chg := chg || ('source set to ' || r.source || coalesce(' (' || nullif(r.source_detail, '') || ')', '')); end if;
