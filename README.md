@@ -428,6 +428,8 @@ Set it up once:
 3. GitHub → this repository → **Settings → Secrets and variables → Actions → New repository secret**, three times: `SUPABASE_DB_URL` (the URI), `DROPBOX_APP_KEY`, `DROPBOX_REFRESH_TOKEN`.
 4. **Actions → Daily backup to Dropbox → Run workflow** to test. A green tick means the zip is in Dropbox.
 
+It is a full copy every night, but it travels compressed (`.github/small_dump.py`): the free plan allows 5 GB of downloads a month, and a normal copy is about 60 MB. The database packs the rows, GitHub unpacks them and checks every piece against a fingerprint from the server. On the first of each month a normal copy of the same moment is taken as well and the two are compared (by hand: tick **compare** when you press **Run workflow**). If anything is not right, that night's backup is a normal copy, and the run shows a yellow warning.
+
 Restoring is work for a developer (or Claude): the zip holds all data, but not the access rights. The `revoke` and `grant` lines of the files in `supabase/` must be run again before the restored project is opened to anybody.
 
 ## Call recordings (in Dropbox)

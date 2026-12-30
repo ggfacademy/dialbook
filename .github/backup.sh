@@ -40,13 +40,21 @@ if ! psql "$SUPABASE_DB_URL" -Atqc "select 1" >/dev/null 2>"$WORK/err"; then
   esac
   die "Could not connect to the database. $hint Details: $msg"
 fi
-pg_dump "$SUPABASE_DB_URL" --schema=public --no-owner --no-privileges -f "$OUT/database.sql" 2>"$WORK/err" \
-  || die "Database copy failed: $(first_line < "$WORK/err")"
-pg_dump "$SUPABASE_DB_URL" --table=auth.users --data-only --no-owner --no-privileges -f "$OUT/logins.sql" 2>"$WORK/err" \
-  || die "Copy of the logins failed: $(first_line < "$WORK/err")"
+# The server compresses the rows before it sends them (small_dump.py): Supabase's free plan allows 5 GB of downloads a month.
+# On the first day of a month, or when asked for, a normal copy of the same moment is taken too and both are compared.
+# If anything is not right, the night's backup is a normal copy.
+[ "$(TZ=Asia/Kolkata date +%d)" != "01" ] || COMPARE=true
+if ! python3 -I "$(dirname "$0")/small_dump.py" "$OUT" $([ "${COMPARE:-}" != "true" ] || echo --compare) 2>"$WORK/err"; then
+  echo "::warning title=Backup::The compressed copy did not work, so a normal one is taken (about 60 MB of downloads). Details: $(first_line < "$WORK/err")"
+  rm -f "$OUT/database.sql" "$OUT/logins.sql"
+  pg_dump "$SUPABASE_DB_URL" --schema=public --no-owner --no-privileges -f "$OUT/database.sql" 2>"$WORK/err" \
+    || die "Database copy failed: $(first_line < "$WORK/err")"
+  pg_dump "$SUPABASE_DB_URL" --table=auth.users --data-only --no-owner --no-privileges -f "$OUT/logins.sql" 2>"$WORK/err" \
+    || die "Copy of the logins failed: $(first_line < "$WORK/err")"
+fi
 
-# 2. The main tables as CSV, to open in Excel. They are made from the copy above: Supabase's free plan allows 5 GB of downloads a month,
-#    so nothing is downloaded twice. Only if that doesn't work, they are fetched one by one.
+# 2. The main tables as CSV, to open in Excel. They are made from the copy above, so nothing is downloaded twice.
+#    Only if that doesn't work, they are fetched one by one.
 TABLES="leads calls activities profiles campaigns wa_messages wa_templates nurture_sequences nurture_enrollments ai_calls lead_sources settings"
 if ! python3 -I "$(dirname "$0")/dump_csv.py" "$OUT/database.sql" "$OUT/csv" $TABLES >/dev/null 2>&1; then
   echo "::warning::The lists for Excel could not be made from the database copy. They are downloaded instead."
