@@ -134,7 +134,7 @@ Deno.serve(async (req) => {
       if (pe) return json({ ok: false, reason: pe.message }, 500);
       const list = (ids || []).map((x: unknown) => (typeof x === "string" ? x : (x as Obj).ai_backup_pick)).filter(Boolean);
       if (!list.length) return json({ ok: true, queued: 0 });
-      const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+      const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
       const { data: leads } = await admin.from("leads").select("*").in("id", list);
       return json({ ok: true, ...(await placeCalls(admin, st?.data || {}, key, leads || [], null, true)) });
     }
@@ -171,7 +171,7 @@ Deno.serve(async (req) => {
       if (!t || !sec?.value?.token || sec.value.token !== t) return json({ error: "Not allowed" }, 401);
       const key = Deno.env.get("BOLNA_API_KEY");
       if (!key) return json({ ok: false, reason: "no BOLNA_API_KEY" });
-      const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+      const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
       const ai = st?.data?.ai || {};
       const h = istHour(), startH = Number(ai.startHour ?? 10), endH = Number(ai.endHour ?? 19);
       if (h < startH || h >= endH) return json({ ok: false, reason: `outside AI calling hours (${startH}:00 to ${endH}:00 IST)` });
@@ -189,7 +189,7 @@ Deno.serve(async (req) => {
     if (!me?.active) return json({ error: "Your account is not approved yet." }, 403);
     const isMgr = me.role === "admin" || me.role === "manager";
 
-    const { data: st } = await admin.from("settings").select("data").eq("id", 1).single();
+    const { data: st } = await admin.from("settings").select("data:settings_lite").eq("id", 1).single();
     const cfg = st?.data || {};
 
     /* ---------------- assist ---------------- */
@@ -208,7 +208,7 @@ Deno.serve(async (req) => {
         ...(acts || []).map((a: Record<string, unknown>) => `${a.created_at}: ${a.kind} ${a.text || JSON.stringify(a.data)}`),
       ].join("\n");
       const text = await askClaude(`You help an Indian telecalling sales team at ${cfg.company || "our company"}.
-Lead: ${lead.name}, city ${lead.city || "?"}, source ${lead.source || "?"}, stage ${lead.stage}, priority ${lead.priority || "not set"}.
+Lead: ${lead.name}, city ${lead.city || "?"}, source ${lead.source || "?"}, stage ${lead.stage === "won" && (lead.tags || []).includes("Old converted") ? "old student (joined a training with us before)" : lead.stage}, priority ${lead.priority || "not set"}.
 Notes: ${lead.note || "none"}
 History (newest first):
 ${hist || "No activity yet."}

@@ -270,6 +270,27 @@ Settings → **My WhatsApp** → **Link my WhatsApp**. On the phone, open WhatsA
 
 **Do not contact.** On a lead, tick **Do not contact**, or pick the call outcome **Asked not to be contacted**. The lead is then left out of calling lists, the phone app, AI calls, nurture and WhatsApp sending, also if they enquire again. Untick it only if the customer agrees to be contacted again.
 
+### Converted, Old converted, and what counts as a conversion
+
+- **Converted**: the person joined. It counts as a conversion for whoever moved the lead there, by a call outcome or by hand. Dashboard,
+  "Converted today" and **Reports → Conversions** count different people from the same entries of the lead's history. When it is
+  corrected within a day, it no longer counts.
+- **Old converted**: they did a training with us before. No follow-ups, no automatic messages, and not a new conversion. Callers press the
+  call outcome **Old converted** (website and phone app); on the lead page there is a button for it, and it is in every list of statuses.
+  Saved as the stage Converted plus the tag "Old converted". When an old student pays for another training, choose **Converted**: the tag
+  goes and it counts.
+- A call that nobody answers no longer brings a Converted person back into the follow-ups.
+- People from the admissions list who had never been called stand under **Direct admission (no caller)** in the report, in the month their
+  training started.
+
+Install: run `supabase/old-converted.sql` after the files named at its top.
+
+### Call scripts are downloaded only when they change
+
+The free Supabase plan allows 5 GB of downloads a month, and the call scripts are nearly all of the settings' size. The website and the
+phone app keep a copy and fetch the scripts again only when someone has changed one; the server functions read the settings without them.
+Install: run `supabase/settings-lite.sql`, then redeploy `whatsapp`, `whatsapp-webhook`, `leads-webhook`, `leadsources`, `ai` and `ai-webhook`.
+
 ### Lost reasons, daily targets, call scripts and contact-list batches
 
 Run `supabase/sales-tools.sql` once in the SQL Editor, then redeploy the **leadsources** edge function.
@@ -456,6 +477,8 @@ supabase/team-files.sql              photos and files in team chat (private stor
 supabase/sources-caps.sql            lead sources always saved in CAPITAL letters
 supabase/training-calendar.sql        Training calendar: batches read from a Google Calendar (iCal link) every 30 min
 supabase/batch-files.sql             posters, pamphlets and payment code of each batch (run it last, and again after the files named at its top)
+supabase/old-converted.sql           the status "Old converted" (after the files named at its top)
+supabase/settings-lite.sql           the settings without the call scripts (before the server functions of 30 Dec 2026)
 supabase/courses.sql                 course details per campaign (fee, duration, timing, dates, venue) and the Gold Audit campaign
 supabase/gold-audit-scripts.sql      Gold Audit and Appraisal call scripts (English, Hindi, Tamil, Telugu)
 supabase/gjsci-scripts.sql           GAC with the GJSCI certificate: call scripts (English, Tamil, Telugu)
