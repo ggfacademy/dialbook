@@ -4,6 +4,8 @@
 --  2. "Not interested now" leads are tagged "Not now". A daily job puts them back in their caller's Follow-ups 3 to 14 days
 --     before their program's next batch on the Training calendar: lost in the last 180 days, at most once every 60 days,
 --     at most 15 a day per caller. The caller gets a team-chat alert. No message goes to the customer.
+--     Whoever said no is left alone for 14 days first (since 31 Dec 2026): before that, a lead closed today was back
+--     tomorrow, for the very batch the customer had just refused. All these numbers can be changed on the Automations page.
 --     People who wrote "Not interested" to us themselves stay Lost (owner's decision, 29 Dec 2026).
 --  3. Reports → Weekly ads counts (ads_week_counts) is in dnd-and-web-counts.sql, together with the website enquiries.
 -- Run once in the Supabase SQL editor (safe to run again).
@@ -149,6 +151,7 @@ declare
   cap int := coalesce((cfg->>'cap')::int, 15);
   gap int := coalesce((cfg->>'gap')::int, 60);
   age int := coalesce((cfg->>'age')::int, 180);
+  rest int := greatest(coalesce((cfg->>'rest')::int, 14), 0);   -- days of peace after somebody said no
   today date := (now() at time zone 'Asia/Kolkata')::date;
   h int := extract(hour from now() at time zone 'Asia/Kolkata');
   due timestamptz; snd uuid; o record; r record; nw uuid; tot int := 0;
@@ -173,7 +176,7 @@ begin
        order by tb.starts limit 1) b
    where l.stage = 'lost' and 'Not now' = any(coalesce(l.tags, '{}'))
      and coalesce(l.lost_reason, '') ~* '^\s*not interested now'
-     and l.lost_at > now() - make_interval(days => age)
+     and l.lost_at > now() - make_interval(days => age) and l.lost_at <= now() - make_interval(days => rest)
      and not coalesce(l.dnd, false) and not coalesce(l.contact_only, false) and l.campaign_id is not null
      and not exists (select 1 from public.activities a
                       where a.lead_id = l.id and a.data ? 'notnow' and a.created_at > now() - make_interval(days => gap))
