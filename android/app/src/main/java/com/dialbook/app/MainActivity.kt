@@ -2,10 +2,10 @@ package com.dialbook.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
@@ -85,6 +85,25 @@ class MainActivity : BaseActivity() {
     }
 
     /* ---------------- permissions ---------------- */
+    private val audioPerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+    private var refusedBefore = false
+
+    /** Android's own question (3 = the recordings). */
+    private fun ask(code: Int, vararg perms: String) {
+        refusedBefore = perms.any { shouldShowRequestPermissionRationale(it) }
+        requestPermissions(arrayOf(*perms), code)
+    }
+
+    /** The switch in the phone's settings: for the recordings "All files access", otherwise the page of this app. */
+    private fun phoneSettings(recordings: Boolean) {
+        val me = Uri.parse("package:$packageName")
+        if (recordings && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            toast("Switch it on for Dialbook, then go back.")
+            try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, me)) }
+            catch (e: Exception) { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+        } else { toast("Tap Permissions and allow them, then go back."); startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me)) }
+    }
+
     private fun permissionsScreen() {
         val c = page()
         c.add(heading("Allow access"), 24)
@@ -99,18 +118,14 @@ class MainActivity : BaseActivity() {
         }
         item("Phone and call history", "Reads the call list after each call and lets you call leads with one tap.",
             corePerms() && has(Manifest.permission.CALL_PHONE), true) {
-            requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE), 1)
+            ask(1, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE)
         }
         if (Build.VERSION.SDK_INT >= 33) item("Notifications", "Reminds you to pick the call outcome right after a call.",
-            has(Manifest.permission.POST_NOTIFICATIONS), false) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2) }
-        val audioPerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+            has(Manifest.permission.POST_NOTIFICATIONS), false) { ask(2, Manifest.permission.POST_NOTIFICATIONS) }
         item("Call recordings", "Finds the recording your phone's dialer saves and uploads it to the lead. Turn on call recording in your phone's dialer settings too.",
-            has(audioPerm), false) { requestPermissions(arrayOf(audioPerm), 3) }
+            has(audioPerm), false) { ask(3, audioPerm) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) item("All files access", "Some phones keep recordings in folders the normal permission cannot see. This lets Dialbook find them.",
-            Environment.isExternalStorageManager(), false) {
-            try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) }
-            catch (e: Exception) { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-        }
+            Recordings.allFiles(), false) { phoneSettings(true) }
         val pm = getSystemService(PowerManager::class.java)
         item("Run in the background", "Stops the phone from pausing Dialbook, so calls are logged even when the app is closed.",
             pm.isIgnoringBatteryOptimizations(packageName), false) {
@@ -128,6 +143,9 @@ class MainActivity : BaseActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // After two refusals Android answers "no" by itself and shows nothing: then only the phone's settings help.
+        val no = permissions.filterIndexed { i, _ -> grantResults.getOrNull(i) != PackageManager.PERMISSION_GRANTED }
+        if (no.isNotEmpty() && !refusedBefore && no.none { shouldShowRequestPermissionRationale(it) }) phoneSettings(requestCode == 3)
         route()
     }
 
@@ -189,11 +207,12 @@ class MainActivity : BaseActivity() {
     }
 
     /** One notice on top of every tab. "New version of the app" stays until it is installed: many tap Later in the middle of a call.
-     *  Otherwise: this phone does not record the calls. */
+     *  Otherwise: Dialbook may not open this phone's recordings, or the phone does not record the calls. */
     private var notices: LinearLayout? = null
     override fun showUpdate() {
         val box = notices ?: return
-        val v = Updates.ready(this); val rec = v == 0L && tab != "status" && Recordings.missing(this)
+        val v = Updates.ready(this); val off = v == 0L && tab != "status" && Recordings.notAllowed(this)
+        val rec = v == 0L && tab != "status" && (off || Recordings.missing(this))
         box.removeAllViews(); box.setPadding(0, 0, 0, if (v > 0 || rec) dp(14) else 0)
         fun bar(title: String, detail: String, label: String, onClick: () -> Unit) {
             val r = row().apply { background = rounded(ACCENT_SOFT, ACCENT, 16); setPadding(dp(14), dp(10), dp(10), dp(10)) }
@@ -203,6 +222,7 @@ class MainActivity : BaseActivity() {
             box.add(r)
         }
         if (v > 0) bar("New version of the app is ready", "Takes a minute. You stay logged in.", "Update") { downloadUpdate(v) }
+        else if (off) bar("Your call recordings are not saved", "Tap Allow, then Allow again.", "Allow") { ask(3, audioPerm) }
         else if (rec) bar("Your calls are not being recorded", if (PhoneReport.googleDialer(this)) "Please tell your admin." else "Switch it on in your Phone app.", "How?") { tab = "status"; home() }
     }
 
@@ -546,14 +566,20 @@ class MainActivity : BaseActivity() {
         val rk = card()
         rk.add(text("Call recordings", 16f, FG, true))
         val missing = Recordings.missing(this)
-        if (missing) rk.add(text("No recording was found for your last ${p.callsWithoutRecording} answered calls." +
-            (if (Recordings.canRead(this)) "" else " Tap Review permissions below and allow Call recordings."), 14f, DANGER, true), 4)
+        if (Recordings.notAllowed(this)) {
+            rk.add(text("Dialbook may not open this phone's recordings yet.", 14f, DANGER, true), 4)
+            rk.add(button("Allow") { ask(3, audioPerm) }, 10)
+        } else if (missing) rk.add(text("No recording was found for your last ${p.callsWithoutRecording} answered calls.", 14f, DANGER, true), 4)
         rk.add(text(if (missing && PhoneReport.googleDialer(this)) "This phone makes its calls with Google's Phone app. That app keeps its recordings to itself, so Dialbook can't save them. Please tell your admin. To stop the reminder, tap here:"
             else "Your phone records the calls, Dialbook saves each recording in the company's Dropbox and ties it to the lead. Switch it on once: open the Phone app (the one you make calls with) → ⋮ at the top → Settings → Call recording → all calls. " +
             "Samsung: Record calls → Auto record calls → All calls." + (if (missing) " If this phone cannot record calls, tap here to stop the reminder:" else ""), 14f, MUTED), 4)
         rk.add(chip(if (p.recordingsEnabled) "Saving recordings: On" else "Saving recordings: Off", p.recordingsEnabled) {
             p.recordingsEnabled = !p.recordingsEnabled; home()
         }, 10)
+        if (missing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Recordings.allFiles() && !Recordings.notAllowed(this) && !PhoneReport.googleDialer(this)) {
+            rk.add(text("Your phone does save recordings, but they don't arrive? Let Dialbook look in all folders:", 14f, MUTED), 10)
+            rk.add(button("Allow all files", ACCENT, false) { phoneSettings(true) }, 8)
+        }
         val folder = input("Extra folder, e.g. Recordings/MyCalls").apply { setText(p.extraFolder) }
         rk.add(text("If your phone saves recordings somewhere unusual, type the folder here:", 14f, MUTED), 10)
         rk.add(folder, 6)

@@ -1620,9 +1620,9 @@ function phoneState(f){   // colour, in a word, what to do
   // Google's Phone app: nothing to wait for, and the reminder in the app may have been switched off for that reason
   if(f.dialer==='com.google.android.dialer'&&(!f.last_sent||f.missing>=5))return['danger','Cannot record','This phone calls with Google’s Phone app, and no other app can open its recordings. If the phone maker has its own Phone app, use that one for the calls. Otherwise this person needs another phone.'];
   if(!f.saving)return['warn','Switched off','In Dialbook on this phone: Status → tap “Saving recordings: Off”.'];
-  if(!f.can_read)return['danger','Not allowed','In Dialbook on this phone: Status → Review permissions → allow “Call recordings” and “All files access”.'];
+  if(!f.can_read)return['danger','Not allowed','Open Dialbook on this phone and tap Allow in the box at the top. If there is no such box: Status → Review permissions → allow “Call recordings” and “All files access”.'];
   if(f.missing<5)return f.last_sent?['call','Recordings arrive','']:['muted','Not known yet','It shows after the first answered calls.'];
-  return fresh(rec)?['warn','Only some calls','The phone last saved a recording '+rel(rec)+', but not of every call. '+RECON]:['danger','Not recording',RECON];
+  return fresh(rec)?['warn','Only some calls','The phone last saved a recording '+rel(rec)+', but not of every call. '+RECON]:['danger','Not recording',RECON+' If the phone does save recordings: in Dialbook, Status → Allow all files.'];
 }
 /* asked when the page is opened, then at most every 5 minutes, however often it reloads itself; a database without the function: nothing is shown */
 async function teamPhones(){
