@@ -1634,12 +1634,14 @@ function phonesCard({list,newest}){
   if(!Array.isArray(list))return'';
   const pill=([c,w])=>`<span class="pill" style="color:var(--${c})"><span class="dot"></span><span style="color:var(--fg)">${esc(w)}</span></span>`;
   const line=(st,what,more)=>`<div style="margin-top:8px"><div class="row" style="gap:4px 10px">${what?`<b>${esc(what)}</b>`:''}${pill(st)}${more?`<span class="small muted">${esc(more)}</span>`:''}</div>${st[2]?`<div class="small" style="margin-top:2px">${esc(st[2])}</div>`:''}</div>`;
+  // works for every version: the round arrow is only in apps from 12 December 2026 on
+  const link=m=>`<a class="btn sm" style="margin-top:8px" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Hello ${m.name}, please update the Dialbook app on your phone:\n\n1. Tap this link: ${appLinks().apk}\n2. Open the downloaded file and tap Update (or Install). If the phone asks, allow it to install apps from this source.\n\nYou stay logged in. Please do not uninstall the old app.`)}">${ic('msg')}Send the update link on WhatsApp</a>`;
   const rows=list.map(x=>{const m=member(x.id);if(!m)return'';const ps=x.phones||[];
     const sum=x.answered?`${x.recorded} of ${x.answered} answered calls in 7 days have a recording`:'No answered calls in 7 days';
     const body=ps.length?ps.map(f=>line(phoneState(f),f.model||'Phone',[f.android?'Android '+f.android:'',f.version?'app 1.'+f.version+(newest&&f.tree!==newest?' (update waiting)':''):'',f.waiting?f.waiting+' waiting to be sent':'','reported '+rel(f.seen_at)].filter(Boolean).join(' · '))).join('')
       :x.app==null?line(['muted','No phone app','They are not signed in to the phone app.'])
-      :x.app?line(['warn','Update waiting','Open Dialbook on the phone and tap Update. After that the phone reports here by itself.'],'','app 1.'+x.app+(x.seen?' · used '+rel(x.seen):''))
-      :line(['warn','Old app','Open Dialbook on the phone, tap the round arrow at the top, then Update. After that the phone reports here by itself.'],'',x.seen?'used '+rel(x.seen):'');
+      :x.app?line(['warn','Update waiting','Open Dialbook on the phone and tap Update in the blue box at the top. After that the phone reports here by itself.'],'','app 1.'+x.app+(x.seen?' · used '+rel(x.seen):''))+link(m)
+      :line(['warn','Old app','Open Dialbook on the phone, tap the round arrow at the top, then Update. If there is no round arrow, send them the link. After that the phone reports here by itself.'],'',x.seen?'used '+rel(x.seen):'')+link(m);
     return `<div class="li" style="align-items:flex-start">${avatar(m.name,'',m.id)}<div class="grow" style="min-width:0"><b>${esc(m.name)}</b><div class="small muted">${esc(sum)}${x.last_rec?' · last one '+esc(fmtD(x.last_rec)):''}</div>${body}</div></div>`}).join('');
   return rows?`<div class="card" id="tmPhones" style="margin-top:16px"><h2>Phones and call recordings</h2><p class="small muted" style="margin-top:-6px">Each phone reports by itself. Its recordings go straight to the company’s Dropbox.</p><div class="list">${rows}</div></div>`:'';
 }
