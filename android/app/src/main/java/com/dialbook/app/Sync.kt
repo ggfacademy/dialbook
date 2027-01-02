@@ -131,7 +131,7 @@ object Recordings {
     private data class Candidate(val uri: Uri?, val file: File?, val name: String, val mime: String, val modified: Long)
 
     /** "All files access". (Some test setups and odd phones throw here instead of answering; treat that as "no".) */
-    private fun allFiles() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (try { Environment.isExternalStorageManager() } catch (e: Exception) { false })
+    fun allFiles() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (try { Environment.isExternalStorageManager() } catch (e: Exception) { false })
 
     fun canRead(ctx: Context): Boolean {
         if (allFiles()) return true
@@ -234,7 +234,6 @@ object Recordings {
      *  An exception: there is one, but it did not get through. */
     fun tryUpload(ctx: Context, callId: String, start: Long, durationSec: Long, digits: String): Boolean {
         val p = Prefs(ctx)
-        if (!canRead(ctx)) { p.callsWithoutRecording = p.callsWithoutRecording + 1; return true }
         val c = find(ctx, start, durationSec, digits) ?: return false
         if (System.currentTimeMillis() - c.modified < 5_000) return false   // the phone may still be writing it
         val bytes = try {
@@ -265,18 +264,21 @@ object Recordings {
     }
 
     /** Sends the recordings that wait. Some phones save the recording a little after the call ends: they are looked for during 30 minutes.
-     *  One that is there but does not get through (no internet) is tried again for three days.
+     *  One that is there but does not get through (no internet) is tried again for three days. While Dialbook may not open the recordings,
+     *  the calls wait as long too: allowed on Monday, those of Saturday still arrive.
      *  One at a time: two background jobs must not send the same recording. */
     @Synchronized
     fun retryPending(ctx: Context) {
         val p = Prefs(ctx)
         val arr = pending(ctx)
         val gone = mutableSetOf<String>()
+        val wait = notAllowed(ctx)
+        if (wait && p.callsWithoutRecording > 0) p.callsWithoutRecording = 0   // nobody could look: that says nothing about the phone
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val age = System.currentTimeMillis() - o.optLong("added")
             var done = age > 3 * 24 * 3600_000L
-            if (!done && o.optString("u", p.userId) == p.userId) done = try {   // the phone changed hands: that person's calls wait for their next sign-in
+            if (!done && !wait && o.optString("u", p.userId) == p.userId) done = try {   // the phone changed hands: that person's calls wait for their next sign-in
                 val sent = tryUpload(ctx, o.getString("id"), o.getLong("start"), o.getLong("dur"), o.optString("d"))
                 if (!sent && age > 30 * 60_000) p.callsWithoutRecording = p.callsWithoutRecording + 1
                 sent || age > 30 * 60_000
@@ -294,6 +296,9 @@ object Recordings {
     /** The phone's own call recording seems to be switched off: several answered calls in a row and no recording. "Saving recordings: Off" on
      *  the Status tab ends the reminder (some phones cannot record, or keep recordings where no other app gets them). */
     fun missing(ctx: Context): Boolean = Prefs(ctx).let { it.recordingsEnabled && it.callsWithoutRecording >= 5 }
+
+    /** The recordings are wanted, but Dialbook may not open them. (With Google's Phone app allowing it would not help.) */
+    fun notAllowed(ctx: Context): Boolean = Prefs(ctx).recordingsEnabled && !canRead(ctx) && !PhoneReport.googleDialer(ctx)
 
     fun pendingCount(ctx: Context): Int = try { JSONArray(Prefs(ctx).pendingRecs).length() } catch (e: Exception) { 0 }
 }

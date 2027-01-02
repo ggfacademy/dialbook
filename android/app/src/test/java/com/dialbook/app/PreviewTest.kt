@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.provider.Settings
 import android.telecom.TelecomManager
 import android.view.View
 import android.view.ViewGroup
@@ -45,6 +46,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import org.robolectric.util.ReflectionHelpers
 
 class PreviewApp : Application() {
     override fun onCreate() { super.onCreate(); WorkManagerTestInitHelper.initializeTestWorkManager(this) }
@@ -502,6 +504,70 @@ class PreviewTest {
         clickText(a.window.decorView, "Saving recordings: On"); pass(300); clickText(a.window.decorView, "My leads"); pass(500); assertFalse("switched off: no reminder", bar())
     }
 
+    /** What opened since the last look: "asked" is Android's own question, everything else a page of the phone's settings. */
+    private fun opened(a: Activity): List<String> = generateSequence { shadowOf(a).nextStartedActivity }
+        .map { if (it.action.orEmpty().endsWith("REQUEST_PERMISSIONS")) "asked" else "${it.action} ${it.dataString}" }.toList()
+
+    /** The answer to Android's question, and whether Android would ask another time. */
+    private fun answer(a: Activity, code: Int, perms: Array<String>, yes: Boolean, askAgain: Boolean) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        if (yes) shadowOf(app).grantPermissions(*perms)
+        perms.forEach { shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(it, askAgain) }
+        ReflectionHelpers.setField(Activity::class.java, a, "mHasCurrentPermissionsRequest", false)
+        a.onRequestPermissionsResult(code, perms, IntArray(perms.size) { if (yes) 0 else -1 }); pass(300)
+    }
+
+    /** Dialbook may not open the recordings: the home screen says so at once, and one tap asks for it. Android asks only twice; then its own switch opens. */
+    @Test fun recordingsNotAllowed() {
+        val app = ApplicationProvider.getApplicationContext<Application>(); val p = Prefs(app); val audio = arrayOf(Manifest.permission.READ_MEDIA_AUDIO)
+        dialer("com.android.contacts"); shadowOf(app).denyPermissions(*audio)
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = home.get(); pass(1_000)
+        fun says(t: String) = find(a.window.decorView, t) != null
+        fun bar() = says("Your call recordings are not saved")
+        fun tap(t: String) = clickText(a.window.decorView, t)
+        assertTrue("before any call", bar()); assertTrue(says("Tap Allow, then Allow again.")); assertFalse(says("Your calls are not being recorded")); shot(a, "15-not-allowed"); assertEquals(listOf<String>(), opened(a))
+        assertTrue(tap("Allow")); assertEquals(listOf("asked"), opened(a)); shadowOf(a).lastRequestedPermission.let { assertEquals(3, it.requestCode); assertEquals(audio.toList(), it.requestedPermissions.toList()) }
+        answer(a, 3, audio, false, true); assertTrue("refused once: the box stays", bar()); assertEquals("and nothing else opens", listOf<String>(), opened(a))
+        tap("Allow"); assertEquals(listOf("asked"), opened(a)); answer(a, 3, audio, false, false); assertTrue(bar()); assertEquals("refused again: nothing opens by itself", listOf<String>(), opened(a))
+        tap("Allow"); opened(a); answer(a, 3, audio, false, false)
+        assertEquals("Android does not ask any more: its switch opens", listOf("${Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION} package:${app.packageName}"), opened(a))
+        p.callsWithoutRecording = 6; home.pause().resume(); pass(300); assertTrue("one box, the one that helps", bar() && !says("Your calls are not being recorded"))
+        tap("Status"); pass(400); assertFalse(bar()); assertTrue(says("Dialbook may not open this phone's recordings yet.")); shot(a, "16-status-not-allowed")
+        assertTrue("the Status page has the button too", tap("Allow")); assertEquals(listOf("asked"), opened(a))
+        answer(a, 3, audio, true, false); assertEquals(listOf<String>(), opened(a)); assertFalse(says("Dialbook may not open this phone's recordings yet.")); assertTrue("now the calls themselves", says("No recording was found for your last 6 answered calls."))
+        assertTrue("a hidden folder", tap("Allow all files")); assertEquals(listOf("${Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION} package:${app.packageName}"), opened(a)); shot(a, "18-status-all-files")
+        p.callsWithoutRecording = 0; home.pause().resume(); pass(300); assertFalse("nothing is missing: no such button", says("Allow all files")); p.callsWithoutRecording = 6
+        tap("My leads"); pass(400); assertFalse(bar()); assertTrue(says("Your calls are not being recorded") && says("Switch it on in your Phone app."))
+        shadowOf(app).denyPermissions(*audio); home.pause().resume(); pass(300); assertTrue(bar())
+        p.recordingsEnabled = false; home.pause().resume(); pass(300); assertFalse("switched off: no reminder", bar()); p.recordingsEnabled = true
+        dialer("com.google.android.dialer"); home.pause().resume(); pass(300); assertFalse("allowing would not help with Google's Phone app", bar()); assertTrue(says("Please tell your admin."))
+    }
+
+    /** The same on the page "Allow access": a button that Android no longer answers opens the phone's settings. */
+    @Test fun allowButtonsAlwaysDoSomething() {
+        val app = ApplicationProvider.getApplicationContext<Application>(); val calls = arrayOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE)
+        shadowOf(app).denyPermissions(Manifest.permission.READ_CALL_LOG)
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get(); pass(500)
+        assertTrue(find(a.window.decorView, "Allow access") != null); shot(a, "17-allow-access")
+        assertTrue(clickText(a.window.decorView, "Allow")); assertEquals(listOf("asked"), opened(a)); shadowOf(a).lastRequestedPermission.let { assertEquals(1, it.requestCode); assertEquals(calls.toList(), it.requestedPermissions.toList()) }
+        clickText(a.window.decorView, "Allow"); assertEquals("a second tap before the answer", listOf<String>(), opened(a))
+        answer(a, 1, calls, false, false); assertEquals(listOf("${Settings.ACTION_APPLICATION_DETAILS_SETTINGS} package:${app.packageName}"), opened(a))
+        clickText(a.window.decorView, "Allow"); opened(a); answer(a, 1, calls, true, false)
+        assertEquals(listOf<String>(), opened(a)); assertTrue("allowed: on to the leads", find(a.window.decorView, "My leads") != null)
+    }
+
+    /** Calls made while Dialbook may not open the recordings wait for three days: allowed on Monday, those of Saturday still arrive. */
+    @Test fun recordingsWaitForThePermission() {
+        val app = ApplicationProvider.getApplicationContext<Application>(); val p = Prefs(app); val audio = Manifest.permission.READ_MEDIA_AUDIO
+        shadowOf(app).denyPermissions(audio); rec(9_000); waits(1.0); waits(40.0, id = "b"); waits(3 * 24 * 60 + 1.0, id = "c")
+        repeat(3) { send() }; assertEquals("only the one of four days ago is given up", 2, left()); assertEquals(0, got.size); assertEquals("none is counted as not recorded", 0, p.callsWithoutRecording)
+        shadowOf(app).grantPermissions(audio); send(); assertEquals("both are sent", 2, paths().count { it.contains("apitul") }); assertEquals(0, left())
+        shadowOf(app).denyPermissions(audio); FakeMedia.files.clear(); repeat(6) { waits(60.0, null, id = "n$it") }; send(); assertEquals(6, left()); assertFalse(Recordings.missing(app))
+        shadowOf(app).grantPermissions(audio); send(); assertEquals(0, left()); assertTrue("allowed, and the phone had recorded none: said at once", Recordings.missing(app))
+        p.callsWithoutRecording = 0; dialer("com.google.android.dialer"); shadowOf(app).denyPermissions(audio); repeat(5) { waits(60.0, null, id = "g$it") }; send()
+        assertEquals("Google's Phone app: nothing to wait for", 0, left()); assertEquals(5, p.callsWithoutRecording)
+    }
+
     /** The background job, as the phone runs it every 15 minutes and after each call. */
     private fun work(): ListenableWorker.Result? {
         var r: ListenableWorker.Result? = null
@@ -549,7 +615,7 @@ class PreviewTest {
         assertTrue(clickText(a.window.decorView, "How?")); pass(500)
         fun says(t: String) = find(a.window.decorView, t) != null
         assertTrue(says("This phone makes its calls with Google's Phone app. That app keeps its recordings to itself, so Dialbook can't save them. Please tell your admin. To stop the reminder, tap here:"))
-        assertTrue(says("Your admin sees on the Team page which phone this is and whether its recordings arrive.")); shot(a, "14-status-cannot-record")
+        assertTrue(says("Your admin sees on the Team page which phone this is and whether its recordings arrive.")); assertFalse(says("Allow all files")); shot(a, "14-status-cannot-record")
         dialer("com.samsung.android.dialer"); home.pause().resume(); clickText(a.window.decorView, "My leads"); pass(400); assertTrue(says("Switch it on in your Phone app."))
     }
 }
