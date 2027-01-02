@@ -1611,12 +1611,45 @@ function campModal(id){
 }
 
 /* TEAM */
+/* Phones and call recordings (supabase/phone-status.sql): what each phone says about itself, in plain words, and what it still needs. */
+const RECON='Switch it on once in the phone’s own Phone app: ⋮ → Settings → Call recording → all calls. On Samsung: Record calls → Auto record calls → All calls.';
+function phoneState(f){   // colour, in a word, what to do
+  const t=ts(f.seen_at),rec=ts(f.newest),fresh=x=>x&&now()-ts(x)<3*DAY;
+  if(!fresh(t))return['muted','No news since '+fmtD(t),'The phone is switched off or has no internet, or Dialbook is not used on it any more.'];
+  if(!f.sees_calls)return['danger','Calls not allowed','Dialbook may not see the calls, so none are counted. Open Dialbook on this phone and allow “Phone and call history”.'];
+  // Google's Phone app: nothing to wait for, and the reminder in the app may have been switched off for that reason
+  if(f.dialer==='com.google.android.dialer'&&(!f.last_sent||f.missing>=5))return['danger','Cannot record','This phone calls with Google’s Phone app, and no other app can open its recordings. If the phone maker has its own Phone app, use that one for the calls. Otherwise this person needs another phone.'];
+  if(!f.saving)return['warn','Switched off','In Dialbook on this phone: Status → tap “Saving recordings: Off”.'];
+  if(!f.can_read)return['danger','Not allowed','In Dialbook on this phone: Status → Review permissions → allow “Call recordings” and “All files access”.'];
+  if(f.missing<5)return f.last_sent?['call','Recordings arrive','']:['muted','Not known yet','It shows after the first answered calls.'];
+  return fresh(rec)?['warn','Only some calls','The phone last saved a recording '+rel(rec)+', but not of every call. '+RECON]:['danger','Not recording',RECON];
+}
+/* asked when the page is opened, then at most every 5 minutes, however often it reloads itself; a database without the function: nothing is shown */
+async function teamPhones(){
+  if(!isMgr())return null;if(S.phones&&now()-S.phones.at<3e5)return S.phones;
+  const [list,newest]=await Promise.all([rpc('team_phones').catch(()=>null),fetch('download/version.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(o=>o.app||'').catch(()=>'')]);
+  return S.phones={at:now(),list,newest};
+}
+function phonesCard({list,newest}){
+  if(!Array.isArray(list))return'';
+  const pill=([c,w])=>`<span class="pill" style="color:var(--${c})"><span class="dot"></span><span style="color:var(--fg)">${esc(w)}</span></span>`;
+  const line=(st,what,more)=>`<div style="margin-top:8px"><div class="row" style="gap:4px 10px">${what?`<b>${esc(what)}</b>`:''}${pill(st)}${more?`<span class="small muted">${esc(more)}</span>`:''}</div>${st[2]?`<div class="small" style="margin-top:2px">${esc(st[2])}</div>`:''}</div>`;
+  const rows=list.map(x=>{const m=member(x.id);if(!m)return'';const ps=x.phones||[];
+    const sum=x.answered?`${x.recorded} of ${x.answered} answered calls in 7 days have a recording`:'No answered calls in 7 days';
+    const body=ps.length?ps.map(f=>line(phoneState(f),f.model||'Phone',[f.android?'Android '+f.android:'',f.version?'app 1.'+f.version+(newest&&f.tree!==newest?' (update waiting)':''):'',f.waiting?f.waiting+' waiting to be sent':'','reported '+rel(f.seen_at)].filter(Boolean).join(' · '))).join('')
+      :x.app==null?line(['muted','No phone app','They are not signed in to the phone app.'])
+      :x.app?line(['warn','Update waiting','Open Dialbook on the phone and tap Update. After that the phone reports here by itself.'],'','app 1.'+x.app+(x.seen?' · used '+rel(x.seen):''))
+      :line(['warn','Old app','Open Dialbook on the phone, tap the round arrow at the top, then Update. After that the phone reports here by itself.'],'',x.seen?'used '+rel(x.seen):'');
+    return `<div class="li" style="align-items:flex-start">${avatar(m.name,'',m.id)}<div class="grow" style="min-width:0"><b>${esc(m.name)}</b><div class="small muted">${esc(sum)}${x.last_rec?' · last one '+esc(fmtD(x.last_rec)):''}</div>${body}</div></div>`}).join('');
+  return rows?`<div class="card" id="tmPhones" style="margin-top:16px"><h2>Phones and call recordings</h2><p class="small muted" style="margin-top:-6px">Each phone reports by itself. Its recordings go straight to the company’s Dropbox.</p><div class="list">${rows}</div></div>`:'';
+}
 V.team={mount(){
+  S.phones=null;
   return head('Team','Your callers and managers.',isMgr()?`<button class="btn" data-act="autoAll">Assign unassigned by rules</button><button class="btn" data-act="distribute">Share out leads</button>`:'')+`<div id="vb">${loadingHTML}</div>`;
 },async load(){
   const rv=S.rv;await loadBase();
   const t0=sod(now()),t1=endToday();
-  const [a,b,wc]=await Promise.all([rpc('dashboard_stats',{p_from:iso(t0),p_to:iso(t1),p_agent:null,p_campaign:null,p_tz:TZ}),rpc('dashboard_stats',{p_from:iso(t0-6*DAY),p_to:iso(t1),p_agent:null,p_campaign:null,p_tz:TZ}),workCalls(t0,t1,null)]);
+  const [a,b,wc,ph]=await Promise.all([rpc('dashboard_stats',{p_from:iso(t0),p_to:iso(t1),p_agent:null,p_campaign:null,p_tz:TZ}),rpc('dashboard_stats',{p_from:iso(t0-6*DAY),p_to:iso(t1),p_agent:null,p_campaign:null,p_tz:TZ}),workCalls(t0,t1,null),teamPhones()]);
   const wk=Object.fromEntries(workDays(wc).map(d=>[d.agent,d]));
   if(rv!==S.rv)return;const vb=$('#vb');if(!vb)return;
   const pending=S.team.filter(m=>!m.active&&!left(m)),act=S.team.filter(m=>m.active),gone=S.team.filter(left).sort((x,y)=>String(y.left_at).localeCompare(String(x.left_at)));
@@ -1625,6 +1658,7 @@ V.team={mount(){
   html+=`<div class="tbl-wrap"><table class="tm-t"><thead><tr><th>Name</th><th>Role</th><th class="hide-sm">Languages</th><th class="r">Calls today</th><th class="r hide-sm">Today: first call · last call</th><th class="r hide-sm">Idle today</th><th class="r hide-sm">Calls 7d</th><th class="r hide-sm">Connect % 7d</th><th class="r hide-sm">Talk 7d</th><th class="r hide-sm">Converted 7d</th><th></th></tr></thead><tbody>
   ${act.map(m=>{const s1=a.by_agent?.[m.id]||{},s7=b.by_agent?.[m.id]||{};return `<tr><td><div class="tm-who">${avatar(m.name,'',m.id)}<div style="min-width:0"><b>${esc(m.name)}</b>${m.id===S.me.id?' <span class="tag">You</span>':''}<div class="small muted">${esc(m.email||'')}${m.phone&&!String(m.email||'').startsWith(String(m.phone))?' · '+esc(m.phone):''}</div>${(m.more_phones||[]).length?`<div class="small muted">Also ${esc(m.more_phones.join(', '))}</div>`:''}</div></div></td><td>${esc(m.role)}</td><td class="hide-sm small">${(m.languages||[]).map(x=>`<span class="tag">${esc(x)}</span>`).join(' ')||'<span class="muted">—</span>'}</td><td class="r num">${s1.n||0}</td><td class="r num hide-sm small">${wk[m.id]?`${esc(fmtTm(wk[m.id].first))} · ${esc(rel(wk[m.id].last))}`:'<span class="muted">—</span>'}</td><td class="r num hide-sm">${wk[m.id]?dur(wk[m.id].idle):'<span class="muted">—</span>'}</td><td class="r num hide-sm">${s7.n||0}</td><td class="r num hide-sm">${pct(s7.n?s7.conn/s7.n:0)}</td><td class="r num hide-sm">${dur(s7.talk)}</td><td class="r num hide-sm">${s7.conv||0}</td><td>${isAdmin()||m.id===S.me.id?`<button class="btn sm ghost" data-act="memberEdit" data-id="${m.id}">${ic('edit')}Edit</button>`:''}</td></tr>`}).join('')}</tbody></table></div>
   <p class="small muted" style="margin-top:10px">To add someone, send them this website's address. They choose “Create account”, and you approve them here. Then they install the phone app and sign in with the same email and password.</p>`;
+  if(ph)html+=phonesCard(ph);
   if(gone.length&&isMgr())html+=`<div class="card" style="margin-top:16px"><h2>Left the team</h2><p class="small muted" style="margin-top:-6px">They can't sign in any more. Their calls and closed leads stay in the reports under their name.</p><div class="list">${gone.map(m=>`<div class="li">${avatar(m.name,'',m.id)}<div class="grow"><b>${esc(m.name)}</b><div class="small muted">Left on ${esc(fmtD(m.left_at))}</div></div>${isAdmin()?`<button class="btn sm ghost" data-act="memberEdit" data-id="${m.id}">${ic('edit')}Edit</button>`:''}</div>`).join('')}</div></div>`;
   vb.innerHTML=html;
 }};

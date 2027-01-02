@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.CallLog
 import android.provider.MediaStore
+import android.telecom.TelecomManager
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -23,10 +24,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val p = Prefs(applicationContext)
         if (!p.loggedIn) return@withContext Result.success()
         try { TeamChat.notifyNew(applicationContext) } catch (e: Exception) { Log.w("Dialbook", "chat check failed", e) }
-        if (!applicationContext.has(Manifest.permission.READ_CALL_LOG)) return@withContext Result.success()
+        if (!applicationContext.has(Manifest.permission.READ_CALL_LOG)) { PhoneReport.send(applicationContext); return@withContext Result.success() }
         try {
             CallSync.run(applicationContext)
             p.lastError = ""
+            PhoneReport.send(applicationContext)
             Result.success()
         } catch (e: Exception) {
             Log.w("Dialbook", "sync failed", e)
@@ -195,6 +197,29 @@ object Recordings {
         return found.maxByOrNull { score(it, end, digits) }
     }
 
+    /** When this phone itself last saved a call recording, as far as Dialbook can see (null = no recording on it). */
+    fun newest(ctx: Context): Long? {
+        if (!canRead(ctx)) return null
+        val extra = Prefs(ctx).extraFolder.trim().trim('/').lowercase()
+        var last = 0L
+        try {
+            val proj = arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.DATE_MODIFIED)
+            ctx.contentResolver.query(MediaStore.Files.getContentUri("external"), proj, "${MediaStore.MediaColumns.MIME_TYPE} LIKE 'audio/%'", null,
+                "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { c ->
+                while (last == 0L && c.moveToNext()) {
+                    val folder = (c.getString(0) ?: "").substringBeforeLast('/', "").lowercase()   // the folder only: a ringtone may be called "Missed call"
+                    if (folder.contains("call") || folder.contains("phonerecord") || (extra.isNotEmpty() && folder.contains(extra))) last = c.getLong(1) * 1000
+                }
+            }
+        } catch (e: Exception) { Log.w("Dialbook", "media query failed", e) }
+        if (last == 0L && allFiles()) {
+            val root = Environment.getExternalStorageDirectory()
+            last = (FOLDERS + listOfNotNull(Prefs(ctx).extraFolder.trim().trim('/').ifEmpty { null }))
+                .maxOf { f -> File(root, f).listFiles()?.filter { it.isFile }?.maxOfOrNull { it.lastModified() } ?: 0L }
+        }
+        return last.takeIf { it > 0 }
+    }
+
     private fun mimeFor(ext: String) = when (ext) {
         "mp3" -> "audio/mpeg"; "amr" -> "audio/amr"; "wav" -> "audio/wav"; "3gp" -> "audio/3gpp"
         "ogg", "opus" -> "audio/ogg"; "aac" -> "audio/aac"; "awb" -> "audio/amr-wb"; else -> "audio/mp4"
@@ -271,4 +296,43 @@ object Recordings {
     fun missing(ctx: Context): Boolean = Prefs(ctx).let { it.recordingsEnabled && it.callsWithoutRecording >= 5 }
 
     fun pendingCount(ctx: Context): Int = try { JSONArray(Prefs(ctx).pendingRecs).length() } catch (e: Exception) { 0 }
+}
+
+/**
+ * Tells Dialpro which phone this is and whether its call recordings can be saved, for the Team page of managers and admins: model, Android,
+ * version of the app, the Phone app that makes the calls, when the last recording was sent and when the phone itself last saved one.
+ * No names, no numbers, no file names. Sent after the check for new calls when something changed, otherwise twice a day
+ * (function phone_report, supabase/phone-status.sql). It never holds anything up: when it does not work, it is tried again an hour later.
+ */
+object PhoneReport {
+    private const val AGAIN = 12 * 3600_000L
+
+    /** The Phone app that makes this phone's calls. Google's keeps its recordings where no other app can read them. */
+    fun dialer(ctx: Context): String = try { ctx.getSystemService(TelecomManager::class.java)?.defaultDialerPackage ?: "" } catch (e: Exception) { "" }
+    fun googleDialer(ctx: Context) = dialer(ctx) == "com.google.android.dialer"
+
+    private fun model(): String {
+        val maker = (Build.MANUFACTURER ?: "").replaceFirstChar { it.uppercase() }; val model = Build.MODEL ?: ""
+        return if (model.startsWith(maker, true)) model else "$maker $model"
+    }
+
+    @Synchronized
+    fun send(ctx: Context) {
+        try {
+            val p = Prefs(ctx); val now = System.currentTimeMillis()
+            val o = JSONObject().put("device", p.device).put("model", model()).put("android", Build.VERSION.RELEASE ?: "").put("version", BuildConfig.VERSION_CODE)
+                .put("tree", BuildConfig.APP_TREE).put("dialer", dialer(ctx)).put("sees_calls", ctx.has(Manifest.permission.READ_CALL_LOG))
+                .put("can_read", Recordings.canRead(ctx)).put("saving", p.recordingsEnabled)
+            // what changes with every call is not in here; "none found for five calls" and "one came again today" are
+            val key = "${p.userId} $o ${Recordings.missing(ctx)} ${p.lastRecording / (24 * 3600_000L)}"
+            if (p.reportNext - now in 1..AGAIN && (p.reportKey == key || p.reportKey.isEmpty())) return   // empty: it did not work the last time
+            o.put("missing", p.callsWithoutRecording).put("waiting", Recordings.pendingCount(ctx))
+            if (p.lastRecording > 0) o.put("last_sent", p.lastRecording)
+            Recordings.newest(ctx)?.let { o.put("newest", it) }
+            try {
+                Api.rpc(ctx, "phone_report", JSONObject().put("p", o))
+                p.reportKey = key; p.reportNext = now + AGAIN
+            } catch (e: Exception) { p.reportKey = ""; p.reportNext = now + 3600_000L; throw e }
+        } catch (e: Exception) { Log.w("Dialbook", "phone report not sent", e) }
+    }
 }

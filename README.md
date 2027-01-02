@@ -102,6 +102,8 @@ Do this on each telecaller's **Android** phone. (iPhones do not allow apps to re
 
 If recordings don't appear: open the app → **Status** and check "Last recording sent" and "Can read recordings". After five answered calls without a recording the app itself says **Your calls are not being recorded** and shows how to switch it on. Make sure the phone's dialer is really saving recordings. You can also type the phone's recording folder under **Status → Extra folder**. Some phones (for example Google Pixel and Motorola, which use the Google Phone app) keep recordings where other apps can't reach them. On those phones, calls are still logged but recordings can't be saved; switch **Status → Saving recordings** off there, then the reminder stops.
 
+**Team → Phones and call recordings** (managers and admins) shows every person's phone: the model, the version of the app, whether its recordings arrive, and what to do when they don't. The phones report this by themselves, without names, numbers or file names, when something changes and otherwise twice a day. Run `supabase/phone-status.sql` once for it.
+
 ---
 
 ## Step 7 – Turn on AI calling (optional)
@@ -465,6 +467,7 @@ supabase/search.sql                  lets the Leads search find courses (tags), 
 supabase/contacts.sql                contact lists (old data) and do-not-contact blocking
 supabase/team.sql                    Reject/Remove in Team also deletes the login, so the email can sign up again
 supabase/team-numbers.sql            several mobile numbers per person, people who left the team
+supabase/phone-status.sql            Team page: which phone everybody has and whether its call recordings arrive
 supabase/personal-calls.sql          keeps telecallers' personal calls out of the CRM
 supabase/transfer.sql                lets telecallers pass a lead to a colleague, with a reason
 supabase/enquiry-date.sql            "enquired" date per lead (also set when someone enquires again), used by the Leads date filter
