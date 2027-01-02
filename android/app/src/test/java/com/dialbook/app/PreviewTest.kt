@@ -14,10 +14,13 @@ import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.telecom.TelecomManager
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.ListenableWorker
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -54,8 +57,8 @@ class FakeMedia : ContentProvider() {
     override fun onCreate() = true
     override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) =
         MatrixCursor(projection!!).apply {
-            val span = args!!.map { it.toLong() }
-            files.filter { it.modified / 1000 in span[0]..span[1] }.forEach { f ->
+            val span = args?.map { it.toLong() } ?: listOf(0L, Long.MAX_VALUE)
+            files.filter { it.modified / 1000 in span[0]..span[1] }.sortedByDescending { it.modified }.forEach { f ->
                 addRow(projection.map { c -> when (c) { MediaStore.MediaColumns._ID -> f.id; MediaStore.MediaColumns.DISPLAY_NAME -> f.path.substringAfterLast('/')
                     MediaStore.MediaColumns.DATE_MODIFIED -> f.modified / 1000; MediaStore.MediaColumns.MIME_TYPE -> "audio/mp4"
                     MediaStore.MediaColumns.DATA -> f.path; else -> f.data.size.toLong() } })
@@ -497,5 +500,56 @@ class PreviewTest {
         assertFalse(bar()); p.callsWithoutRecording = 6; home.pause().resume(); pass(500); assertTrue(bar()); shot(a, "11-not-recording")
         assertTrue(clickText(a.window.decorView, "How?")); pass(500); assertFalse(bar()); shot(a, "12-status-not-recording")
         clickText(a.window.decorView, "Saving recordings: On"); pass(300); clickText(a.window.decorView, "My leads"); pass(500); assertFalse("switched off: no reminder", bar())
+    }
+
+    /** The background job, as the phone runs it every 15 minutes and after each call. */
+    private fun work(): ListenableWorker.Result? {
+        var r: ListenableWorker.Result? = null
+        val w = TestListenableWorkerBuilder<SyncWorker>(ApplicationProvider.getApplicationContext<Application>()).build()
+        Thread { r = kotlinx.coroutines.runBlocking { w.doWork() } }.apply { start(); join() }
+        return r
+    }
+    private fun dialer(name: String) = shadowOf(ApplicationProvider.getApplicationContext<Application>().getSystemService(TelecomManager::class.java)).setDefaultDialerPackage(name)
+    private fun report() = org.json.JSONObject(sent["phone_report"]!!).getJSONObject("p")
+
+    /** The phone says which one it is and whether its recordings can be saved: once, again when something changed, otherwise twice a day. */
+    @Test fun phoneReport() {
+        val app = ApplicationProvider.getApplicationContext<Application>(); val p = Prefs(app); fun n() = count("phone_report")
+        dialer("com.samsung.android.dialer"); rec(9_000, 10 * 24 * 60.0); rec(9_000, 5.0, "/storage/emulated/0/Ringtones/Missed call.mp3"); p.callsWithoutRecording = 3
+        work(); assertEquals(1, n()); var o = report(); val me = o.getString("device")
+        assertEquals("com.samsung.android.dialer", o.getString("dialer")); assertTrue(o.getBoolean("can_read")); assertTrue(o.getBoolean("saving")); assertEquals(3, o.getInt("missing")); assertEquals(0, o.getInt("waiting"))
+        assertEquals(BuildConfig.VERSION_CODE, o.getInt("version")); assertEquals("14", o.getString("android")); assertTrue(o.getString("model").isNotBlank()); assertTrue(me.length == 18); assertFalse(o.has("last_sent"))
+        assertEquals("the recording of ten days ago, not the ringtone", 10.0, (System.currentTimeMillis() - o.getLong("newest")) / 86_400_000.0, 0.01)
+        assertFalse("no names, numbers or file names", Regex("Karthik|97890|storage|m4a|Priya|u1").containsMatchIn(sent["phone_report"]!!))
+        repeat(3) { work() }; p.callsWithoutRecording = 4; work(); assertEquals("nothing new", 1, n())
+        p.callsWithoutRecording = 5; work(); assertEquals("five calls without one", 2, n()); assertEquals(5, report().getInt("missing"))
+        p.callsWithoutRecording = 0; p.lastRecording = System.currentTimeMillis(); work(); work(); assertEquals("one came", 3, n()); assertTrue(report().getLong("last_sent") > 0); assertEquals(me, report().getString("device"))
+        shadowOf(app).denyPermissions(Manifest.permission.READ_MEDIA_AUDIO); work(); o = report(); assertEquals("may not read them any more", 4, n()); assertFalse(o.getBoolean("can_read")); assertFalse(o.has("newest"))
+        p.recordingsEnabled = false; work(); assertEquals("switched off", 5, n()); assertFalse(report().getBoolean("saving"))
+        p.reportNext = System.currentTimeMillis() - 1; work(); work(); assertEquals("half a day later", 6, n())
+        p.reportNext = System.currentTimeMillis() + 3 * 86_400_000L; work(); assertEquals("the clock was set back", 7, n())
+        p.userId = "u9"; work(); work(); assertEquals("somebody else has the phone now", 8, n()); assertEquals(me, report().getString("device")); assertTrue(report().getBoolean("sees_calls"))
+        shadowOf(app).denyPermissions(Manifest.permission.READ_CALL_LOG); work(); work(); assertEquals("may not even see the calls", 9, n()); assertFalse(report().getBoolean("sees_calls"))
+        p.logout(); work(); assertEquals("signed out: nothing", 9, n())
+    }
+
+    /** The report never stands in the way: without an answer the check for calls is still fine, and it is not tried again within the hour. */
+    @Test fun phoneReportFails() {
+        val p = Prefs(ApplicationProvider.getApplicationContext()); failOnce = "phone_report"; p.callsWithoutRecording = 6
+        assertEquals(ListenableWorker.Result.success(), work()); assertEquals("", p.lastError); assertTrue(p.lastRun > 0); assertEquals(1, count("phone_report"))
+        p.recordingsEnabled = false; repeat(3) { work() }; assertEquals("not before an hour is over", 1, count("phone_report"))
+        p.reportNext = System.currentTimeMillis() - 1; work(); work(); assertEquals(2, count("phone_report")); assertFalse(report().getBoolean("saving"))
+    }
+
+    /** Google's Phone app keeps its recordings to itself: no instructions that cannot help. */
+    @Test fun phoneCannotRecord() {
+        val p = Prefs(ApplicationProvider.getApplicationContext()); dialer("com.google.android.dialer"); p.callsWithoutRecording = 6
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = home.get(); pass(1_000)
+        assertTrue(find(a.window.decorView, "Your calls are not being recorded") != null && find(a.window.decorView, "Please tell your admin.") != null); shot(a, "13-cannot-record")
+        assertTrue(clickText(a.window.decorView, "How?")); pass(500)
+        fun says(t: String) = find(a.window.decorView, t) != null
+        assertTrue(says("This phone makes its calls with Google's Phone app. That app keeps its recordings to itself, so Dialbook can't save them. Please tell your admin. To stop the reminder, tap here:"))
+        assertTrue(says("Your admin sees on the Team page which phone this is and whether its recordings arrive.")); shot(a, "14-status-cannot-record")
+        dialer("com.samsung.android.dialer"); home.pause().resume(); clickText(a.window.decorView, "My leads"); pass(400); assertTrue(says("Switch it on in your Phone app."))
     }
 }

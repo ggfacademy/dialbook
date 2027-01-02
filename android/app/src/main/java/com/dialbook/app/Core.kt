@@ -37,6 +37,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -83,6 +84,11 @@ class Prefs(ctx: Context) {
     /** When the last recording was sent, and how many answered calls since then had none (is call recording switched off in the phone?). */
     var lastRecording: Long get() = p.getLong("lastRec", 0); set(v) = p.edit().putLong("lastRec", v).apply()
     var callsWithoutRecording: Int get() = p.getInt("noRec", 0); set(v) = p.edit().putInt("noRec", v).apply()
+    /** A random name this installation gives itself: one person may use two phones. What the phone last told Dialpro about itself, and from
+     *  when on it says the same again, see PhoneReport. */
+    val device: String get() = p.getString("device", null) ?: UUID.randomUUID().toString().take(18).also { p.edit().putString("device", it).apply() }
+    var reportKey: String get() = p.getString("reportKey", "") ?: ""; set(v) = p.edit().putString("reportKey", v).apply()
+    var reportNext: Long get() = p.getLong("reportNext", 0); set(v) = p.edit().putLong("reportNext", v).apply()
     /** A newer version of this app that waits to be installed (0 = none), see Updates. */
     var update: Long get() = p.getLong("update", 0); set(v) = p.edit().putLong("update", v).apply()
     var recordingsEnabled: Boolean get() = p.getBoolean("recOn", true); set(v) = p.edit().putBoolean("recOn", v).apply()

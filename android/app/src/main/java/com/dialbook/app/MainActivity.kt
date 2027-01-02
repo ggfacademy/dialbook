@@ -203,7 +203,7 @@ class MainActivity : BaseActivity() {
             box.add(r)
         }
         if (v > 0) bar("New version of the app is ready", "Takes a minute. You stay logged in.", "Update") { downloadUpdate(v) }
-        else if (rec) bar("Your calls are not being recorded", "Switch it on in your Phone app.", "How?") { tab = "status"; home() }
+        else if (rec) bar("Your calls are not being recorded", if (PhoneReport.googleDialer(this)) "Please tell your admin." else "Switch it on in your Phone app.", "How?") { tab = "status"; home() }
     }
 
     /** A list of the home screen: the last one is there at once, the CRM's new answer replaces it when it differs. */
@@ -548,7 +548,8 @@ class MainActivity : BaseActivity() {
         val missing = Recordings.missing(this)
         if (missing) rk.add(text("No recording was found for your last ${p.callsWithoutRecording} answered calls." +
             (if (Recordings.canRead(this)) "" else " Tap Review permissions below and allow Call recordings."), 14f, DANGER, true), 4)
-        rk.add(text("Your phone records the calls, Dialbook saves each recording in the company's Dropbox and ties it to the lead. Switch it on once: open the Phone app (the one you make calls with) → ⋮ at the top → Settings → Call recording → all calls. " +
+        rk.add(text(if (missing && PhoneReport.googleDialer(this)) "This phone makes its calls with Google's Phone app. That app keeps its recordings to itself, so Dialbook can't save them. Please tell your admin. To stop the reminder, tap here:"
+            else "Your phone records the calls, Dialbook saves each recording in the company's Dropbox and ties it to the lead. Switch it on once: open the Phone app (the one you make calls with) → ⋮ at the top → Settings → Call recording → all calls. " +
             "Samsung: Record calls → Auto record calls → All calls." + (if (missing) " If this phone cannot record calls, tap here to stop the reminder:" else ""), 14f, MUTED), 4)
         rk.add(chip(if (p.recordingsEnabled) "Saving recordings: On" else "Saving recordings: Off", p.recordingsEnabled) {
             p.recordingsEnabled = !p.recordingsEnabled; home()
@@ -557,6 +558,7 @@ class MainActivity : BaseActivity() {
         rk.add(text("If your phone saves recordings somewhere unusual, type the folder here:", 14f, MUTED), 10)
         rk.add(folder, 6)
         rk.add(button("Save folder", ACCENT, false) { p.extraFolder = folder.text.toString().trim(); toast("Saved") }, 8)
+        rk.add(text("Your admin sees on the Team page which phone this is and whether its recordings arrive.", 13f, MUTED), 10)
         body.add(rk, 12)
 
         val up = card()
